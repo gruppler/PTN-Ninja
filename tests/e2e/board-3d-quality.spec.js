@@ -899,15 +899,15 @@ test("Auto steps down where each move is drawn in one slow frame", async ({
   });
   let steps;
   try {
-    // Back and forth, AUTO.minIntervals moves, each once the last settled,
-    // counting the frames drawn with pieces moving
+    // Back and forth, AUTO.slowChecks × AUTO.minIntervals moves, each once
+    // the last settled, counting the frames drawn with pieces moving
     steps = await page.evaluate(
       () =>
         new Promise((resolve) => {
           const vm = window.__vm.BoardScene;
           const { dispatch } = window.app.$store;
           const steps = [];
-          let left = 32;
+          let left = 62;
           let frames = vm.scene.stats().frames;
           const next = () => {
             if (left-- <= 0) {
@@ -1168,6 +1168,12 @@ test("Auto steps down after slow moves and remembers it", async ({ page }) => {
   await sceneQuality(page, { auto: true });
   await show(page);
   await freshAuto(page);
+  // One slow check (a brief stall) steps nothing down; two in a row do
+  await autoCheck(page, 40);
+  expect(await stored(page)).toBe(null);
+  expect(await page.evaluate(() => window.__vm.BoardScene.autoTier)).toBe(
+    "medium"
+  );
   await autoCheck(page, 40);
   expect(await stored(page)).toBe("low");
   await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
@@ -1191,6 +1197,85 @@ test("Auto climbs to High and keeps it once it holds", async ({ page }) => {
   await reopenIn3D(page);
   await show(page);
   expect((await stats(page)).quality.tier).toBe("high");
+});
+
+// Auto, after AUTO.settleChecks checks with a verdict, keeps its tier for
+// the session, however the moves go after; Auto chosen again settles afresh
+test("Auto, once settled, keeps its tier however slow the moves", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page);
+  await freshAuto(page);
+  for (let i = 0; i < 5; i++) {
+    await autoCheck(page, 20);
+  }
+  for (let i = 0; i < 10; i++) {
+    expect(await autoCheck(page, 40)).toMatchObject({
+      tier: "medium",
+      settled: true,
+      remember: null,
+      verdict: "slow",
+    });
+  }
+  for (let i = 0; i < 5; i++) {
+    expect(await autoCheck(page, 16.7)).toMatchObject({ tier: "medium" });
+  }
+  await sceneAtRest(page);
+  expect(await tierShown(page)).toBe("medium");
+  expect(await stored(page)).toBe(null);
+  // Chosen again: settling again, slow checks step down
+  await setUI(page, "board3DQuality", "medium");
+  await chooseQuality(page, "auto", "medium");
+  await autoCheck(page, 40);
+  await autoCheck(page, 40);
+  await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  expect(await stored(page)).toBe("low");
+});
+
+// The moves drawn while an engine in this tab analyses (the store's
+// analysis/localEngineRunning) are not judged, nor counted toward settling
+test("Auto judges no moves while an engine in the tab analyses", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page);
+  await freshAuto(page);
+  const running = (on) =>
+    page.evaluate(
+      (on) =>
+        window.app.$store.commit("analysis/SET_BOT_STATE", {
+          botID: "tiltak",
+          changes: { isRunning: on },
+        }),
+      on
+    );
+  await running(true);
+  try {
+    expect(
+      await page.evaluate(
+        () => window.app.$store.getters["analysis/localEngineRunning"]
+      )
+    ).toBe(true);
+    for (let i = 0; i < 8; i++) {
+      expect(await autoCheck(page, 40)).toMatchObject({
+        tier: "medium",
+        checks: 0,
+        engine: true,
+        remember: null,
+      });
+    }
+  } finally {
+    await running(false);
+  }
+  expect(await stored(page)).toBe(null);
+  // (the check after it stops: the moves since the last, drawn while it
+  // ran, unjudged too)
+  expect(await autoCheck(page, 40)).toMatchObject({ engine: true });
+  await autoCheck(page, 40);
+  await autoCheck(page, 40);
+  await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  expect(await stored(page)).toBe("low");
 });
 
 test("a tier that fails its trial is dropped for the session", async ({
@@ -1509,7 +1594,10 @@ const stepBack = (page, { count, rest, clockStep }, first = null) =>
         };
         const onSettled = () => setTimeout(next, rest);
         vm.$on("settled", onSettled);
-        if (first === "slow") vm.autoQualityCheck(new Array(30).fill(40));
+        if (first === "slow") {
+          vm.autoQualityCheck(new Array(30).fill(40));
+          vm.autoQualityCheck(new Array(30).fill(40));
+        }
         next();
       }),
     { count, rest, clockStep, first }
@@ -1534,8 +1622,8 @@ test("Auto's step during steps that never rest long is applied after STARVE_MS",
   let log;
   try {
     // As Play does (no rest quiet), each step 2 s on the clock, its rest
-    // 150 ms real and none on it; Auto's check, finding the moves slow, as
-    // the first starts
+    // 150 ms real and none on it; Auto's two checks, finding the moves
+    // slow, as the first starts
     await page.evaluate(() => window.app.$store.commit("ui/SET_PLAYING", true));
     steps = await stepBack(
       page,
@@ -1587,11 +1675,12 @@ test("the landing frame of a move is presented before a tier is compiled or appl
   await spyTier(page);
   let log;
   try {
-    // Auto's check, as the scene settles, finding the moves slow
+    // Auto's checks, two as the scene settles, finding the moves slow
     await page.evaluate(() => {
       const vm = window.__vm.BoardScene;
       const check = () => {
         vm.$off("settled", check);
+        vm.autoQualityCheck(new Array(30).fill(40));
         vm.autoQualityCheck(new Array(30).fill(40));
       };
       vm.$on("settled", check);

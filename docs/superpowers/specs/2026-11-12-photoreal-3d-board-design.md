@@ -723,11 +723,15 @@ backup except where unset there: **Low**, **Medium**, **High**, and
 | High   | 2×         | 4 octaves      | 2048        | drawn            | Screen-space   |
 
 Resolution never exceeds the screen's own. **Auto** starts at Medium (or
-the tier it last kept), steps down when moving frames are slow, and steps up
-on trial after several checks in a row that keep pace with the display; a
-tier that runs slow on trial is dropped for the session, and one that holds
-is remembered. The trial is Craig's request _(2026-11-15)_. Its thresholds
-are provisional until measured on Craig's devices.
+the tier it last kept), steps down after two slow checks of moving frames
+in a row, and steps up on trial after several checks in a row that keep
+pace with the display; a tier that runs slow on trial is dropped for the
+session, and one that holds is remembered. The trial is Craig's request
+_(2026-11-15)_. Auto settles after its first five checks of a session (a
+trial still open then is decided by the next) and keeps its tier for the
+rest of it; moves drawn while an engine analyses in the tab are not judged
+(task 29, Craig's request _(2026-11-30)_). Its thresholds are provisional
+until measured on Craig's devices.
 
 ## Where the work stands
 

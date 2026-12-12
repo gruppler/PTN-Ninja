@@ -1,7 +1,8 @@
 // Quality (ui.board3DQuality): how finely the 3D view is drawn, Low, Medium
 // or High, or Auto, which picks one by how smoothly pieces move on this
-// device and keeps it (ui.board3DAutoQuality). Plain code: scene3d/tiers.js
-// applies a tier to the scene, BoardScene.vue runs Auto.
+// device in its first checks of a session, then keeps it for the session,
+// and remembers it for the next (ui.board3DAutoQuality). Plain code:
+// scene3d/tiers.js applies a tier to the scene, BoardScene.vue runs Auto.
 
 // pixelRatio caps min(devicePixelRatio, pixelRatio); shadowSize is the key
 // lamp's map, the fill lamps' half (never under 256); layers: sheen and
@@ -51,14 +52,20 @@ const isTier = (tier) => TIERS.includes(tier);
 //   slowMs: a check is slow when the median moving interval is above it;
 //   keepPace: fast when the 75th percentile is at most keepPace × the period
 //     (the 10th percentile), and periodMax: the period at most this;
-//   checks: fast checks in a row before stepping up; minIntervals: fewer
-//     change nothing
+//   checks: fast checks in a row before stepping up; slowChecks: slow
+//     checks in a row before stepping down (one slow check, a brief stall,
+//     drops nothing); minIntervals: fewer change nothing;
+//   settleChecks: the checks with a verdict, from the session's start of
+//     Auto, after which it has settled and changes nothing more that
+//     session (a trial still open then is decided by the next check)
 export const AUTO = {
   slowMs: 25,
   keepPace: 1.2,
   periodMax: 17.5,
   checks: 3,
+  slowChecks: 2,
   minIntervals: 30,
+  settleChecks: 5,
 };
 
 // The tier in use: board3DQuality unless "auto"; then `pinned` (the test
@@ -113,36 +120,66 @@ export function judge(intervals) {
 }
 
 // One check of Auto, after a move settles; pure. state = { tier, streak,
-// trial, refused }. Slow: one tier down (stay at low); if `trial`, the tier
-// left joins `refused`; streak 0, trial false. Fast: streak + 1; at
-// AUTO.checks, when the next tier up exists and is not refused: step up,
-// streak 0, trial true. Between: streak 0. A check that is not slow ends a
-// trial. `remember`: the tier to store, or null (a tier stepped down to at
-// once; one stepped up to when its trial ends without being slow)
+// trial, refused, slow, checks } (slow and checks 0 where not given).
+// While settling (fewer than AUTO.settleChecks checks with a verdict): slow
+// on trial: one tier down, the tier left joins `refused`; slow otherwise:
+// slow + 1, and at AUTO.slowChecks one tier down (stay at Low), slow 0;
+// either way streak 0, trial false. Fast: streak + 1; at AUTO.checks, when
+// the next tier up exists and is not refused: step up, streak 0, trial
+// true. Between: streak 0. A check that is not slow ends a trial, and sets
+// slow to 0. Settled: nothing changes, but a trial still open is decided
+// as above. `remember`: the tier to store, or null (a tier stepped down to;
+// one stepped up to when its trial ends without being slow). `settled`:
+// whether Auto has settled for the session, after this check.
 export function autoQuality(state, intervals) {
   const verdict = judge(intervals);
   let { tier, streak, trial } = state;
+  let slow = state.slow || 0;
+  let checks = state.checks || 0;
   const refused = [...(state.refused || [])];
   let remember = null;
-  if (verdict === null) {
-    return { tier, streak, trial, refused, remember, verdict };
+  const result = () => ({
+    tier,
+    streak,
+    trial,
+    refused,
+    slow,
+    checks,
+    settled: checks >= AUTO.settleChecks,
+    remember,
+    verdict,
+  });
+  const settled = checks >= AUTO.settleChecks;
+  if (verdict === null || (settled && !trial)) {
+    return result();
   }
+  if (!settled) checks += 1;
   const index = TIERS.indexOf(tier);
   if (verdict === "slow") {
-    if (trial && !refused.includes(tier)) {
-      refused.push(tier);
+    if (trial) {
+      if (!refused.includes(tier)) refused.push(tier);
+      slow = AUTO.slowChecks;
+    } else {
+      slow += 1;
     }
-    if (index > 0) {
-      tier = TIERS[index - 1];
-      remember = tier;
+    if (slow >= AUTO.slowChecks) {
+      if (index > 0) {
+        tier = TIERS[index - 1];
+        remember = tier;
+      }
+      slow = 0;
     }
     streak = 0;
     trial = false;
-    return { tier, streak, trial, refused, remember, verdict };
+    return result();
   }
+  slow = 0;
   if (trial) {
     trial = false;
     remember = tier;
+  }
+  if (settled) {
+    return result();
   }
   if (verdict === "fast") {
     streak += 1;
@@ -155,5 +192,5 @@ export function autoQuality(state, intervals) {
   } else {
     streak = 0;
   }
-  return { tier, streak, trial, refused, remember, verdict };
+  return result();
 }

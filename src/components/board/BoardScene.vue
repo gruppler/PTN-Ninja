@@ -194,14 +194,17 @@ const disorderOf = (ui) => {
 };
 
 // Auto's state for the session (utils/quality.js autoQuality's): { tier,
-// streak, trial, refused }, from the stored tier (or Medium) when Auto is
-// first used, and again whenever Auto is chosen after a tier chosen by hand
+// streak, trial, refused, slow, checks }, from the stored tier (or Medium)
+// when Auto is first used, and again whenever Auto is chosen after a tier
+// chosen by hand: each starts a settling period of its own
 let autoSession = null;
 const freshAuto = (ui) => ({
   tier: qualityTier({ ...ui, board3DQuality: "auto" }),
   streak: 0,
   trial: false,
   refused: [],
+  slow: 0,
+  checks: 0,
 });
 
 // What the scene must have been given before its first frame. Not the
@@ -274,6 +277,9 @@ export default {
       autoAllowed: !test || test.autoQuality === true,
       // The tier Auto has chosen for the session
       autoTier: autoSession.tier,
+      // Whether an engine in this tab has analysed since Auto's last check
+      // (its moving frames are not judged)
+      engineRan: false,
       // The light and shade under the spotlight in use (TUNING_DEFAULTS
       // with its amount of the pool), which the tuning panel's edits lie over
       tuningBase: { ...TUNING_DEFAULTS },
@@ -313,6 +319,10 @@ export default {
       return this.autoOn
         ? this.autoTier
         : qualityTier(this.$store.state.ui, this.pinnedQuality);
+    },
+    // Whether an engine in this tab is analysing (the store's)
+    localEngineRunning() {
+      return this.$store.getters["analysis/localEngineRunning"];
     },
     // How many times as fast every animation runs (Animation Speed)
     animationSpeed() {
@@ -1306,14 +1316,22 @@ export default {
     // One check of Auto (utils/quality.js autoQuality) on the moving
     // frames' intervals, the scene's since the last check unless given:
     // applies a changed tier, and stores the tier to remember. Returns the
-    // check's result, or null where Auto is off.
+    // check's result, or null where Auto is off. Where an engine in this
+    // tab has analysed since the last check, its intervals are let go
+    // unjudged, and the check counts for nothing (`engine` true).
     autoQualityCheck(intervals) {
       if (!this.autoOn) return null;
+      if (this.engineRan || this.localEngineRunning) {
+        this.engineRan = this.localEngineRunning;
+        if (this.scene) this.scene.clearMotionIntervals();
+        return { ...autoSession, remember: null, verdict: null, engine: true };
+      }
       const list =
         intervals || (this.scene ? this.scene.motionIntervals() : []);
       const next = autoQuality(autoSession, list);
-      const { tier, streak, trial, refused, remember, verdict } = next;
-      autoSession = { tier, streak, trial, refused };
+      const { tier, streak, trial, refused, slow, checks, remember, verdict } =
+        next;
+      autoSession = { tier, streak, trial, refused, slow, checks };
       const measured = measure(list);
       Object.assign(this.qualityReadout, {
         tier,
@@ -1514,6 +1532,9 @@ export default {
   },
   watch: {
     qualityInUse: "giveQuality",
+    localEngineRunning(running) {
+      if (running) this.engineRan = true;
+    },
     // The tier drawn, for what the Materials editor says of Low
     // (none until a frame is drawn at it: tellTierDrawn)
     "qualityReadout.applied": {
