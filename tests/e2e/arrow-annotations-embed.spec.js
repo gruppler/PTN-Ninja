@@ -28,7 +28,7 @@ async function openEmbed(page, baseURL) {
         "window.replies.push(data));</script>" +
         '<iframe id="embed" style="width:900px;height:700px" ' +
         `src="http://127.0.0.1:${port}/${compress(
-          '[Size "5"]\n\n1. a1 e5 {draw: c3=#ff0000 a2>a4=#0000ff}'
+          '[Size "5"]\n\n1. a1 e5 {draw: c3=#ff0000 a2+2=#0000ff}'
         )}"></iframe>`,
     })
   );

@@ -4,10 +4,34 @@ import { pick } from "lodash";
 export const USER_NOTE_PREFIX = "*";
 
 // A position's drawn annotations, kept as one note on its ply:
-//   {draw: c3=#8bc34a e1=#f44336 a2>a5=#2196f3}
-// Each token is a highlighted square or an arrow, with its color.
+//   {draw: c3=#8bc34a e1=#f44336 a2+3=#2196f3}
+// Each token is a highlighted square, or an arrow written as in a stack
+// move: its square, direction (+ - < >) and length. Each has its color.
 export const ANNOTATION_PREFIX = "draw:";
-const ANNOTATION_TOKEN = /^([a-h][1-8])(?:>([a-h][1-8]))?=(#[0-9a-f]{3,8})$/i;
+const ANNOTATION_TOKEN =
+  /^([a-h])([1-8])(?:([-+<>])([1-7]))?=(#[0-9a-f]{3,8})$/i;
+const FILES = "abcdefgh";
+const STEPS = { "+": [0, 1], "-": [0, -1], ">": [1, 0], "<": [-1, 0] };
+
+// The square `distance` squares from `x`,`y` in `direction`, or null off the
+// largest board
+const stepTo = (x, y, direction, distance) => {
+  const [dx, dy] = STEPS[direction];
+  x += dx * distance;
+  y += dy * distance;
+  return x >= 0 && x < 8 && y >= 0 && y < 8 ? FILES[x] + (y + 1) : null;
+};
+
+// An arrow's direction and length, or null when it isn't along a row or file
+const arrowStep = (from, to) => {
+  const dx = FILES.indexOf(to[0]) - FILES.indexOf(from[0]);
+  const dy = Number(to.slice(1)) - Number(from.slice(1));
+  if ((dx && dy) || (!dx && !dy)) {
+    return null;
+  }
+  const direction = dx > 0 ? ">" : dx < 0 ? "<" : dy > 0 ? "+" : "-";
+  return direction + Math.abs(dx || dy);
+};
 
 // The squares and arrows of an annotation note, or null for any other note
 export const parseAnnotation = (message) => {
@@ -25,13 +49,21 @@ export const parseAnnotation = (message) => {
       if (!match) {
         return;
       }
-      const from = match[1].toLowerCase();
-      const to = match[2] ? match[2].toLowerCase() : null;
-      const color = match[3].toLowerCase();
-      if (!to) {
+      const file = match[1].toLowerCase();
+      const from = file + match[2];
+      const color = match[5].toLowerCase();
+      if (!match[3]) {
         squares[from] = color;
-      } else if (
-        to !== from &&
+        return;
+      }
+      const to = stepTo(
+        FILES.indexOf(file),
+        Number(match[2]) - 1,
+        match[3],
+        Number(match[4])
+      );
+      if (
+        to &&
         !arrows.some((arrow) => arrow.from === from && arrow.to === to)
       ) {
         arrows.push({ from, to, color });
@@ -50,9 +82,13 @@ export const formatAnnotation = (
     .sort()
     .map((coord) => `${mapCoord(coord)}=${squares[coord]}`)
     .concat(
-      arrows.map(
-        ({ from, to, color }) => `${mapCoord(from)}>${mapCoord(to)}=${color}`
-      )
+      arrows
+        .map(({ from, to, color }) => {
+          from = mapCoord(from);
+          const step = arrowStep(from, mapCoord(to));
+          return step ? `${from}${step}=${color}` : null;
+        })
+        .filter(Boolean)
     );
   return tokens.length ? `${ANNOTATION_PREFIX} ${tokens.join(" ")}` : null;
 };

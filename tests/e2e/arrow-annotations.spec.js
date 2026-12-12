@@ -375,8 +375,8 @@ test.describe("annotations belong to the position", () => {
     await button.click();
     await expect
       .poll(async () => (await game(page)).ptn)
-      .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2>a4=#[0-9a-f]{6,8}\}/);
-    expect((await game(page)).ptn).toMatch(/e5 \{draw: b1>b3=#[0-9a-f]{6,8}\}/);
+      .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2\+2=#[0-9a-f]{6,8}\}/);
+    expect((await game(page)).ptn).toMatch(/e5 \{draw: b1\+2=#[0-9a-f]{6,8}\}/);
     // Not a note: the Notes list leaves them out
     const listed = await page.evaluate(
       () =>
@@ -399,7 +399,7 @@ test.describe("annotations belong to the position", () => {
   }) => {
     await loadPTN(
       page,
-      '[Size "5"]\n\n1. a1 e5 2. c3 c4 {draw: e1=#ff0000 a2>a4=#0000ff}',
+      '[Size "5"]\n\n1. a1 e5 2. c3 c4 {draw: e1=#ff0000 a2+2=#0000ff}',
       { name: "Copied" }
     );
     await goTo(page, { text: "c4" });
@@ -409,6 +409,29 @@ test.describe("annotations belong to the position", () => {
     await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
     expect((await game(page)).squares).toEqual({ e1: "#ff0000" });
     await expect(arrowsDrawn(page)).toHaveCount(1);
+  });
+
+  test("annotation notes write arrows like stack moves, and turn with the PTN", async ({
+    page,
+  }) => {
+    await loadPTN(
+      page,
+      '[Size "5"]\n\n1. a1 e5 {draw: a2=#ff0000 a2+2=#0000ff d3<3=#00ff00 b5-4=#ffffff}'
+    );
+    await goTo(page, { text: "e5" });
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+    );
+    await expect
+      .poll(async () => (await game(page)).arrows)
+      .toEqual(["a2>a4", "d3>a3", "b5>b1"]);
+    const turned = await page.evaluate(() =>
+      window.app.$game.toString({ transform: [2, 0] })
+    );
+    // Half way round, a2 is e4, d3 is b3 and b5 is d1
+    expect(turned).toContain(
+      "{draw: e4=#ff0000 e4-2=#0000ff b3>3=#00ff00 d1+4=#ffffff}"
+    );
   });
 
   test("a turned game turns its annotations", async ({ page }) => {
@@ -506,7 +529,7 @@ test.describe("annotations belong to the position", () => {
     expect(await at(3)).toEqual(["a2>a4"]);
 
     // Changing the note changes its position's annotations, undoably
-    await edit("a2>a4=", "a2>a5=");
+    await edit("a2+2=", "a2+3=");
     await expect.poll(() => at(3)).toEqual(["a2>a5"]);
     expect(await at(1)).toEqual(["b1>b3"]);
     await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
