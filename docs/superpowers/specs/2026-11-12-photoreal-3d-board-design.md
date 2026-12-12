@@ -731,9 +731,10 @@ remembered. The trial is Craig's request _(2026-11-15)_. Auto settles
 after its first five checks of a session (a trial still open then is
 decided by the checks after) and keeps its tier for the rest of it; moves
 drawn while an engine analyses in the tab are not judged (task 29, Craig's
-request _(2026-11-30)_), but their checks count toward the five, so a
-session that analyses from its start keeps the tier it started on (task
-29b, Craig's request _(2026-12-12)_). Its thresholds are provisional until
+request _(2026-11-30)_), but their checks count toward the five, each
+once it covers as many moving frames as a judged check needs, so a session
+that analyses from its start keeps the tier it started on (task 29b,
+Craig's request _(2026-12-12)_). Its thresholds are provisional until
 measured on Craig's devices.
 
 ## Where the work stands

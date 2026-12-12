@@ -139,22 +139,27 @@ test.describe("Auto's step", () => {
 
   test("a trial steps back down only after AUTO.slowChecks slow checks in a row", () => {
     const trial = run(fresh(), [fast, fast, fast]);
-    const one = autoQuality(trial, slow);
-    expect(one).toMatchObject({
-      tier: "high",
-      trial: true,
-      refused: [],
-      slow: 1,
-      remember: null,
-    });
-    expect(one.verdict).toBe("slow");
-    expect(autoQuality(one, slow)).toMatchObject({
+    // Each slow check short of AUTO.slowChecks leaves the trial open
+    let state = trial;
+    for (let i = 1; i < AUTO.slowChecks; i++) {
+      state = autoQuality(state, slow);
+      expect(state).toMatchObject({
+        tier: "high",
+        trial: true,
+        refused: [],
+        slow: i,
+        remember: null,
+      });
+      expect(state.verdict).toBe("slow");
+    }
+    expect(autoQuality(state, slow)).toMatchObject({
       tier: "medium",
       trial: false,
       refused: ["high"],
       slow: 0,
       remember: "medium",
     });
+    const one = autoQuality(trial, slow);
     // (one slow check, a brief stall, then one that is not: the trial holds)
     expect(autoQuality(one, mid)).toMatchObject({
       tier: "high",
@@ -353,5 +358,34 @@ test.describe("Auto with an engine in the tab", () => {
       tier: "medium",
       remember: null,
     });
+  });
+
+  test("a check set aside counts only with as many moving frames as a verdict needs", () => {
+    const short = repeat(AUTO.minIntervals - 1, 30);
+    const full = repeat(AUTO.minIntervals, 30);
+    let state = fresh();
+    for (let i = 0; i < 2 * AUTO.settleChecks; i++) {
+      state = aside(state, short);
+      expect(state).toMatchObject({
+        tier: "medium",
+        checks: 0,
+        settled: false,
+        verdict: null,
+        engine: true,
+      });
+    }
+    expect(aside(fresh(), [])).toMatchObject({ checks: 0, engine: true });
+    for (let i = 1; i <= AUTO.settleChecks; i++) {
+      state = aside(state, full);
+      expect(state).toMatchObject({
+        checks: i,
+        settled: i >= AUTO.settleChecks,
+        engine: true,
+      });
+    }
+    // (not settled after the short ones: slow checks step down after them)
+    expect(
+      run(aside(aside(fresh(), short), short), [slow, slow])
+    ).toMatchObject({ tier: "low", remember: "low", checks: 2 });
   });
 });

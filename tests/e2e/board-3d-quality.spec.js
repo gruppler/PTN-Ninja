@@ -1149,11 +1149,23 @@ const reopenIn3D = async (page) => {
   await page.evaluate(() => (window.__sceneTest = null));
   await sceneQuality(page, { auto: true });
 };
-const autoCheck = (page, interval) =>
+// One check of Auto on `count` moving intervals of `interval` ms
+const autoCheck = (page, interval, count = 30) =>
   page.evaluate(
-    (interval) =>
-      window.__vm.BoardScene.autoQualityCheck(new Array(30).fill(interval)),
-    interval
+    ([interval, count]) =>
+      window.__vm.BoardScene.autoQualityCheck(new Array(count).fill(interval)),
+    [interval, count]
+  );
+// Tiltak, an engine in a worker in the tab, running or not, as the store
+// has it
+const engineInTab = (page, on) =>
+  page.evaluate(
+    (on) =>
+      window.app.$store.commit("analysis/SET_BOT_STATE", {
+        botID: "tiltak",
+        changes: { isRunning: on },
+      }),
+    on
   );
 const stored = (page) =>
   page.evaluate(() => window.app.$store.state.ui.board3DAutoQuality);
@@ -1244,15 +1256,7 @@ test("Auto judges no moves while an engine in the tab analyses, and settles", as
   await sceneQuality(page, { auto: true });
   await show(page);
   await freshAuto(page);
-  const running = (on) =>
-    page.evaluate(
-      (on) =>
-        window.app.$store.commit("analysis/SET_BOT_STATE", {
-          botID: "tiltak",
-          changes: { isRunning: on },
-        }),
-      on
-    );
+  const running = (on) => engineInTab(page, on);
   const engineRunning = () =>
     page.evaluate(
       () => window.app.$store.getters["analysis/localEngineRunning"]
@@ -1321,6 +1325,84 @@ test("Auto judges no moves while an engine in the tab analyses, and settles", as
   await sceneAtRest(page);
   expect(await tierShown(page)).toBe("medium");
   expect(await stored(page)).toBe(null);
+});
+
+// A check set aside for an engine counts toward settling only once it
+// covers as many moving frames as a verdict needs; until then its frames
+// are kept, and the check after the engine stops is set aside too. A short
+// engine run leaves Auto settling, free to step down after it
+test("Auto counts the checks set aside for an engine only once they cover enough moves", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page);
+  await freshAuto(page);
+  // How many times the scene's moving frames have been let go
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const clear = scene.clearMotionIntervals;
+    window.__cleared = 0;
+    scene.clearMotionIntervals = function () {
+      window.__cleared += 1;
+      return clear.apply(this, arguments);
+    };
+  });
+  const cleared = () => page.evaluate(() => window.__cleared);
+  const engineRan = () => page.evaluate(() => window.__vm.BoardScene.engineRan);
+  const short = AUTO.minIntervals - 1;
+  await engineInTab(page, true);
+  try {
+    // Short of a verdict: uncounted, and the frames kept, not let go
+    for (let i = 0; i < AUTO.settleChecks; i++) {
+      expect(await autoCheck(page, 40, short)).toMatchObject({
+        tier: "medium",
+        checks: 0,
+        settled: false,
+        engine: true,
+        remember: null,
+      });
+    }
+    expect(await cleared()).toBe(0);
+    expect(await autoCheck(page, 40)).toMatchObject({
+      checks: 1,
+      engine: true,
+    });
+    expect(await cleared()).toBe(1);
+    expect(await autoCheck(page, 40)).toMatchObject({
+      checks: 2,
+      engine: true,
+    });
+  } finally {
+    await engineInTab(page, false);
+  }
+  // After it stops: a short check is set aside, uncounted, and the next
+  // set aside as well
+  expect(await autoCheck(page, 40, short)).toMatchObject({
+    checks: 2,
+    engine: true,
+  });
+  expect(await engineRan()).toBe(true);
+  expect(await cleared()).toBe(2);
+  expect(await autoCheck(page, 40)).toMatchObject({
+    checks: 3,
+    engine: true,
+  });
+  expect(await engineRan()).toBe(false);
+  expect(await stored(page)).toBe(null);
+  // Not settled: two slow checks in a row step down
+  expect(await autoCheck(page, 40)).toMatchObject({
+    tier: "medium",
+    checks: 4,
+    verdict: "slow",
+  });
+  expect(await autoCheck(page, 40)).toMatchObject({
+    tier: "low",
+    checks: 5,
+    settled: true,
+    remember: "low",
+  });
+  await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  expect(await stored(page)).toBe("low");
 });
 
 test("a tier that fails its trial is dropped for the session", async ({

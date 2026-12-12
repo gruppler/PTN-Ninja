@@ -66,7 +66,7 @@ import {
   setSlowMotion,
 } from "../../scene3d/slowMotion";
 import { animationSpeedOf } from "../../utils/animationSpeed";
-import { autoQuality, measure, qualityTier } from "../../utils/quality";
+import { autoQuality, enough, measure, qualityTier } from "../../utils/quality";
 import { createTierChange } from "../../scene3d/tiers";
 import { player } from "../../sound";
 
@@ -213,6 +213,15 @@ const freshAuto = (ui) => ({
   refused: [],
   slow: 0,
   checks: 0,
+});
+// Auto's state for the session, from a check's result
+const keepAuto = ({ tier, streak, trial, refused, slow, checks }) => ({
+  tier,
+  streak,
+  trial,
+  refused,
+  slow,
+  checks,
 });
 
 // What the scene must have been given before its first frame. Not the
@@ -1381,17 +1390,22 @@ export default {
     // frames' intervals, the scene's since the last check unless given:
     // applies a changed tier, and stores the tier to remember. Returns the
     // check's result, or null where Auto is off. Where an engine in this
-    // tab has analysed since the last check, its intervals are let go
-    // unjudged, and the check judges nothing but counts toward settling
-    // (`engine` true).
+    // tab has analysed since the last check, the check is set aside
+    // (`engine` true): it judges nothing, and once its intervals are as
+    // many as a verdict needs, they are let go and it counts toward
+    // settling. Until then they are kept, as a check with too few keeps
+    // them, and the checks after are set aside too, so no frame drawn
+    // while the engine ran is judged.
     autoQualityCheck(intervals) {
       if (!this.autoOn) return null;
+      const list =
+        intervals || (this.scene ? this.scene.motionIntervals() : []);
       if (this.engineRan || this.localEngineRunning) {
-        this.engineRan = this.localEngineRunning;
-        if (this.scene) this.scene.clearMotionIntervals();
-        const next = autoQuality(autoSession, [], { engine: true });
-        const { tier, streak, trial, refused, slow, checks } = next;
-        autoSession = { tier, streak, trial, refused, slow, checks };
+        const full = enough(list);
+        this.engineRan = this.localEngineRunning || !full;
+        if (full && this.scene) this.scene.clearMotionIntervals();
+        const next = autoQuality(autoSession, list, { engine: true });
+        autoSession = keepAuto(next);
         Object.assign(this.qualityReadout, {
           median: null,
           p75: null,
@@ -1400,12 +1414,9 @@ export default {
         });
         return next;
       }
-      const list =
-        intervals || (this.scene ? this.scene.motionIntervals() : []);
       const next = autoQuality(autoSession, list);
-      const { tier, streak, trial, refused, slow, checks, remember, verdict } =
-        next;
-      autoSession = { tier, streak, trial, refused, slow, checks };
+      const { tier, remember, verdict } = next;
+      autoSession = keepAuto(next);
       const measured = measure(list);
       Object.assign(this.qualityReadout, {
         tier,
