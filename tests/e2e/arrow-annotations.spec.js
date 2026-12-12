@@ -434,6 +434,92 @@ test.describe("annotations belong to the position", () => {
     expect((await game(page)).arrows).toEqual(["e4>e2"]);
   });
 
+  test("undoing a turn turns the annotations back, with any drawn since", async ({
+    page,
+  }) => {
+    const stored = () =>
+      page.evaluate(() => window.app.$store.state.game.list[0].annotations);
+    await goTo(page, { text: "e5" });
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/APPLY_TRANSFORM", [2, 0])
+    );
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["e4>e2"]);
+    // Drawn on the turned board: b1 is d5 turned back
+    await square(page, "b1").click();
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual(["b1"]);
+
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await expect.poll(stored).toEqual({
+      "a1 e5": {
+        squares: { d5: expect.any(String) },
+        arrows: [expect.objectContaining({ from: "a2", to: "a4" })],
+      },
+    });
+    await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
+    await expect.poll(stored).toEqual({
+      "e5 a1": {
+        squares: { b1: expect.any(String) },
+        arrows: [expect.objectContaining({ from: "e4", to: "e2" })],
+      },
+    });
+  });
+
+  test("editing an annotation note in the PTN changes the annotations", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SAVE_ANNOTATIONS_TO_NOTES")
+    );
+    // Drawn after saving, on another position, so not in the notes
+    await goTo(page, { text: "e5" });
+    await drag(page, "b1", "b3");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
+
+    const edit = (from, to) =>
+      page.evaluate(
+        ({ from, to }) =>
+          window.app.$store.dispatch(
+            "game/SET_CURRENT_PTN",
+            window.app.$game.ptn.replace(from, to)
+          ),
+        { from, to }
+      );
+    // An edit elsewhere leaves the annotations alone
+    await edit('[Size "5"]', '[Size "5"]\n[Player1 "Someone"]');
+    const at = (plyID) =>
+      page.evaluate(
+        (plyID) =>
+          window.app.$store.getters["game/plyAnnotations"](plyID).arrows.map(
+            ({ from, to }) => from + ">" + to
+          ),
+        plyID
+      );
+    expect(await at(1)).toEqual(["b1>b3"]);
+    expect(await at(3)).toEqual(["a2>a4"]);
+
+    // Changing the note changes its position's annotations, undoably
+    await edit("a2>a4=", "a2>a5=");
+    await expect.poll(() => at(3)).toEqual(["a2>a5"]);
+    expect(await at(1)).toEqual(["b1>b3"]);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await expect.poll(() => at(3)).toEqual(["a2>a4"]);
+    await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
+    await expect.poll(() => at(3)).toEqual(["a2>a5"]);
+
+    // Removing the note removes them
+    await edit(/ ?\{draw:[^}]*\}/, "");
+    await expect.poll(() => at(3)).toEqual([]);
+    expect(await at(1)).toEqual(["b1>b3"]);
+  });
+
   test("highlights saved for a whole game move to its position", async ({
     page,
   }) => {

@@ -936,9 +936,15 @@ export default class GameBase {
   }
 
   updatePTN(ptn, recordChange = true) {
-    const update = () => this.init({ ...this.params, ptn });
+    const meta = {};
+    const update = () => {
+      const changes = this._initKeepingNoteAnnotations({ ...this.params, ptn });
+      if (changes) {
+        meta.annotations = { changes };
+      }
+    };
     if (recordChange) {
-      this.recordChange(update);
+      this.recordChange(update, meta);
     } else {
       update();
     }

@@ -1,6 +1,11 @@
-import Comment, { formatAnnotation, setBotName } from "./PTN/Comment";
+import Comment, {
+  formatAnnotation,
+  parseAnnotation,
+  setBotName,
+} from "./PTN/Comment";
 import Evaluation from "./PTN/Evaluation";
 import Ply from "./PTN/Ply";
+import { inverseBoardTransform } from "../utils/boardTransform";
 
 import { isFunction, omit } from "lodash";
 
@@ -14,6 +19,26 @@ const freezeAnnotation = ({ squares = {}, arrows = [] }) =>
     squares: Object.freeze({ ...squares }),
     arrows: Object.freeze(arrows.map((arrow) => Object.freeze({ ...arrow }))),
   });
+
+const plainAnnotation = ({ squares, arrows }) => ({
+  squares: { ...squares },
+  arrows: arrows.map((arrow) => ({ ...arrow })),
+});
+
+// Stored annotations with the `index` side (0 before, 1 after) of each of
+// `changes` ({ [key]: [before, after] }) applied
+const applyAnnotationChanges = (stored, changes, index) => {
+  const result = { ...stored };
+  Object.keys(changes).forEach((key) => {
+    const value = changes[key][index];
+    if (value) {
+      result[key] = value;
+    } else {
+      delete result[key];
+    }
+  });
+  return result;
+};
 
 export default class GameComments {
   // Detect PV format from existing comments
@@ -334,13 +359,13 @@ export default class GameComments {
     this.annotationsElsewhere = elsewhere;
   }
 
-  // The stored annotations (by line key) of the game as `transform` turns it
-  _transformAnnotations(transform) {
+  // Stored annotations (by line key; the game's unless given) as `transform`
+  // turns them
+  _transformAnnotations(transform, stored = this.annotations) {
     const mapCoord = (coord) =>
       String(Ply.parse(coord).transform(this.size, transform));
     const mapText = (text) =>
       Ply.parse(Ply.parse(text).transform(this.size, transform)).toString(true);
-    const stored = this.annotations;
     const result = {};
     Object.keys(stored).forEach((key) => {
       const { squares, arrows } = stored[key];
@@ -358,6 +383,67 @@ export default class GameComments {
       };
     });
     return result;
+  }
+
+  // The annotation notes in the PTN, by line key ({ [key]: message })
+  _noteAnnotations() {
+    const result = {};
+    Object.keys(this.notes).forEach((plyID) => {
+      const note = this.notes[plyID].find((note) => note.isAnnotation);
+      if (note) {
+        result[this._annotationKey(Number(plyID))] = note.message;
+      }
+    });
+    return result;
+  }
+
+  // Parses the game again from `params`, as an edit to its PTN does, and
+  // takes in the annotation notes the edit added, changed or removed.
+  // Returns those changes, as { [key]: [before, after] } (null for none),
+  // for undo and redo, or null when there are none.
+  _initKeepingNoteAnnotations(params) {
+    const notesBefore = this._noteAnnotations();
+    const stored = this.annotations;
+    this.init({ ...params, annotations: stored });
+    const notesAfter = this._noteAnnotations();
+    const changes = {};
+    Object.keys({ ...notesBefore, ...notesAfter }).forEach((key) => {
+      if (notesBefore[key] === notesAfter[key]) {
+        return;
+      }
+      const parsed = notesAfter[key] ? parseAnnotation(notesAfter[key]) : null;
+      changes[key] = [
+        stored[key] || null,
+        isEmptyAnnotation(parsed) ? null : plainAnnotation(parsed),
+      ];
+    });
+    if (!Object.keys(changes).length) {
+      return null;
+    }
+    this._loadAnnotations(applyAnnotationChanges(stored, changes, 1));
+    this.board.updateCommentsOutput();
+    return changes;
+  }
+
+  // The stored annotations as undoing (or redoing) a history entry leaves
+  // them: turned back with the board, or with the changes an edit of their
+  // notes made taken back. Others drawn since stay as they are.
+  _annotationsForHistory(entry, isUndo) {
+    let stored = this.annotations;
+    const meta = entry.meta && entry.meta.annotations;
+    if (!meta) {
+      return stored;
+    }
+    if (meta.transform) {
+      stored = this._transformAnnotations(
+        isUndo ? inverseBoardTransform(meta.transform) : meta.transform,
+        stored
+      );
+    }
+    if (meta.changes) {
+      stored = applyAnnotationChanges(stored, meta.changes, isUndo ? 0 : 1);
+    }
+    return stored;
   }
 
   // Replaces the drawn annotations of a position (by its ply id, -1 before
