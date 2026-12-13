@@ -17,6 +17,7 @@ export default {
   Annotate: "Annotate",
   Apply: "Apply",
   "Apply Transformation": "Apply Transformation",
+  "Arrow Annotation Opacity": "Arrow Annotation Opacity",
   Author: "Author",
   "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",

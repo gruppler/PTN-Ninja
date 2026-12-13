@@ -11,6 +11,7 @@ const defaultState = {
     positionNotes: true,
   },
   animateBoard: true,
+  arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
   axisLabelsSmall: true,

@@ -106,6 +106,7 @@ async function fresh(page) {
     const store = window.app.$store;
     await store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
     await store.dispatch("ui/SET_UI", ["highlighterColor", ""]);
+    await store.dispatch("ui/SET_UI", ["arrowOpacity", 75]);
   });
   // Nothing focused, so hotkeys land on the document
   await page.evaluate(() => document.activeElement?.blur());
@@ -184,12 +185,71 @@ test.describe("drawing", () => {
     expect((await game(page)).plies).toBe(4);
   });
 
-  test("drawn arrows are three-quarters opaque", async ({ page }) => {
+  test("the opacity setting applies to drawn arrows", async ({ page }) => {
     await toggleMode(page);
     await drag(page, "a2", "a5");
     const opacity = () =>
       arrowsDrawn(page).locator("g").first().getAttribute("opacity");
     await expect.poll(opacity).toBe("0.75");
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["arrowOpacity", 40])
+    );
+    await expect.poll(opacity).toBe("0.4");
+  });
+
+  test("dragging over an arrow in its color dims it, and releasing removes it at once", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "d2");
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    const opacity = async () =>
+      Number(
+        await arrowsDrawn(page).locator("g").first().getAttribute("opacity")
+      );
+    const a = await center(page, "a2");
+    const b = await center(page, "d2");
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    // Still one arrow, the existing one, dimmed: no preview beside it
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    await expect.poll(opacity).toBeCloseTo(0.75 * 0.35, 3);
+    await page.mouse.up();
+    await expect(arrowsDrawn(page)).toHaveCount(0);
+    expect((await game(page)).arrows).toEqual([]);
+  });
+
+  test("dragging over an arrow in another color previews the new color at full opacity", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "d2");
+    const before = await arrowsDrawn(page)
+      .locator("polygon")
+      .first()
+      .getAttribute("fill");
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["highlighterColor", "#ff0000"])
+    );
+    const a = await center(page, "a2");
+    const b = await center(page, "d2");
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    await expect
+      .poll(() =>
+        arrowsDrawn(page).locator("polygon").first().getAttribute("fill")
+      )
+      .not.toBe(before);
+    await expect
+      .poll(() =>
+        arrowsDrawn(page).locator("g").first().getAttribute("opacity")
+      )
+      .toBe("0.75");
+    await page.mouse.up();
+    await expect(arrowsDrawn(page)).toHaveCount(1);
   });
 });
 
@@ -793,7 +853,7 @@ test.describe("the PTN panel", () => {
         return c && c.arrows && c.arrows.map((a) => a.from + ">" + a.to);
       })
       .toEqual(["a2>a4"]);
-    expect((await config()).arrowOpacity).toBeUndefined();
+    expect((await config()).arrowOpacity).toBe(75);
   });
 });
 
@@ -886,5 +946,35 @@ test.describe("toggles and settings", () => {
     await steady(page);
     await button.click();
     await expect.poll(async () => (await game(page)).annotating).toBe(false);
+  });
+
+  test("Arrow Annotation Opacity is in Settings, under Annotations", async ({
+    page,
+  }) => {
+    await fresh(page);
+    await page.evaluate(async () => {
+      await window.app.$router.push("/settings/analysis").catch(() => {});
+    });
+    await expect(page.locator(".settings-dialog")).toBeVisible();
+    await page.getByPlaceholder("Search Settings").fill("arrow");
+    const row = page.locator(
+      '.settings-results [data-setting="ui:arrowOpacity"]'
+    );
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Arrow Annotation Opacity");
+    // The slider changes the setting
+    const track = row
+      .locator('[role="slider"] .q-slider__track-container')
+      .first();
+    await track.focus();
+    await expect(track).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.arrowOpacity))
+      .toBe(70);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      window.app.$router.back();
+    });
   });
 });

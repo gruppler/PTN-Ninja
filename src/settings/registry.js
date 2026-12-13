@@ -398,6 +398,18 @@ export const SETTINGS = [
     section: "annotations",
     sync: "always",
   }),
+  // How opaque drawn arrows are
+  ui("arrowOpacity", {
+    label: "Arrow Annotation Opacity",
+    keywords: ["arrows", "transparency", "drawing"],
+    control: "slider",
+    min: 5,
+    max: 100,
+    step: 5,
+    category: "analysis",
+    section: "annotations",
+    sync: "always",
+  }),
 
   // Analysis / Saving
   analysis("pvsToSave", {

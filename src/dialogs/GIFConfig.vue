@@ -373,6 +373,7 @@ export default {
               : null
           );
           options.arrows = options.arrowsByFrame[0];
+          options.arrowOpacity = this.$store.state.ui.arrowOpacity;
         }
       }
 

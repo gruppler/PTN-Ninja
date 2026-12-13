@@ -52,16 +52,13 @@ import {
   stackTopOffset,
 } from "../../utils/arrowGeometry";
 import {
+  DEFAULT_ARROW_OPACITY,
+  REMOVING_ARROW_OPACITY,
   annotationBorderColor,
   arrowKey,
   isHorizontalArrow,
   squaresOnSegment,
 } from "../../utils/annotations";
-
-// Drawn arrows are translucent so they never fully hide the board underneath.
-// The one being dragged looks no different from a finished one, and exports
-// draw them at the same opacity (TPS-Ninja's default).
-const ARROW_OPACITY = 0.75;
 
 // Drawn arrows share their geometry with the analysis move visualizations
 // (see utils/arrowGeometry), minus the pickup and drop-count markers.
@@ -77,6 +74,12 @@ export default {
   computed: {
     board3D() {
       return this.$store.state.ui.board3D;
+    },
+    // Drawn arrows are translucent so they never fully hide the board
+    // underneath. The one being dragged looks no different from a finished one.
+    arrowOpacity() {
+      const value = this.$store.state.ui.arrowOpacity;
+      return (value == null ? DEFAULT_ARROW_OPACITY : value) / 100;
     },
     boardSize() {
       return this.$store.state.game.config.size;
@@ -108,9 +111,16 @@ export default {
         preview.from !== preview.to
       ) {
         const key = arrowKey(preview.from, preview.to);
+        const existing = arrows.find((arrow) => arrow.key === key);
+        // Releasing on an arrow of the same color removes it: show it dimmed
+        if (existing && existing.color === preview.color) {
+          return arrows.map((arrow) =>
+            arrow === existing ? { ...arrow, removing: true } : arrow
+          );
+        }
         // The preview replaces an identical arrow rather than sitting beside it
         return arrows
-          .filter((arrow) => arrow.key !== key)
+          .filter((arrow) => arrow !== existing)
           .concat({ ...preview, key: "preview" });
       }
       return arrows;
@@ -177,7 +187,8 @@ export default {
         strokeWidth: ARROW_STROKE_WIDTH,
         borderStrokeWidth: ARROW_STROKE_WIDTH + borderWidth * 2,
         headBorderWidth: borderWidth,
-        opacity: ARROW_OPACITY,
+        opacity:
+          this.arrowOpacity * (arrow.removing ? REMOVING_ARROW_OPACITY : 1),
         style: this.board3D ? arrow3DStyle(squares, this.boardSquares) : {},
       };
     },
