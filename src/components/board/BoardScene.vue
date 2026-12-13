@@ -505,12 +505,17 @@ export default {
       ) {
         // The preview replaces an identical arrow rather than sitting beside
         // it, and follows the pointer (`live`). Over one already there in
-        // its colour, it is that one, which, let go, it takes away.
+        // its colour, it is that one, dimmed (`removing`), which, let go, it
+        // takes away at once, as the 2D board's AnnotationOverlay does.
         const key = arrowKey(preview.from, preview.to);
         const there = arrows.find(
           (arrow) => arrowKey(arrow.from, arrow.to) === key
         );
-        if (!there || colorOf(there) !== colorOf(preview)) {
+        if (there && colorOf(there) === colorOf(preview)) {
+          arrows = arrows.map((arrow) =>
+            arrow === there ? { ...arrow, live: true, removing: true } : arrow
+          );
+        } else {
           arrows = arrows
             .filter((arrow) => arrow !== there)
             .concat({ ...preview, live: true });
@@ -524,6 +529,7 @@ export default {
           color: colorOf(arrow),
           border: annotationBorderColor(colorOf(arrow)),
           live: Boolean(arrow.live),
+          removing: Boolean(arrow.removing),
         })),
         board: state.game.board,
         squares: this.squares,

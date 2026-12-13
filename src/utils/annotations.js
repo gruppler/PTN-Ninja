@@ -6,6 +6,10 @@ import { isDark, isDarkDark } from "../themes";
 // is not set
 export const DEFAULT_ARROW_OPACITY = 75;
 
+// Drawing an arrow over one already there in its colour takes that one away
+// when let go; until then it shows at this share of its opacity
+export const REMOVING_ARROW_OPACITY = 0.35;
+
 // A drawn arrow is identified by its start/end pair, so any number of arrows
 // may share a starting square as long as they end on different ones.
 export function arrowKey(from, to) {

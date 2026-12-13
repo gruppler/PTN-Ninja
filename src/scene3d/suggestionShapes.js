@@ -21,6 +21,7 @@ import {
 } from "../utils/suggestions";
 import { LINE_START, groupOverlappingArrows } from "../utils/arrowGeometry";
 import {
+  REMOVING_ARROW_OPACITY,
   arrowKey,
   isHorizontalArrow,
   squaresOnSegment,
@@ -404,8 +405,10 @@ export const ANNOTATION_KEY = "annotation:";
 // (layout.squares): suggestionShapes's arrows, each `strength` (Arrow
 // Annotation Opacity) and `alpha` (its colour's own), with no tail and no
 // badges, and in its own colours: `fill` and `border` (hex). Each of
-// `arrows` is { from, to, color, border, live? (the one being drawn) },
-// oldest first, as the 2D board takes them for its lanes.
+// `arrows` is { from, to, color, border, live? (the one being drawn, or the
+// one it is over, which let go it takes away), removing? (that one, which
+// shows at REMOVING_ARROW_OPACITY of `strength`) }, oldest first, as the 2D
+// board takes them for its lanes.
 //
 // Each shape's `id` is its arrow's (ANNOTATION_KEY and its arrowKey); its
 // `key` that and what it looks like on the board (its colour, its lane and
@@ -444,7 +447,7 @@ export function annotationShapes({ arrows, board, squares, size, strength }) {
       color: null,
       fill: arrow.color,
       border: arrow.border,
-      strength,
+      strength: strength * (arrow.removing ? REMOVING_ARROW_OPACITY : 1),
       alpha: isNaN(a) ? 1 : a,
       width: LINE_WIDTH,
       arcs: path.arcs,

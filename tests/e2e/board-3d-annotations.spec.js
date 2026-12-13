@@ -369,7 +369,9 @@ test("the arrow being drawn follows the pointer at once", async ({ page }) => {
   expect((await store(page)).arrows).toEqual([]);
 });
 
-test("drawing an arrow again takes it away, fading", async ({ page }) => {
+test("drawing an arrow again dims it while drawn over, then takes it away at once", async ({
+  page,
+}) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0]);
   // Drawing in red
@@ -385,16 +387,84 @@ test("drawing an arrow again takes it away, fading", async ({ page }) => {
   await page.mouse.move(b2.x, b2.y);
   await page.mouse.down();
   await page.mouse.move(b5.x, b5.y, { steps: 4 });
+  // Drawn over, the one arrow there is the saved one, dimmed
+  const dimmed = 0.75 * 0.35;
+  await expect
+    .poll(async () =>
+      (await drawn(page)).state
+        .filter((s) => idOf(s.key) === KEY("b2", "b5"))
+        .map((s) => Math.round(s.opacity * 1000) / 1000)
+    )
+    .toEqual([Math.round(dimmed * 1000) / 1000]);
   await frame(page);
   await page.mouse.up();
   await expect.poll(async () => (await store(page)).arrows).toEqual([]);
   await expect.poll(async () => (await drawn(page)).state).toEqual([]);
   const frames = await recorded(page);
-  // Whole while it is drawn over, then fading out
-  expect(
-    frames.some((shown) => shown.some(({ opacity }) => fading(opacity))),
-    JSON.stringify(frames)
-  ).toBe(true);
+  // On the way to b5 the arrow being drawn may move the saved one aside, as
+  // any arrow beside it does. From the frame it is dimmed it stays so, then,
+  // let go, is gone at once: never fading out
+  const ours = frames.map((shown) =>
+    shown.filter(({ id }) => id === KEY("b2", "b5")).map((s) => s.opacity)
+  );
+  const first = ours.findIndex(
+    (seen) => seen.length === 1 && Math.abs(seen[0] - dimmed) < 1e-6
+  );
+  expect(first, JSON.stringify(ours)).toBeGreaterThanOrEqual(0);
+  const after = ours.slice(first);
+  const gone = after.findIndex((seen) => !seen.length);
+  expect(gone, JSON.stringify(after)).toBeGreaterThan(0);
+  after.forEach((seen, i) =>
+    expect(seen, `frame ${first + i}`).toEqual(
+      i < gone ? [expect.closeTo(dimmed, 6)] : []
+    )
+  );
+});
+
+test("an arrow drawn over and left comes back whole at once", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "low", [0, 0]);
+  await setUI(page, "highlighterColor", RED);
+  await annotate(page);
+  await setArrows(page, [["b2", "b5", RED]]);
+  await arrowShape(page, KEY("b2", "b5"));
+  const at = async (coord) => onPage(page, await squareTop(page, coord));
+  const [b2, b4, b5] = [await at("b2"), await at("b4"), await at("b5")];
+  await page.mouse.move(b2.x, b2.y);
+  await page.mouse.down();
+  await page.mouse.move(b5.x, b5.y, { steps: 4 });
+  const opacityOf = async (id) =>
+    (await drawn(page)).state
+      .filter((s) => idOf(s.key) === id)
+      .map((s) => Math.round(s.opacity * 1000) / 1000);
+  await expect
+    .poll(() => opacityOf(KEY("b2", "b5")))
+    .toEqual([Math.round(0.75 * 0.35 * 1000) / 1000]);
+  await record(page);
+  // Off it, to b4: the saved one whole again, beside the one being drawn
+  await page.mouse.move(b4.x, b4.y, { steps: 2 });
+  await expect.poll(() => opacityOf(KEY("b2", "b4"))).toEqual([0.75]);
+  await frame(page);
+  const frames = await recorded(page);
+  frames.forEach((shown, i) =>
+    shown
+      .filter(({ id }) => id === KEY("b2", "b5"))
+      .forEach(({ opacity }) =>
+        expect(
+          Math.abs(opacity - 0.75) < 1e-6 ||
+            Math.abs(opacity - 0.75 * 0.35) < 1e-6,
+          `frame ${i}: ${opacity}`
+        ).toBe(true)
+      )
+  );
+  expect(await opacityOf(KEY("b2", "b5"))).toEqual([0.75]);
+  // Let go there, both are saved
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await store(page)).arrows.sort())
+    .toEqual(["b2>b4", "b2>b5"]);
 });
 
 test("where two arrows cross, the newer lies over the older", async ({

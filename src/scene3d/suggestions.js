@@ -843,7 +843,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
   };
   let colors = { 1: PLACEHOLDER, 2: PLACEHOLDER };
   let rim = 0.0065;
-  // Each key's fade: { opacity, to, at (when it was last moved on) }
+  // Each key's fade: { opacity, to, at (when it was last moved on), live
+  // (whether its shape was live when last given) }
   const fades = new Map();
   // Where each key's alphas are in each mesh: { mesh: [first, count] }
   let ranges = new Map();
@@ -1399,9 +1400,13 @@ export function createSuggestions(parent, invalidate = () => {}) {
         const to = target(shape);
         const fade = fades.get(shape.key) ||
           handed.get(shape.key) || { opacity: shape.live ? to : 0 };
-        if (!animate) {
+        // A live one changes at once, and so does one that was live a moment
+        // ago: a saved arrow dims at once while one drawn over it would take
+        // it away, and comes back at once when the drawing moves off it
+        if (!animate || shape.live || fade.live) {
           fade.opacity = to;
         }
+        fade.live = Boolean(shape.live);
         // It goes on toward wherever it is now to go, at the same pace: a
         // running engine gives the same ones again and again, their
         // strengths moving, far sooner than a fade lasts, and a fade begun
