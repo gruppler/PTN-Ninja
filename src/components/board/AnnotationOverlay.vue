@@ -58,7 +58,10 @@ import {
   squaresOnSegment,
 } from "../../utils/annotations";
 
-const DEFAULT_ARROW_OPACITY = 75;
+// Drawn arrows are translucent so they never fully hide the board underneath.
+// The one being dragged looks no different from a finished one, and exports
+// draw them at the same opacity (TPS-Ninja's default).
+const ARROW_OPACITY = 0.75;
 
 // Drawn arrows share their geometry with the analysis move visualizations
 // (see utils/arrowGeometry), minus the pickup and drop-count markers.
@@ -74,12 +77,6 @@ export default {
   computed: {
     board3D() {
       return this.$store.state.ui.board3D;
-    },
-    // Drawn arrows are translucent so they never fully hide the board
-    // underneath. The one being dragged looks no different from a finished one.
-    arrowOpacity() {
-      const value = this.$store.state.ui.arrowOpacity;
-      return (value == null ? DEFAULT_ARROW_OPACITY : value) / 100;
     },
     boardSize() {
       return this.$store.state.game.config.size;
@@ -180,7 +177,7 @@ export default {
         strokeWidth: ARROW_STROKE_WIDTH,
         borderStrokeWidth: ARROW_STROKE_WIDTH + borderWidth * 2,
         headBorderWidth: borderWidth,
-        opacity: this.arrowOpacity,
+        opacity: ARROW_OPACITY,
         style: this.board3D ? arrow3DStyle(squares, this.boardSquares) : {},
       };
     },

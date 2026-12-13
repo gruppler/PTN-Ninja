@@ -198,7 +198,6 @@ export default {
       }
       if ((annotations.arrows || []).length) {
         config.arrows = annotations.arrows;
-        config.arrowOpacity = this.$store.state.ui.arrowOpacity;
       }
       return config;
     },

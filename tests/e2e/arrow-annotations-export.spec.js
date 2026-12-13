@@ -44,7 +44,6 @@ async function setup(page, { mode = true, arrows = [], squares = {} }) {
         squares,
         arrows,
       });
-      await store.dispatch("ui/SET_UI", ["arrowOpacity", 60]);
     },
     { mode, arrows, squares }
   );
@@ -72,7 +71,8 @@ test.describe("drawn arrows in exports", () => {
     await openDialog(page, "image", "PNGConfig");
     const config = await fromDialog(page, "PNGConfig", "vm.getExportConfig()");
     expect(config.arrows).toEqual([RED, BLUE]);
-    expect(config.arrowOpacity).toBe(60);
+    // Drawn at the renderer's own opacity, the same as on the board
+    expect(config.arrowOpacity).toBeUndefined();
     expect(config.highlighter).toEqual({ c1: "#00ff00" });
 
     // Drawn by the renderer, in their colors, at their opacity
@@ -183,7 +183,7 @@ test.describe("drawn arrows in exports", () => {
       null,
     ]);
     expect(options.arrowsByFrame).toEqual([null, null, null, null, [RED]]);
-    expect(options.arrowOpacity).toBe(60);
+    expect(options.arrowOpacity).toBeUndefined();
     // The server's request carries them as JSON, and the options stay as
     // they were
     const url = decodeURIComponent(

@@ -106,7 +106,6 @@ async function fresh(page) {
     const store = window.app.$store;
     await store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
     await store.dispatch("ui/SET_UI", ["highlighterColor", ""]);
-    await store.dispatch("ui/SET_UI", ["arrowOpacity", 75]);
   });
   // Nothing focused, so hotkeys land on the document
   await page.evaluate(() => document.activeElement?.blur());
@@ -185,16 +184,12 @@ test.describe("drawing", () => {
     expect((await game(page)).plies).toBe(4);
   });
 
-  test("the opacity setting applies to drawn arrows", async ({ page }) => {
+  test("drawn arrows are three-quarters opaque", async ({ page }) => {
     await toggleMode(page);
     await drag(page, "a2", "a5");
     const opacity = () =>
       arrowsDrawn(page).locator("g").first().getAttribute("opacity");
     await expect.poll(opacity).toBe("0.75");
-    await page.evaluate(() =>
-      window.app.$store.dispatch("ui/SET_UI", ["arrowOpacity", 40])
-    );
-    await expect.poll(opacity).toBe("0.4");
   });
 });
 
@@ -317,6 +312,44 @@ test.describe("annotations belong to the position", () => {
       .toEqual(["e1"]);
     expect(await history()).toBe(before);
     expect((await game(page)).plies).toBe(4);
+  });
+
+  test("the toolbar's undo and redo buttons work on strokes", async ({
+    page,
+  }) => {
+    const undo = page.locator(".highlighter .q-btn:has(.mdi-undo)");
+    const redo = page.locator(".highlighter .q-btn:has(.mdi-redo)");
+    await toggleMode(page);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await drag(page, "a2", "d2");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>d2"]);
+    await undo.click();
+    await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+    await expect(undo).toBeDisabled();
+    await redo.click();
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>d2"]);
+    await expect(redo).toBeDisabled();
+    expect((await game(page)).plies).toBe(4);
+  });
+
+  test("on a phone, the toolbar keeps three swatches beside undo and redo", async ({
+    page,
+  }) => {
+    const swatches = page.locator(".highlighter > .q-btn--round");
+    await toggleMode(page);
+    await expect(swatches).toHaveCount(6);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(swatches).toHaveCount(3);
+    const toolbar = await page
+      .locator(".footer-toolbar .highlighter")
+      .boundingBox();
+    for (const icon of ["undo", "redo", "content-save"]) {
+      const button = page.locator(`.highlighter .q-btn:has(.mdi-${icon})`);
+      await expect(button).toBeVisible();
+      const box = await button.boundingBox();
+      expect(box.x + box.width).toBeLessThanOrEqual(toolbar.x + toolbar.width);
+    }
   });
 
   test("undoing a stroke on another position goes back to it", async ({
@@ -454,7 +487,7 @@ test.describe("annotations belong to the position", () => {
     await goTo(page, { text: "e5" });
     await drag(page, "b1", "b3");
     await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
-    const button = page.locator(".highlighter .q-btn:has(.mdi-message-plus)");
+    const button = page.locator(".highlighter .q-btn:has(.mdi-content-save)");
     // Primary while the PTN is out of date, and disabled once it isn't
     await expect(button).toHaveClass(/text-primary/);
     await button.click();
@@ -760,7 +793,7 @@ test.describe("the PTN panel", () => {
         return c && c.arrows && c.arrows.map((a) => a.from + ">" + a.to);
       })
       .toEqual(["a2>a4"]);
-    expect((await config()).arrowOpacity).toBe(75);
+    expect((await config()).arrowOpacity).toBeUndefined();
   });
 });
 
@@ -853,35 +886,5 @@ test.describe("toggles and settings", () => {
     await steady(page);
     await button.click();
     await expect.poll(async () => (await game(page)).annotating).toBe(false);
-  });
-
-  test("Arrow Annotation Opacity is in Settings, under Annotations", async ({
-    page,
-  }) => {
-    await fresh(page);
-    await page.evaluate(async () => {
-      await window.app.$router.push("/settings/analysis").catch(() => {});
-    });
-    await expect(page.locator(".settings-dialog")).toBeVisible();
-    await page.getByPlaceholder("Search Settings").fill("arrow");
-    const row = page.locator(
-      '.settings-results [data-setting="ui:arrowOpacity"]'
-    );
-    await expect(row).toBeVisible();
-    await expect(row).toContainText("Arrow Annotation Opacity");
-    // The slider changes the setting
-    const track = row
-      .locator('[role="slider"] .q-slider__track-container')
-      .first();
-    await track.focus();
-    await expect(track).toBeFocused();
-    await page.keyboard.press("ArrowLeft");
-    await expect
-      .poll(() => page.evaluate(() => window.app.$store.state.ui.arrowOpacity))
-      .toBe(70);
-    await page.keyboard.press("Escape");
-    await page.evaluate(() => {
-      window.app.$router.back();
-    });
   });
 });

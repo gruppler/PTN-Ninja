@@ -99,7 +99,6 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
   const arrows = getters["game/visibleHighlighterArrows"];
   if (arrows && arrows.length) {
     options.arrows = arrows.map(({ from, to, color }) => ({ from, to, color }));
-    options.arrowOpacity = state.ui.arrowOpacity;
   }
 
   if (options.showAnalysisBoard) {
