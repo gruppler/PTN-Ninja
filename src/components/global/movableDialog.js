@@ -100,7 +100,8 @@ export default {
     this.unwatchSize();
   },
   methods: {
-    // Put somewhere for the user: `glide`, it eases there from where it is
+    // Put somewhere for the user (beside another dialog): `glide`, it
+    // eases there from where it is
     moveTo(offset, glide) {
       if (glide) {
         this.isGliding = true;
@@ -125,14 +126,21 @@ export default {
       }
       this.sizeObserver = new ResizeObserver(() => this.keepOnScreen());
       this.sizeObserver.observe(target);
-      window.addEventListener("resize", this.keepOnScreen);
+      window.addEventListener("resize", this.keepOnScreenDrawn);
     },
     unwatchSize() {
       if (this.sizeObserver) {
         this.sizeObserver.disconnect();
         this.sizeObserver = null;
-        window.removeEventListener("resize", this.keepOnScreen);
+        window.removeEventListener("resize", this.keepOnScreenDrawn);
       }
+    },
+    // The window resized: kept on screen where it is drawn then, once any
+    // place another handler of the resize has given it is drawn too (the
+    // editors', put side by side again: Editors.vue settle). Two ticks:
+    // past Vue's own, whichever handler ran first.
+    keepOnScreenDrawn() {
+      this.$nextTick(() => this.$nextTick(this.keepOnScreen));
     },
     // Shift a moved dialog back on screen
     keepOnScreen() {

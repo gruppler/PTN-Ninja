@@ -272,7 +272,7 @@ test.describe("theme editor", () => {
         .filter({ hasText: text });
     await expect(within("board", "Board Style")).toHaveCount(1);
     await expect(within("board", "Checker")).not.toHaveCount(0);
-    await expect(within("pieces", "Stone Border Width")).toHaveCount(1);
+    await expect(within("pieces", "Piece Border Width")).toHaveCount(1);
     await expect(
       page.locator('.theme-config [data-section="style"]')
     ).toHaveCount(0);
@@ -281,7 +281,7 @@ test.describe("theme editor", () => {
     await setSectionMode(page, "pieces", "custom");
     await expect(within("board", "Board Style")).toHaveCount(1);
     await expect(within("board", "Checker")).not.toHaveCount(0);
-    await expect(within("pieces", "Stone Border Width")).toHaveCount(1);
+    await expect(within("pieces", "Piece Border Width")).toHaveCount(1);
 
     // A section chosen is scrolled to, under the header, and marked
     await page.locator('#theme-contents [data-section-link="rings"]').click();
@@ -289,7 +289,7 @@ test.describe("theme editor", () => {
       .poll(async () => {
         const [section, header] = await Promise.all([
           page.locator('.theme-config [data-section="rings"]').boundingBox(),
-          page.locator(".theme-config header").boundingBox(),
+          page.locator(".theme-config .dialog-content > header").boundingBox(),
         ]);
         return Math.abs(Math.round(section.y - (header.y + header.height)));
       })
@@ -306,6 +306,38 @@ test.describe("theme editor", () => {
     await expect(contents).not.toBeInViewport();
     await button.click();
     await expect(contents).toBeInViewport();
+  });
+
+  test("Escape closes the contents over the sections, and not the editor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await expect(page.locator("#theme-contents")).toHaveClass(
+      /contents-drawer--overlay/
+    );
+    await setColor(page, "primary", "#8bc34a");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .toBe("#8bc34a");
+
+    const button = page.locator(".theme-config .contents-btn");
+    const contents = page.locator("#theme-contents .q-drawer");
+    await button.click();
+    await expect(contents).toBeInViewport();
+    await expect(
+      page.locator("#theme-contents [aria-current]").first()
+    ).toBeFocused();
+
+    // Only the contents close; the editor and its change stay
+    await page.keyboard.press("Escape");
+    await expect(contents).not.toBeInViewport();
+    await expect(page.locator(".theme-config")).toBeVisible();
+    await expect(button).toBeFocused();
+    expect((await themeColors(page)).primary).toBe("#8bc34a");
+
+    // Escape again closes the editor, as it does with no contents open
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".theme-config")).toHaveCount(0);
   });
 
   test("shows sample PTN, and each PTN colour in Custom only", async ({
@@ -647,9 +679,8 @@ test.describe("theme editor", () => {
         { ...code, name, vars }
       );
       await dialog.getByText("Import", { exact: true }).click();
-      await expect
-        .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.name))
-        .toBe(name);
+      // (in the editor's field: the theme drawn keeps its name till Save)
+      await expect(dialog.getByLabel("Name")).toHaveValue(name);
       await expect.poll(shadowVar).toBe(value);
       await expect
         .poll(() =>
@@ -716,6 +747,71 @@ test.describe("theme editor", () => {
       .poll(() => page.evaluate(() => window.app.$store.state.ui.themeID))
       .toBe("before-shadow");
     await expect(shadowSlider(page)).toHaveAttribute("aria-valuenow", "0.5");
+  });
+
+  // (task 63, B) The editor previews the PTN colours, so it stays in sight
+  // while one is picked; a board colour's picker still shows the board
+  // through it
+  test("a PTN colour's picker leaves the editor in sight; a board colour's hides it", async ({
+    page,
+  }) => {
+    await setSectionMode(page, "ptn", "custom");
+    await setSectionMode(page, "board", "custom");
+    const content = page.locator(".theme-config .dialog-content");
+    const opacity = () =>
+      content.evaluate((el) => getComputedStyle(el).opacity);
+    // A colour field's picker: the last button after its input
+    const picker = (key) =>
+      page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator(`input[data-color="${key}"]`) })
+        .locator(".q-field__append .q-btn")
+        .last();
+    const menu = page.locator(".q-menu");
+
+    await picker("ptnCount1").scrollIntoViewIfNeeded();
+    await picker("ptnCount1").click();
+    await expect(menu).toBeVisible();
+    await expect(page.locator(".theme-config.seethrough")).toHaveCount(0);
+    expect(await opacity()).toBe("1");
+    await menu.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    await picker("board1").scrollIntoViewIfNeeded();
+    await picker("board1").click();
+    await expect(menu).toBeVisible();
+    await expect(page.locator(".theme-config.seethrough")).toHaveCount(1);
+    await expect.poll(opacity).toBe("0");
+    await menu.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.locator(".theme-config.seethrough")).toHaveCount(0);
+  });
+
+  // (task 63, C) A PTN colour's hint (Automatic or Custom) under its field
+  // leaves room before the next field
+  test("each PTN colour's hint clears the next field", async ({ page }) => {
+    await setSectionMode(page, "ptn", "custom");
+    const fields = page.locator(
+      '.theme-config [data-section="ptn"] .q-field:has(input[data-color])'
+    );
+    await expect(fields).toHaveCount(KEYS.length);
+    const gaps = await fields.evaluateAll((els) =>
+      els.slice(0, -1).map((el, i) => {
+        const hint = el.querySelector(".q-field__messages > div");
+        const next = els[i + 1].querySelector(".q-field__control");
+        return {
+          key: el.querySelector("input").dataset.color,
+          hint: hint ? hint.textContent.trim() : null,
+          gap:
+            next.getBoundingClientRect().top -
+            hint.getBoundingClientRect().bottom,
+        };
+      })
+    );
+    for (const { key, hint, gap } of gaps) {
+      expect(hint, key).toMatch(/^(Automatic|Custom)$/);
+      expect(gap, key).toBeGreaterThanOrEqual(8);
+    }
   });
 });
 

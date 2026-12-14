@@ -7,10 +7,18 @@ const END_SHORTEN = 0.15;
 const HEAD_LEN = 0.2;
 const HEAD_HALF = 0.1;
 const SHAFT_START_INSET = 0.05;
-const LANE_SPACING = 0.22;
 const STACK_SPACING = 0.07; // 7% of square size
 
 export const ARROW_STROKE_WIDTH = 0.08;
+// How far from its first square's middle an arrow's line begins, with no
+// stack to clear there (the 3D board's drawn arrows begin there too)
+export const LINE_START = START_SHORTEN + SHAFT_START_INSET;
+
+// How far apart two lanes lie, in squares, and how far to the side of its
+// squares' middles an arrow in lane `index` of `groupSize` lies
+export const LANE_SPACING = 0.22;
+export const laneOffset = ({ index, groupSize }) =>
+  groupSize > 1 ? (-(groupSize - 1) / 2 + index) * LANE_SPACING : 0;
 
 // Assigns overlapping arrows to parallel lanes so they fan out side by side
 // instead of stacking on top of each other. Each item must provide the
@@ -143,10 +151,7 @@ export function arrowGeometry({
   const ndy = dy / len;
 
   // Perpendicular offset for grouped arrows
-  let perpOffset = 0;
-  if (groupSize > 1) {
-    perpOffset = (-(groupSize - 1) / 2 + indexInGroup) * LANE_SPACING;
-  }
+  const perpOffset = laneOffset({ index: indexInGroup, groupSize });
   // World-consistent perpendicular so opposite directions do not collapse
   const isVerticalOnScreen = Math.abs(dy) > Math.abs(dx);
   const px = isVerticalOnScreen ? 1 : 0;

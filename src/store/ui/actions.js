@@ -18,6 +18,7 @@ import {
   notifyHint,
 } from "../../utilities";
 import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
+import { storedUI } from "../../utils/materials";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
@@ -119,7 +120,7 @@ function processThumbnailQueue() {
   });
 }
 
-export const SET_THEME = ({ state, getters, commit }, theme) => {
+export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
   if (isString(theme)) {
     theme = getters.theme(theme);
   }
@@ -128,7 +129,7 @@ export const SET_THEME = ({ state, getters, commit }, theme) => {
   }
   if (!state.embed) {
     try {
-      LocalStorage.set("theme", theme);
+      LocalStorage.set("theme", storedUI("theme", theme));
       if (theme.id) {
         LocalStorage.set("themeID", theme.id);
       }
@@ -144,6 +145,14 @@ export const SET_THEME = ({ state, getters, commit }, theme) => {
   // themeID setting, SET_UI theme, or an embed's &theme= URL param)
   if (theme.id && theme.id !== state.themeID) {
     commit("SET_UI", ["themeID", theme.id]);
+  }
+  // A theme chosen with the theme or materials editor open (the board's
+  // menu, Import Theme, the editors' own choice or Save): what closing them
+  // puts back from now on, and what they change from here. (Their previews
+  // commit the mutation, not this.)
+  if (rootState.themeEditor && rootState.themeEditor.editors.length) {
+    commit("themeEditor/SET_INITIAL_THEME", state.theme, { root: true });
+    commit("themeEditor/RESTART_SESSIONS", state.theme, { root: true });
   }
 };
 
@@ -167,7 +176,7 @@ export const SET_UI = (
   if (key in state.defaults) {
     if (!state.embed) {
       try {
-        LocalStorage.set(key, value);
+        LocalStorage.set(key, storedUI(key, value));
       } catch (error) {
         if (error.code === 22) {
           error = "localstorageFull";

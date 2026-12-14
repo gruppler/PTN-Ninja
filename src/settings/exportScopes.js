@@ -23,6 +23,7 @@ export const IMAGE_IDS = [
   "ui:axisLabels",
   "ui:axisLabelsSmall",
   "ui:verticalLayout",
+  "ui:verticalLayoutStyle",
   "ui:showAnalysisBoard",
   "ui:boardEvalBar",
 ];
@@ -70,6 +71,7 @@ export const EMBED_IDS = [
   "ui:axisLabelsSmall",
   "ui:verticalLayout",
   "ui:verticalLayoutAuto",
+  "ui:verticalLayoutStyle",
   "ui:board3D",
   "ui:showControls",
   "ui:showPlayButton",
@@ -129,7 +131,7 @@ export const EMBED_GROUPS = [
         ...hint("disableBoard"),
       }),
       localEntry("ui:disableStoneCycling", {
-        label: "Disable Stone Cycling",
+        label: "Disable Piece Cycling",
         ...hint("disableStoneCycling"),
         ...lockedBy("disableBoard", "settings.lockedByDisableBoard"),
       }),

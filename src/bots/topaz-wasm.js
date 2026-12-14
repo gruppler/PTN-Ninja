@@ -24,6 +24,9 @@ export default class TopazWasm extends Bot {
       ...options,
     });
 
+    // It runs in a worker in this tab (store/analysis/localEngine.js)
+    this.meta.runsInTab = true;
+
     this.init();
   }
 

@@ -70,11 +70,15 @@ test("on a narrow screen, the header's Contents button opens every category's se
 });
 
 test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
-  await page.goto("/settings/board/sound");
+  await page.goto("/settings/board/scene3d");
   await page.waitForSelector(".settings-dialog");
   // Every row of buttons, in each category that has them
   const seen = [];
-  for (const path of ["/settings/board/sound", "/settings/general"]) {
+  for (const path of [
+    "/settings/board/scene3d",
+    "/settings/board/sound",
+    "/settings/general",
+  ]) {
     await page.evaluate(async (path) => {
       await window.app.$router.push(path).catch(() => {});
     }, path);
@@ -119,6 +123,12 @@ test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
     }
   }
   expect(seen).toEqual(
-    expect.arrayContaining(["ui:sound", "ui:openDuplicate"])
+    expect.arrayContaining([
+      "ui:board3D",
+      "ui:board3DRotation",
+      "ui:board3DBuried",
+      "ui:sound",
+      "ui:openDuplicate",
+    ])
   );
 });

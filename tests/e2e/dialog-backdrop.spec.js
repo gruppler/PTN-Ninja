@@ -17,7 +17,6 @@ const open = async (page, path) => {
 const dialog = (page) => page.locator(".q-dialog");
 // The corner of the screen, well outside any dialog that isn't maximized
 const clickBackground = (page) => page.mouse.click(5, 5);
-
 test.describe("clicking a dialog's background", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });

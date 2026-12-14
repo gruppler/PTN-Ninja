@@ -35,6 +35,8 @@ export default class TiltakWasm extends TeiBot {
 
     // It reports WDL, and setMeta is frozen so it can't be learned
     this.meta.reportsWdl = true;
+    // It runs in a worker in this tab (store/analysis/localEngine.js)
+    this.meta.runsInTab = true;
 
     this.connect = null;
     this.disconnect = null;

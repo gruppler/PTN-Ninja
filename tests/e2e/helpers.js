@@ -13,13 +13,119 @@ const { test: base, expect, devices } = require("@playwright/test");
 // list and IndexedDB disagree about a name.
 const IGNORED_PAGE_ERRORS = [/Game not found/];
 
-/** Open the app and wait until the store and a game exist */
-async function openApp(page) {
-  await page.goto("/");
+/**
+ * Every load of a page opened here has the 3D view's Quality pinned to
+ * Medium (window.__sceneTest, which BoardScene reads as it makes the scene):
+ * Auto, which judges real frame times, never steps the tier down under a
+ * loaded machine in a spec that measures nothing of it. A spec sets
+ * window.__sceneTest of its own before the scene is made (scene-helpers.js
+ * sceneQuality), or null, or { autoQuality: true }, to run Auto.
+ */
+const PINNED = new WeakSet();
+async function pinQuality(page) {
+  if (PINNED.has(page)) return;
+  PINNED.add(page);
+  await page.addInitScript(() => {
+    window.__sceneTest = { quality: "medium" };
+  });
+}
+
+/**
+ * Every load of a page opened here starts with the nine built-in themes
+ * in PLAIN_THEMES without their 3D materials (src/themes.js): Stealth,
+ * Essence and Aaron, which gained theirs in task 25, and the six that
+ * gained theirs in task 47 (below). That is the materials-free baseline
+ * the specs written before then measure against (colours, rings, styled
+ * boards and the Materials dialog's "My Materials" alike). Each keeps its
+ * id, name, colours and built-in state. The init script takes their `materials` out of the built-in themes as the store
+ * freezes their list (src/store/ui/getters.js), before any theme is shown,
+ * on every load, reloads included; they are kept on
+ * window.__plainMaterials. A test about one of those themes' own materials
+ * puts them back with themeMaterials(page, id, true), and takes them away
+ * again after with themeMaterials(page, id, false). (Classic, the default
+ * theme, has none. Discord and Zen carried materials before; the specs
+ * expect them. Luna gained its own in task 31, and no spec uses it as a
+ * plain board, so it keeps them. Aer, Aether, Aqua, Atlas, Ignis and Terra
+ * gained theirs in task 47, and are plain here as the first three are;
+ * Discord's changed then, and the specs expect its new ones.)
+ */
+const PLAIN_THEMES = [
+  "stealth",
+  "essence",
+  "aaron",
+  "aer",
+  "aether",
+  "aqua",
+  "atlas",
+  "ignis",
+  "terra",
+];
+const PLAIN = new WeakSet();
+async function plainThemes(page) {
+  if (PLAIN.has(page)) return;
+  PLAIN.add(page);
+  await page.addInitScript((ids) => {
+    const freeze = Object.freeze;
+    Object.freeze = function (object) {
+      if (Array.isArray(object)) {
+        const themes = object.filter(
+          (theme) =>
+            theme &&
+            theme.isBuiltIn &&
+            ids.includes(theme.id) &&
+            theme.materials
+        );
+        if (themes.length) {
+          window.__plainMaterials = window.__plainMaterials || {};
+          themes.forEach((theme) => {
+            window.__plainMaterials[theme.id] = theme.materials;
+            delete theme.materials;
+          });
+          Object.freeze = freeze;
+        }
+      }
+      return freeze.call(this, object);
+    };
+  }, PLAIN_THEMES);
+}
+
+/**
+ * Built-in theme `id`'s own 3D materials on (as a fresh user has them) or
+ * off (the specs' baseline, plainThemes), the theme shown again if it is
+ * the one shown
+ */
+const themeMaterials = (page, id, on) =>
+  page.evaluate(
+    async ([id, on]) => {
+      const app = window.app;
+      const kept = (window.__plainMaterials = window.__plainMaterials || {});
+      const theme = app.$store.getters["ui/theme"](id);
+      if (on && !theme.materials && kept[id]) {
+        app.$set(theme, "materials", kept[id]);
+      } else if (!on && theme.materials) {
+        kept[id] = theme.materials;
+        app.$delete(theme, "materials");
+      }
+      if (app.$store.state.ui.themeID === id) {
+        await app.$store.dispatch("ui/SET_THEME", id);
+      }
+      await new Promise((resolve) => app.$nextTick(resolve));
+    },
+    [id, on]
+  );
+
+/**
+ * Open the app and wait until the store and a game exist. `timeout` is for
+ * pages that boot slowly, such as under software WebGL with tests in parallel.
+ */
+async function openApp(page, { timeout = 30000 } = {}) {
+  await pinQuality(page);
+  await plainThemes(page);
+  await page.goto("/", { timeout });
   await page.waitForFunction(
     () => window.app && window.app.$store && window.app.$game,
     null,
-    { timeout: 30000 }
+    { timeout }
   );
   await installProbe(page);
 }
@@ -697,10 +803,76 @@ const reveal = async (locator) => {
   return locator;
 };
 
+// Sections of the open theme editor set to Custom, each of their colours
+// shown (every section after Colors, by default): no colour changes
+const customSections = async (
+  page,
+  sections = ["interface", "pieces", "board", "rings", "ptn"]
+) => {
+  for (const section of sections) {
+    const element = page.locator(`.theme-config [data-section="${section}"]`);
+    if ((await element.getAttribute("data-mode")) !== "custom") {
+      await element
+        .locator("[data-section-mode]")
+        .getByRole("button", { name: "Custom" })
+        .click();
+      await expect(element).toHaveAttribute("data-mode", "custom");
+    }
+  }
+};
+
+// The question an editor asks before its unsaved changes to the theme are
+// discarded
+const discardQuestion = (page) =>
+  page.locator(".q-dialog .q-card", {
+    hasText: "Discard your changes to the theme?",
+  });
+
+// The question asked, and answered Discard
+const discard = async (page) => {
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+};
+
+/**
+ * Back to the app's own route from any dialog (pushed, or with `replace`,
+ * replacing the dialog's), as a test's cleanup: an editor's unsaved
+ * changes to the theme, if it asks, discarded
+ */
+const goHome = async (page, { replace = false } = {}) => {
+  const home = () =>
+    page.evaluate(() => ["local", "game"].includes(window.app.$route.name));
+  await page.evaluate((replace) => {
+    const router = window.app.$router;
+    if (!["local", "game"].includes(router.currentRoute.name)) {
+      router[replace ? "replace" : "push"]("/").catch(() => {});
+    }
+  }, replace);
+  // (home already, a question answered before may still be on its way out)
+  await expect
+    .poll(async () => (await home()) || (await discardQuestion(page).count()))
+    .toBeTruthy();
+  if (!(await home())) {
+    await discardQuestion(page)
+      .getByRole("button", { name: "Discard" })
+      .click();
+    await expect.poll(home).toBe(true);
+  }
+  await expect(discardQuestion(page)).toHaveCount(0);
+};
+
 module.exports = {
   reveal,
   clickBeside,
+  customSections,
+  discard,
+  discardQuestion,
+  goHome,
   SEP,
+  PLAIN_THEMES,
+  plainThemes,
+  themeMaterials,
   test,
   expect,
   openApp,

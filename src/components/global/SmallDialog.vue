@@ -74,23 +74,23 @@ const SHEET_EASE = `${SHEET_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
 const SHEET_THRESHOLD = 6;
 // Let go this near the top (a share of the screen's height), maximized
 const SHEET_SNAP = 0.1;
-// The height a sheet's header was dragged to, kept while a sheet is open
-// (and for any sheet opened in its place); null, its own
+// The height a sheet's header was dragged to, the same for every sheet
+// (one editor or the other in its place) while one is open; null, its own
 const sheet = Vue.observable({ height: null });
 // (open dialogs that are sheets on a phone, whichever they are now)
 const sheets = new Set();
 let sheetReset = null;
 
-// Seamless dialogs open at once, if ever more than one is (on dev only the
-// theme editor is seamless, so this orders nothing yet), the one raised
-// last last: pressed, maximized, or opened last. One not maximized is
-// drawn above one maximized, so a stray press never buries a card under a
-// dialog the height of the window; raise(true) puts one in front of all,
-// maximized or not. Below Quasar's own layer ($z-fullscreen) but for the
-// one in front, so menus and other dialogs stay above them.
+// Seamless dialogs open at once (the theme and materials editors), the one
+// raised last last: pressed, maximized, or opened last. One not maximized
+// is drawn above one maximized, so a stray press never buries a card under
+// a dialog the height of the window; but the other editor's header button
+// raises it in front of all (raise(true)), maximized or not. Below
+// Quasar's own layer ($z-fullscreen) but for the one in front, so menus and
+// other dialogs stay above them.
 const Z_FRONT = 6000;
-// `top`: one raised in front of all (raise(true)), maximized or not, till
-// another is raised
+// `top`: one raised in front of all (raise(true): the other editor's
+// header button), maximized or not, till another is raised
 const stack = Vue.observable({ order: [], top: null });
 
 export default {
@@ -110,7 +110,7 @@ export default {
     // dialog leaves the key to it, and the game doesn't get it
     holdEscape: Boolean,
     // Called in place of closing it on Escape, so it can ask first (the
-    // theme editor's unsaved changes)
+    // editors' unsaved changes to the theme)
     requestClose: Function,
   },
   data() {
@@ -124,8 +124,8 @@ export default {
     model() {
       return this.value;
     },
-    // A sheet on a phone, now or when it is turned (only the theme editor
-    // chooses a position)
+    // A sheet on a phone, now or when it is turned (only the editors
+    // choose a position)
     sheetCapable() {
       return "position" in this.$attrs;
     },
@@ -185,17 +185,25 @@ export default {
     },
   },
   watch: {
-    // Seamless and moved by the user: it opens and closes (Quasar's scale)
-    // about its own middle, not the window's, so it never sweeps across
-    // what is beside it. (A modal dialog keeps Quasar's own.)
+    // Seamless and moved (beside another dialog, or by the user): it opens
+    // and closes (Quasar's scale) about its own middle, not the window's,
+    // so it never sweeps across what is beside it. (A modal dialog keeps
+    // Quasar's own.)
     moveOffset({ x, y }) {
       if (!this.seamless) {
         return;
       }
-      const inner = this.$refs.content && this.$refs.content.parentElement;
+      const card = this.$refs.content;
+      const inner = card && card.parentElement;
       if (inner) {
+        // (from where it rests unmoved: the window's middle, or, the theme
+        // editor's, against its right edge)
+        const homeX =
+          card.offsetLeft + card.offsetWidth / 2 - inner.clientWidth / 2;
+        const homeY =
+          card.offsetTop + card.offsetHeight / 2 - inner.clientHeight / 2;
         inner.style.transformOrigin =
-          x || y ? `calc(50% + ${x}px) calc(50% + ${y}px)` : "";
+          x || y ? `calc(50% + ${homeX + x}px) calc(50% + ${homeY + y}px)` : "";
       }
     },
     // A sheet at the foot of the screen (position "bottom"), or a dialog
@@ -292,8 +300,8 @@ export default {
       stack.top = null;
     }
     if (sheets.delete(this)) {
-      // (the dragged height forgotten once no sheet is open, after one put
-      // in its place, in the same change, has had its turn)
+      // (the dragged height forgotten once no editor is open, after one
+      // put in another's place has had its turn, in the same change)
       clearTimeout(sheetReset);
       sheetReset = setTimeout(() => {
         if (!sheets.size) {
@@ -395,8 +403,8 @@ export default {
       }
     },
     // In front of the other seamless dialogs (stackStyle): `top`, in
-    // front of all, even one not maximized while this one is; else as it
-    // ranks (a press, maximized, or
+    // front of all, even one not maximized while this one is (the other
+    // editor's header button); else as it ranks (a press, maximized, or
     // opened), one raised before on top of all then no longer so
     raise(top) {
       if (!this.seamless) {
@@ -532,7 +540,7 @@ export default {
     top: 0;
     align-items: flex-end;
   }
-  // Moved for the user (movableDialog's moveTo)
+  // Moved beside another dialog (movableDialog's moveTo)
   .dialog-content.dialog-gliding {
     transition: transform 300ms cubic-bezier(0.25, 0.8, 0.5, 1);
   }

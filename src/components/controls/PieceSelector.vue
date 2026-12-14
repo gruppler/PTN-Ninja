@@ -224,12 +224,12 @@ export default {
       border-radius: 27%/10%;
 
       &.p1 {
-        background-color: var(--q-color-player1special);
+        background-color: var(--q-color-player1wall);
         transform: rotate(-45deg);
         box-shadow: -1px 1px 2px rgba(#000, 0.3);
       }
       &.p2 {
-        background-color: var(--q-color-player2special);
+        background-color: var(--q-color-player2wall);
         transform: rotate(45deg);
         box-shadow: 1px 1px 2px rgba(#000, 0.3);
       }
@@ -238,9 +238,11 @@ export default {
       border-radius: 50%;
       &.p1 {
         background-color: var(--q-color-player1special);
+        border-color: var(--q-color-player1capborder);
       }
       &.p2 {
         background-color: var(--q-color-player2special);
+        border-color: var(--q-color-player2capborder);
       }
     }
   }

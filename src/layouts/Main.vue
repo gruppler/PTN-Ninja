@@ -113,6 +113,7 @@
 
     <q-drawer
       id="left-drawer"
+      ref="leftDrawer"
       v-model="showPTN"
       side="left"
       :width="panelWidth"
@@ -134,6 +135,7 @@
 
     <q-drawer
       id="right-drawer"
+      ref="rightDrawer"
       v-model="showText"
       side="right"
       :width="panelWidth"
@@ -393,9 +395,11 @@ import { isModalRoute } from "../utils/seamlessDialogs";
 import { shouldShowChangelogAfterUpdate } from "../utils/changelog";
 
 import { Platform } from "quasar";
+import drawersToWidth from "./drawersToWidth";
 
 export default {
   name: "MainLayout",
+  mixins: [drawersToWidth],
   components: {
     Board,
     CurrentMove,
@@ -982,11 +986,21 @@ export default {
           }
           break;
         case "theme":
-          if (this.$route.name !== "theme") {
-            this.$router.push({ name: "theme" });
+          // (the editors' own: opened beside the materials editor, shown
+          // if a narrow screen hides it, or closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("theme");
           } else {
-            // (asked first if the theme has unsaved changes)
-            this.$refs.dialog.close();
+            this.$router.push({ name: "theme" });
+          }
+          break;
+        case "materials":
+          // (as the theme hotkey: opened beside the theme editor, shown if
+          // a narrow screen hides it, or closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("materials");
+          } else {
+            this.$router.push({ name: "materials" });
           }
           break;
       }

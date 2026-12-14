@@ -19,7 +19,8 @@ const PTN = `[Date "2024.01.02"]
 // `nested`: the board options sit in config.ui
 // `bare`: the keys of the config that no row of the dialog edits (a
 // slider, the theme selector or the embed's size fields edit some; the
-// rest the dialog keeps as they are), and for the embed, `bareUI` those of
+// Board View row writes board25D with board3D; the rest the dialog keeps as
+// they are), and for the embed, `bareUI` those of
 // config.ui
 const DIALOGS = [
   {
@@ -40,6 +41,7 @@ const DIALOGS = [
     nested: true,
     bare: ["height", "ui", "width"],
     bareUI: [
+      "board25D",
       "boardEvalBar",
       "gameTimer",
       "inlineBranches",
@@ -485,6 +487,67 @@ test.describe("rules of the dialogs' own", () => {
     });
   }
 
+  // Craig, 2026-12-09: the vertical layout comes in two styles (Vertical
+  // Layout Style). Each dialog offers the row under Vertical Layout, a
+  // child of it, writing its own config and not the live setting; an
+  // image's and a GIF's renderer are given it as verticalLayoutStyle.
+  for (const dialog of DIALOGS) {
+    test(`${dialog.route}: Vertical Layout Style follows Vertical Layout, and the config carries it`, async ({
+      page,
+    }) => {
+      await setLive(page, "unplayedPieces", true);
+      await openDialog(page, dialog.route);
+      const ids = (await dialogRows(page)).map(({ id }) => id);
+      const at = ids.indexOf("ui:verticalLayout");
+      expect(ids.slice(at, at + (dialog.nested ? 3 : 2))).toEqual(
+        dialog.nested
+          ? [
+              "ui:verticalLayout",
+              "ui:verticalLayoutAuto",
+              "ui:verticalLayoutStyle",
+            ]
+          : ["ui:verticalLayout", "ui:verticalLayoutStyle"]
+      );
+      expect(await values(page, dialog, "verticalLayoutStyle")).toEqual({
+        own: "compact",
+        live: "compact",
+      });
+      const vertical = page.locator(
+        '.q-dialog [data-setting="ui:verticalLayout"]'
+      );
+      const buttons = page.locator(
+        '.q-dialog [data-setting="ui:verticalLayoutStyle"] .setting-buttons button'
+      );
+      await expect(buttons).toHaveText(["Compact", "Full"]);
+      // Its parent's child: disabled while Vertical Layout is off
+      if (!(await values(page, dialog, "verticalLayout")).own) {
+        await expect(buttons.nth(1)).toBeDisabled();
+        await vertical.locator(".q-toggle").first().click();
+      }
+      await expect(buttons.nth(1)).toBeEnabled();
+      await buttons.nth(1).click();
+      await expect
+        .poll(() => values(page, dialog, "verticalLayoutStyle"))
+        .toEqual({ own: "full", live: "compact" });
+      if (!dialog.nested) {
+        // What each hands its renderer
+        expect(
+          await (dialog.route === "image"
+            ? fromDialog(
+                page,
+                "PNGConfig",
+                "vm.getExportConfig().verticalLayoutStyle"
+              )
+            : fromDialog(page, "GIFConfig", "vm.options.verticalLayoutStyle"))
+        ).toBe("full");
+      }
+      await buttons.nth(0).click();
+      await expect
+        .poll(() => values(page, dialog, "verticalLayoutStyle"))
+        .toEqual({ own: "compact", live: "compact" });
+    });
+  }
+
   test("gif: Delay Analysis sits under Visualize Suggestions", async ({
     page,
   }) => {
@@ -539,6 +602,8 @@ const PINNED = {
       turnIndicator: true,
       unplayedPieces: true,
       verticalLayout: false,
+      // Offered since, and Compact, the layout as it was
+      verticalLayoutStyle: "compact",
     },
     url: "fdffd2ce378dcab33a93c458d8adf245eeead95809a0a7153beeb4e0d7ccea18",
   },
@@ -569,8 +634,11 @@ const PINNED = {
       turnIndicator: true,
       unplayedPieces: true,
       verticalLayout: true,
+      // Offered since, and Compact, the layout as it was
+      verticalLayoutStyle: "compact",
     },
-    url: "b6b0319ff07723e32db784b9202eab1afde993c8ff27f39f14041404796ec0e8",
+    // (the request as it was, with verticalLayoutStyle=compact added)
+    url: "2c434787381cea3fc942518847ea545d279623509feb7d28b517fe235c081f0c",
   },
   embed: {
     config: {
@@ -581,6 +649,7 @@ const PINNED = {
         axisLabels: true,
         axisLabelsSmall: true,
         // Offered since, and off, as the link leaves them out
+        board25D: false,
         board3D: false,
         boardEvalBar: true,
         centerStackCounts: false,
@@ -626,6 +695,8 @@ const PINNED = {
         unplayedPieces: true,
         verticalLayout: true,
         verticalLayoutAuto: false,
+        // Offered since, and Compact, as the link leaves it out
+        verticalLayoutStyle: "compact",
       },
       width: "100%",
     },

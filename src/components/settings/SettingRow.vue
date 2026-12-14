@@ -14,6 +14,15 @@
         <q-item-label>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
       </q-item-section>
       <q-item-section v-if="hotkey" class="setting-hotkey" side>
@@ -42,6 +51,15 @@
         <q-item-label>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
       </q-item-section>
       <q-item-section v-if="hotkey" class="setting-hotkey" side>
@@ -54,6 +72,7 @@
           :options="buttonOptions"
           :disable="state.disabled"
           :class="{ 'setting-buttons--dark': isDark }"
+          :stack="stacked"
           class="full-width"
           toggle-color="primary"
           unelevated
@@ -68,6 +87,7 @@
       v-else-if="entry.control === 'select'"
       :data-setting="entry.id"
       :style="indent"
+      :class="{ 'setting-select-hotkey-row': hotkey }"
     >
       <q-select
         :value="state.value"
@@ -75,6 +95,7 @@
         :options="options"
         :label="$t(entry.label)"
         :hint="hintText"
+        :class="{ 'setting-field--hinted': !!hintText }"
         :disable="state.disabled"
         :dark="dark"
         behavior="menu"
@@ -85,6 +106,12 @@
         emit-value
         filled
       />
+      <!-- A q-item, so the hint takes the same size and color as a toggle row's -->
+      <q-item v-if="hotkey" class="setting-select-hotkey" :dark="dark">
+        <q-item-section class="setting-hotkey" side>
+          {{ hotkey }}
+        </q-item-section>
+      </q-item>
     </div>
 
     <!-- Slider -->
@@ -96,21 +123,38 @@
       :dark="dark"
     >
       <q-item-section>
-        <q-item-label>{{ $t(entry.label) }}</q-item-label>
+        <!-- Inline: the value beside the label, the track tall enough to
+             touch -->
+        <div v-if="entry.inline" class="setting-slider-head">
+          <q-item-label>{{ $t(entry.label) }}</q-item-label>
+          <div class="setting-slider-value">{{ sliderLabel }}</div>
+        </div>
+        <q-item-label v-else>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
         <q-slider
           :value="state.value"
           @input="set"
+          @pointerdown.native="slideStart"
+          :class="{ 'setting-slider--touch': entry.inline }"
           :min="entry.min"
           :max="entry.max"
           :step="entry.step"
           :disable="state.disabled"
           :dark="dark"
           :label-value="sliderLabel"
+          :label="!entry.inline"
           snap
-          label
         />
       </q-item-section>
     </q-item>
@@ -127,6 +171,7 @@
         type="number"
         :label="$t(entry.label)"
         :hint="hintText"
+        :class="{ 'setting-field--hinted': !!hintText }"
         :min="entry.min"
         :max="entry.max"
         :disable="state.disabled"
@@ -189,6 +234,7 @@
 
 <script>
 import OpeningsSettings from "../drawers/OpeningsSettings";
+import SettingMaterials from "./SettingMaterials";
 import SettingScrollThreshold from "./SettingScrollThreshold";
 import SettingsAccount from "./SettingsAccount";
 import SettingsEngines from "./SettingsEngines";
@@ -198,7 +244,11 @@ import ThemeSelector from "../controls/ThemeSelector";
 import { pick } from "lodash";
 import { themeForExport } from "../../themes";
 import { HOTKEYS_FORMATTED } from "../../keymap";
-import { disabledHintOf, entryState } from "../../settings/registry";
+import {
+  disabledHintOf,
+  entryState,
+  warningHintOf,
+} from "../../settings/registry";
 import { storeScope } from "../../settings/scope";
 
 // Children's extra left padding, per level
@@ -213,6 +263,7 @@ export default {
   components: {
     ImportButton,
     OpeningsSettings,
+    SettingMaterials,
     SettingScrollThreshold,
     SettingsAccount,
     SettingsEngines,
@@ -271,12 +322,35 @@ export default {
       }
       return this.entry.hint ? this.$t(this.entry.hint) : "";
     },
+    // (an option's label from the state, where the entry gives one: its
+    // params are i18n keys too)
     options() {
-      return (this.entry.options || []).map((option) => ({
-        label: this.$t(option.label),
-        value: option.value,
-        icon: option.icon,
-      }));
+      const rootState = this.entry.optionLabel ? this.scope.rootState() : null;
+      return (this.entry.options || []).map((option) => {
+        const own =
+          this.entry.optionLabel &&
+          this.entry.optionLabel(option.value, rootState);
+        return {
+          label: own
+            ? this.$t(
+                own[0],
+                Object.fromEntries(
+                  Object.entries(own[1] || {}).map(([name, key]) => [
+                    name,
+                    this.$t(key),
+                  ])
+                )
+              )
+            : this.$t(option.label),
+          value: option.value,
+          icon: option.icon,
+        };
+      });
+    },
+    // A warning under the row: it works, but what it sets isn't seen now
+    warningText() {
+      const key = warningHintOf(this.scope.rootState(), this.entry);
+      return key ? this.$t(key) : "";
     },
     // A select shows its options as a row of buttons when there are few
     asButtons() {
@@ -290,6 +364,11 @@ export default {
         attrs: { "data-value": value },
       }));
     },
+    // Buttons with pictures show each over its label, so that more fit a
+    // row
+    stacked() {
+      return this.options.some(({ icon }) => Boolean(icon));
+    },
     // As the dark prop of Quasar's own components falls back
     isDark() {
       return this.dark === null ? this.$q.dark.isActive : this.dark;
@@ -298,7 +377,7 @@ export default {
     componentProps() {
       const component = this.$options.components[this.entry.component];
       return pick(
-        { entry: this.entry, disable: this.state.disabled },
+        { entry: this.entry, disable: this.state.disabled, dark: this.dark },
         Object.keys((component && component.props) || {})
       );
     },
@@ -310,22 +389,54 @@ export default {
         : "";
     },
     sliderLabel() {
+      if (this.entry.format) {
+        return this.entry.format(this.state.value);
+      }
       const value = this.entry.per
         ? Math.round((this.state.value / this.entry.per) * 100) / 100
         : this.state.value;
       return this.entry.unit ? value + " " + this.$t(this.entry.unit) : value;
     },
   },
+  created() {
+    // Whether its slider is held down (not data: the template never shows it)
+    this.sliding = false;
+  },
+  beforeDestroy() {
+    this.slideEnd();
+  },
   methods: {
     set(value) {
       this.scope.set(this.entry, value);
+    },
+    // A slider held down, till it is let go (or the page loses it): what
+    // must not happen meanwhile (the 3D board's change of Quality tier)
+    // waits
+    slideStart() {
+      if (this.sliding) {
+        return;
+      }
+      this.sliding = true;
+      window.addEventListener("pointerup", this.slideEnd, true);
+      window.addEventListener("pointercancel", this.slideEnd, true);
+      window.addEventListener("blur", this.slideEnd);
+      this.$store.commit("ui/SET_SLIDING", true);
+    },
+    slideEnd() {
+      if (!this.sliding) {
+        return;
+      }
+      this.sliding = false;
+      window.removeEventListener("pointerup", this.slideEnd, true);
+      window.removeEventListener("pointercancel", this.slideEnd, true);
+      window.removeEventListener("blur", this.slideEnd);
+      this.$store.commit("ui/SET_SLIDING", false);
     },
     // Saves theme code and switches to it, without opening the theme editor
     async importTheme(json) {
       const theme = await this.$store.dispatch("ui/IMPORT_THEME", json);
       this.set(theme.id);
     },
-    // Arrow keys move between a row's buttons, wrapping around
     // A button clicked with a pointer gives its focus back, so that the app's
     // hotkeys, which skip a focused row of buttons, work again (shortkey.js).
     // Pressed with Space or Enter (no clicks counted), it keeps it. Quasar
@@ -344,6 +455,7 @@ export default {
         this.$nextTick(blur);
       }
     },
+    // Arrow keys move between a row's buttons, wrapping around
     moveFocus(event) {
       const step = {
         ArrowLeft: -1,
@@ -372,6 +484,31 @@ export default {
 </script>
 
 <style lang="scss">
+.setting-row .setting-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  .setting-slider-value {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+}
+// A track a finger can take: 44 px tall
+.setting-row .q-slider.setting-slider--touch {
+  height: 44px;
+}
+
+// A warning under a row, its icon in the line's own height
+.setting-row .setting-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  .setting-warning-icon {
+    font-size: 1.2em;
+  }
+}
+
 .setting-row .setting-hotkey {
   font-size: 0.8em;
   opacity: 0.7;
@@ -416,6 +553,29 @@ export default {
   .q-btn:focus-visible {
     outline: 2px solid currentColor !important;
     outline-offset: -2px;
+  }
+}
+
+// A hint under an item-aligned field: Quasar's 20px for the hint row takes
+// the place of the item's own 8px, so the hint touches the next row. Both
+.setting-row .q-field--item-aligned.setting-field--hinted {
+  padding-bottom: 28px;
+}
+
+// A select's hint sits to the right of the field
+.setting-row .setting-select-hotkey-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  .q-select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .setting-select-hotkey {
+    min-height: 0;
+    padding: 0;
   }
 }
 </style>

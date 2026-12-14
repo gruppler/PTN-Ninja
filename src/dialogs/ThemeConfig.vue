@@ -1,11 +1,13 @@
 <template>
   <!-- Seamless: no backdrop, the board beside it shows the theme as it's
   edited and takes moves and clicks (src/utils/seamlessDialogs.js). Against
-  the window's right edge, or a sheet at the foot of a phone's screen. -->
+  the window's right edge, or a sheet at the foot of a phone's screen.
+  Hosted by Editors.vue, alone or beside the materials editor. -->
   <small-dialog
     ref="dialog"
     :value="true"
-    @before-hide="restore"
+    @before-hide="beforeHide"
+    @hide="$emit('hide')"
     @show="onShow"
     @maximized="maximized = $event"
     :content-class="{
@@ -23,6 +25,21 @@
     <template v-slot:header>
       <dialog-header icon="color" :title="$t('Theme')" @close="close">
         <template v-slot:buttons>
+          <!-- The materials editor: opened beside this one on a wide
+               screen, in its place on a narrow one; open, brought to the
+               front, or shown if a narrow screen hides it. Never closed
+               (Editors.vue showOther) -->
+          <q-btn
+            data-editor-other
+            icon="materials"
+            :aria-label="$t('Materials')"
+            :color="otherOpen ? 'primary' : null"
+            @click="$emit('other')"
+            dense
+            flat
+          >
+            <hint>{{ $t("Materials") }}</hint>
+          </q-btn>
           <q-btn
             icon="visibility_off"
             @mousedown="hide"
@@ -57,8 +74,8 @@
       view="hHh Lpr fFf"
       container
     >
-      <!-- The sections: beside them on a wide screen, over them on a narrow
-    one -->
+      <!-- The sections: beside them on a wide screen, over them on a
+           narrow one -->
       <contents-drawer
         id="theme-contents"
         ref="contents"
@@ -109,6 +126,7 @@
               :label="$t('Name')"
               :error="!isValid"
               v-model.trim="theme.name"
+              @input="named"
               :maxlength="maxNameLength"
               hide-bottom-space
               item-aligned
@@ -125,6 +143,37 @@
               :placeholder="$t('hint.pasteThemeCode')"
               :handler="importTheme"
             />
+
+            <!-- The theme's own 3D materials: a copy of mine, or none (edited
+             in the materials editor, "This Theme's") -->
+            <q-item
+              data-theme-use-materials
+              @click="useMyMaterials"
+              :disable="!hasMyMaterials"
+              v-ripple
+              clickable
+            >
+              <q-item-section avatar>
+                <q-icon name="materials" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t("Use My Materials") }}</q-item-label>
+              </q-item-section>
+            </q-item>
+            <q-item
+              data-theme-remove-materials
+              @click="removeMaterials"
+              :disable="!hasThemeMaterials"
+              v-ripple
+              clickable
+            >
+              <q-item-section avatar>
+                <q-icon name="delete" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t("Remove Materials") }}</q-item-label>
+              </q-item-section>
+            </q-item>
           </div>
 
           <!-- Colors: the few the rest follow, and the theme's harmony -->
@@ -272,7 +321,7 @@
             <template v-else-if="section.id === 'pieces'">
               <q-item>
                 <q-item-section>
-                  {{ $t("Stone Border Width") }}
+                  {{ $t("Piece Border Width") }}
                   <q-slider
                     v-model="theme.vars['piece-border-width']"
                     @input="preview"
@@ -483,6 +532,7 @@
                       >
                         <hint>{{ $t("Automatic") }}</hint>
                       </q-btn>
+                      <!-- (the editor stays in sight: it previews them) -->
                       <ColorPicker
                         :label="surface.label + ': ' + color.label"
                         :value="theme.colors[color.key]"
@@ -497,15 +547,20 @@
                 </div>
               </template>
 
-              <!-- The interface, the pieces, the board -->
+              <!-- The interface, the pieces, the board. A colour that
+                   follows another while it has none of its own (a Wall, a
+                   Capstone Border) shows that one's, with a link; once it
+                   has its own, the link button makes it follow again -->
               <template v-else>
                 <q-input
                   v-for="key in section.keys"
                   :key="key"
                   :data-color="key"
+                  :data-theme-color="key"
                   :data-color-source="colorSource(key)"
+                  :data-follows="follows(key) ? fallbackOf(key) : null"
                   :label="$t('theme.' + key)"
-                  :value="theme.colors[key]"
+                  :value="colorValue(key)"
                   :rules="['anyColor']"
                   @input="setColor(key, $event)"
                   hide-bottom-space
@@ -513,10 +568,25 @@
                   filled
                 >
                   <template v-slot:prepend>
-                    <q-icon name="color" />
+                    <q-icon v-if="follows(key)" name="color_linked">
+                      <hint>{{ followsText(key) }}</hint>
+                    </q-icon>
+                    <q-icon v-else name="color" />
                   </template>
 
                   <template v-slot:append>
+                    <q-btn
+                      v-if="fallbackOf(key) && !follows(key)"
+                      data-follow-color
+                      icon="color_linked"
+                      :aria-label="followText(key)"
+                      @click="followFallback(key)"
+                      dense
+                      flat
+                      round
+                    >
+                      <hint>{{ followText(key) }}</hint>
+                    </q-btn>
                     <q-btn
                       v-if="colorSource(key) === 'custom'"
                       :data-auto-color="key"
@@ -531,7 +601,7 @@
                     </q-btn>
                     <ColorPicker
                       :label="$t('theme.' + key)"
-                      :value="theme.colors[key]"
+                      :value="colorValue(key)"
                       :palette="palette"
                       :harmony-hues="sectionHues[section.id]"
                       :harmony-colors="sectionColors[section.id]"
@@ -584,11 +654,12 @@ import HarmonySelect from "../components/controls/HarmonySelect";
 import PtnPreview from "../components/PTN/PtnPreview";
 
 import { scroll } from "quasar";
-import { cloneDeep, debounce, isEqual, kebabCase, throttle } from "lodash";
+import { cloneDeep, debounce, isEqual, throttle } from "lodash";
 import {
   BOARD_STYLES,
   PRIMARY_COLOR_IDS,
   HIDDEN_COLOR_IDS,
+  MAX_THEME_NAME_LENGTH,
   SECTION_COLOR_KEYS,
   applyAutoColors,
   autoColorKeys,
@@ -596,9 +667,16 @@ import {
   computeFrom,
   computeMissing,
   customColorKeys,
-  stripAutoPtnColors,
+  normalizeThemeMaterials,
   themeForExport,
 } from "../themes";
+import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
+import {
+  COLOR_FALLBACKS,
+  followsFallback,
+  hasOwnColor,
+  pieceColor,
+} from "../utils/pieceColors";
 import {
   HARMONY_BASE_IDS,
   HARMONY_IDS,
@@ -612,19 +690,28 @@ import {
   ptnColorKey,
   ptnSurfaceColor,
 } from "../utils/ptnColors";
-
-const MAX_NAME_LENGTH = 16;
+import { changedKeys, withKeys } from "../utils/themeKeys";
+import {
+  isUniqueThemeName,
+  isValidThemeName,
+  themeID,
+} from "../utils/themeNames";
 
 // The sections' width, the contents' docked beside them, and the narrowest
 // window they're docked in: narrower, the card is the sections alone (the
 // contents behind their button), so it leaves the board in sight beside it.
+// (Wider than both and the materials editor, 360px, beside them, 16px
+// apart, so neither changes size as the other opens: Editors.vue.)
 // Maximized, the dialog's own width decides: the contents are docked where
 // the sections beside them are still as wide as they are in the card.
 const SECTIONS_WIDTH = 320;
 const CONTENTS_WIDTH = 180;
 const DOCKED_WINDOW_WIDTH = 1200;
 
-// The sections after Colors, in the order shown, each Automatic or Custom
+// The sections after Colors, in the order shown, each Automatic or Custom.
+// Each player's piece colours read Road, Flat, Wall, Capstone, Border,
+// Capstone Border: a Wall or Capstone Border with none of its own shows the
+// colour it follows.
 const COLOR_SECTIONS = [
   { id: "interface", label: "Interface", icon: "ui" },
   { id: "pieces", label: "Pieces", icon: "flats1" },
@@ -661,14 +748,17 @@ export default {
     HarmonySelect,
     PtnPreview,
   },
+  props: {
+    // Whether the materials editor is open too
+    otherOpen: Boolean,
+  },
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
     return {
-      maxNameLength: MAX_NAME_LENGTH,
+      maxNameLength: MAX_THEME_NAME_LENGTH,
       boardStyles: BOARD_STYLES,
       theme,
       initialThemeID: theme.id,
-      initialTheme: cloneDeep(theme),
       palette: [],
       // Each section, Automatic ("auto") or Custom ("custom"): only while
       // the editor's open, as a section opens as Custom if the theme sets
@@ -689,15 +779,20 @@ export default {
     themes() {
       return this.$store.getters["ui/themes"];
     },
+    // On a phone held upright, the editor at the foot of the screen, the
+    // board above it (as the materials editor)
+    bottom() {
+      return this.$q.screen.width < this.$q.screen.sizes.sm;
+    },
+    // The theme as closing puts it back: one for both editors (store/
+    // themeEditor.js)
+    initialTheme() {
+      return this.$store.state.themeEditor.initialTheme || this.theme;
+    },
     id() {
       return this.theme.isBuiltIn && this.isSaved
         ? this.theme.id
         : this.getID(this.theme.name || "");
-    },
-    // On a phone held upright, the editor at the foot of the screen, the
-    // board above it
-    bottom() {
-      return this.$q.screen.width < this.$q.screen.sizes.sm;
     },
     // The contents docked beside the sections where the window is wide
     // enough for both and the board (DOCKED_WINDOW_WIDTH), or, maximized,
@@ -716,7 +811,7 @@ export default {
       return SECTIONS_WIDTH + (this.docked ? CONTENTS_WIDTH : 0);
     },
     // Beside the sections, as wide as their names need; over them, most of
-    // a phone's width, never all of it, so the scrim shows beside it
+    // the dialog's width, never all of it, so the scrim shows beside it
     contentsWidth() {
       if (this.docked) {
         return CONTENTS_WIDTH;
@@ -730,9 +825,12 @@ export default {
     },
     // The sections after Colors, each with the colours it shows in Custom.
     // A colour the theme has that none of them lists is shown with the
-    // interface's.
+    // interface's. A Wall or Capstone Border is shown while the theme has
+    // the colour it follows, with or without one of its own.
     colorSections() {
-      const has = (key) => key in this.theme.colors;
+      const has = (key) =>
+        key in this.theme.colors ||
+        (key in COLOR_FALLBACKS && COLOR_FALLBACKS[key] in this.theme.colors);
       const elsewhere = [
         ...PRIMARY_COLOR_IDS,
         ...HIDDEN_COLOR_IDS,
@@ -794,9 +892,17 @@ export default {
         this.isValidName(this.theme.name) && this.isUniqueID(this.theme.name)
       );
     },
+    // Nothing of this editor's own left to save: the materials editor's
+    // unsaved changes, drawn here too, are its own (store/themeEditor.js).
+    // Till then, as with any dialog, a click on the backdrop doesn't close
+    // it; seamless, it has no backdrop, and a click beside it is the page's
     isSaved() {
-      return isEqual(this.theme, this.initialTheme);
+      return isEqual(
+        this.$store.getters["themeEditor/without"]("materials", this.theme),
+        this.initialTheme
+      );
     },
+
     harmonyOptions() {
       return HARMONY_IDS.map((value) => ({
         value,
@@ -857,6 +963,12 @@ export default {
     canShare() {
       return this.$store.state.nativeSharing;
     },
+    hasMyMaterials() {
+      return hasMaterials(this.$store.state.ui.board3DMaterials);
+    },
+    hasThemeMaterials() {
+      return hasMaterials(this.theme.materials);
+    },
   },
   methods: {
     hide(disablePointerEvents) {
@@ -895,13 +1007,22 @@ export default {
       }
       return key in this.autoValues ? "custom" : "fixed";
     },
-    // Custom where the theme sets any colour, else Automatic
+    // A section's Walls and Capstone Borders with a colour of their own
+    ownFollowers(theme, section) {
+      return SECTION_COLOR_KEYS[section].filter(
+        (key) => key in COLOR_FALLBACKS && hasOwnColor(theme.colors, key)
+      );
+    },
+    // Custom where the theme sets any colour (a Wall or Capstone Border of
+    // its own among them), else Automatic
     openingModes(theme) {
       const modes = {};
       THEME_SECTION_IDS.forEach((section) => {
-        modes[section] = customColorKeys(theme, section).length
-          ? "custom"
-          : "auto";
+        modes[section] =
+          customColorKeys(theme, section).length ||
+          this.ownFollowers(theme, section).length
+            ? "custom"
+            : "auto";
       });
       return modes;
     },
@@ -977,22 +1098,45 @@ export default {
       this.sectionModes = this.openingModes(theme);
       this.updatePalette();
     },
+    // The theme being edited, as the board shows it: this editor's copy
+    // to change, sent back by `preview`
     init() {
       this.load(cloneDeep(this.$store.state.ui.theme));
-      this.initialTheme = cloneDeep(this.theme);
-      this.initialThemeID = this.initialTheme.id;
+      // (the theme as this editor last saw it drawn)
+      this.sent = cloneDeep(this.theme);
+      this.initialThemeID = this.theme.id;
+      // (back from the materials editor's place, or from hiding: the name
+      // typed before)
+      this.typed();
     },
+    // The name typed and kept with this editor's changes, in its field
+    typed() {
+      const { name } = this.$store.state.themeEditor.sessions.theme || {};
+      if (name !== undefined) {
+        this.theme.name = name;
+      }
+    },
+    // A name typed: never drawn (the theme keeps its own till this editor's
+    // Save: themeEditor/PREVIEW), but kept with this editor's changes, so that it is still here, and asked
+    // about, after the materials editor takes this one's place
+    named(name) {
+      // (as the field keeps it: trimmed)
+      name = typeof name === "string" ? name.trim() : name;
+      this.$store.dispatch(
+        "themeEditor/NAME",
+        name === this.initialTheme.name ? undefined : name
+      );
+    },
+    // (the theme chosen is drawn, and so has every colour: ui/SET_THEME's
+    // computeMissing). Asked first with changes unsaved: this editor's, or
+    // the materials editor's, closed in this one's place on a narrow
+    // screen (every editor starts again from the theme chosen)
     selectTheme(themeID) {
       const success = () => {
-        // A theme saved before it had every colour gets the rest
-        this.load(
-          computeMissing(cloneDeep(this.$store.getters["ui/theme"](themeID)))
-        );
-        this.initialTheme = cloneDeep(this.theme);
-        this.initialThemeID = this.initialTheme.id;
-        this.$store.dispatch("ui/SET_UI", ["themeID", this.initialThemeID]);
+        this.initialThemeID = themeID;
+        this.$store.dispatch("themeEditor/SELECT", themeID);
       };
-      if (!this.isSaved) {
+      if (!this.isSaved || this.$store.getters["themeEditor/parkedUnsaved"]) {
         this.prompt({
           title: this.$t("Confirm"),
           message: this.$t("confirm.abandonChanges"),
@@ -1006,7 +1150,7 @@ export default {
       }
     },
     getID(name) {
-      return kebabCase(name || "");
+      return themeID(name);
     },
     invertRings() {
       let colors = {};
@@ -1018,23 +1162,55 @@ export default {
       this.preview();
     },
     isValidName(name) {
-      name = name || "";
-      return name.length > 0 && name.length <= MAX_NAME_LENGTH;
+      return isValidThemeName(name);
     },
     isUniqueID(name) {
-      const id = this.getID(name);
-      return (
-        (id === this.theme.id && (this.isSaved || !this.theme.isBuiltIn)) ||
-        !this.themes.find((theme) => theme.id === id)
-      );
+      return isUniqueThemeName(name, this.theme, this.themes, this.isSaved);
+    },
+    // A colour as its field shows it: a Wall or Capstone Border with none
+    // of its own, the colour it follows
+    colorValue(key) {
+      return pieceColor(this.theme.colors, key) || "";
+    },
+    // The colour a Wall or Capstone Border follows while it has none of
+    // its own (null for any other)
+    fallbackOf(key) {
+      return COLOR_FALLBACKS[key] || null;
+    },
+    follows(key) {
+      return followsFallback(this.theme.colors, key);
+    },
+    followsText(key) {
+      return this.$t("hint.followsColor", {
+        color: this.$t("theme." + this.fallbackOf(key)),
+      });
+    },
+    followText(key) {
+      return this.$t("hint.followColor", {
+        color: this.$t("theme." + this.fallbackOf(key)),
+      });
+    },
+    // A Wall or Capstone Border's own colour taken away: it follows its
+    // fallback again
+    followFallback(key) {
+      this.$delete(this.theme.colors, key);
+      computeFrom(this.theme, this.fallbackOf(key), false, true);
+      this.updatePalette();
+      this.preview();
     },
     setColor: throttle(function (key, value) {
+      // (a Wall or Capstone Border cleared follows again)
+      if (this.fallbackOf(key) && !value) {
+        this.followFallback(key);
+        return;
+      }
       this.applyColor(key, value);
     }, 100),
     // A colour set: the colours left to the theme follow it (one that's set
     // stays as set)
     applyColor(key, value) {
       const auto = this.autoKeys.filter((autoKey) => autoKey !== key);
+      // (a Wall or Capstone Border given a colour of its own)
       this.$set(this.theme.colors, key, value);
       computeFrom(this.theme, key, false, true);
       this.applyAuto(auto);
@@ -1112,12 +1288,18 @@ export default {
       }
       // Asked about only those shown: rings beyond the theme's count go
       // back without asking
-      const set = customColorKeys(this.theme, section);
+      // (a Wall or Capstone Border of its own follows again)
+      const own = this.ownFollowers(this.theme, section);
+      const set = [...customColorKeys(this.theme, section), ...own];
       const reset = SECTION_COLOR_KEYS[section].filter(
         (key) => key in this.autoValues && !this.autoKeys.includes(key)
       );
       const success = () => {
-        if (reset.length) {
+        own.forEach((key) => {
+          this.$delete(this.theme.colors, key);
+          computeFrom(this.theme, this.fallbackOf(key), false, true);
+        });
+        if (reset.length || own.length) {
           this.applyAuto([...this.autoKeys, ...reset]);
         }
         this.sectionModes[section] = "auto";
@@ -1154,15 +1336,42 @@ export default {
       if (!theme || typeof theme !== "object" || !theme.colors) {
         throw new Error("Invalid theme");
       }
-      this.load(computeMissing(theme));
+      // (its 3D materials repaired, or dropped, as any import does; the
+      // colours it leaves out, PTN colours too, filled in)
+      this.load(computeMissing(normalizeThemeMaterials(theme)));
+      // (its name, in place of any typed before)
+      this.named(this.theme.name);
+      this.preview();
+    },
+    // The theme's materials: a copy of mine
+    useMyMaterials() {
+      this.$set(
+        this.theme,
+        "materials",
+        normalizeMaterialSet(cloneDeep(this.$store.state.ui.board3DMaterials))
+      );
+      this.preview();
+    },
+    // The theme's materials gone: mine show
+    removeMaterials() {
+      this.$delete(this.theme, "materials");
       this.preview();
     },
     reset() {
       this.prompt({
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetTheme"),
+        // (the materials editor's unsaved changes left to it)
         success: () => {
-          this.load(cloneDeep(this.initialTheme));
+          this.load(
+            withKeys(
+              cloneDeep(this.initialTheme),
+              this.$store.getters["themeEditor/keysOf"]("materials"),
+              this.theme
+            )
+          );
+          // (no name typed any more)
+          this.named(this.theme.name);
           this.preview();
         },
       });
@@ -1177,33 +1386,83 @@ export default {
         text: JSON.stringify(theme),
       });
     },
+    // (saved without the PTN colours left to be picked: themeEditor/SAVE)
     save() {
       if (!this.isValid) {
         return false;
       }
-      delete this.theme.isBuiltIn;
-      this.theme.id = this.id;
-      const themes = cloneDeep(this.$store.state.ui.themes);
-      const index = themes.findIndex((theme) => theme.id === this.id);
-      if (index >= 0) {
-        themes.splice(index, 1);
-      }
-      // Saved without the PTN colours left to be picked, so they keep up
-      // with how they're picked
-      themes.unshift(stripAutoPtnColors(cloneDeep(this.theme)));
-      this.initialTheme = cloneDeep(this.theme);
+      this.preview.cancel();
+      // The other editor's changes on their way: drawn, and in this copy
+      this.$emit("flush");
+      this.follow(this.$store.state.ui.theme);
+      this.saving = true;
       this.initialThemeID = this.id;
-      this.$store.dispatch("ui/SET_UI", ["themes", themes]);
-      this.$store.dispatch("ui/SET_UI", ["themeID", this.id]);
+      this.$store
+        .dispatch("themeEditor/SAVE", { editor: "theme", theme: this.theme })
+        // (closing: what the other edits from now on is its own)
+        .then(() => this.$store.dispatch("themeEditor/LEAVE", "theme"));
     },
+    // The theme changed elsewhere (the materials editor, or saved): this
+    // editor's copy follows. The same theme: only what changed there, so
+    // what is typed here and not yet drawn (its name) stays, and each
+    // section in the mode it is in; another theme: each section as it opens
+    follow(theme) {
+      if (!isEqual(theme, this.sent) && !isEqual(theme, this.theme)) {
+        if (this.sent && theme.id === this.theme.id) {
+          this.theme = withKeys(
+            cloneDeep(this.theme),
+            changedKeys(this.sent, theme),
+            theme
+          );
+          this.updatePalette();
+        } else {
+          this.load(cloneDeep(theme));
+          // (saved by the materials editor's name bar: the name typed
+          // here still typed)
+          this.typed();
+        }
+        this.sent = cloneDeep(theme);
+        this.initialThemeID = theme.id;
+      }
+    },
+    // The change drawn, and seen by the materials editor
     preview: throttle(function () {
-      this.$store.commit("ui/SET_THEME", this.theme);
+      this.$store.dispatch("themeEditor/PREVIEW", {
+        editor: "theme",
+        theme: this.theme,
+      });
+      this.sent = cloneDeep(this.$store.state.ui.theme);
     }, 10),
-    // Closing without saving, with changes: asked first. Confirmed, the
-    // theme as it was, then `proceed`; declined, the editor as it is, and
-    // `stay`. (One question at a time: another way out meanwhile stays.)
+    // Closing: every change sent, then (`closing`) this editor's own
+    // changes taken back, unless saved (themeEditor/LEAVE)
+    beforeHide() {
+      this.leaving = true;
+      this.restore();
+      if (!this.saving) {
+        this.$emit("closing");
+      }
+    },
+    // On the way out, however it goes (Cancel, Escape, or another
+    // dialog opened in its place): every change sent. What is put back is
+    // decided as the editor goes (themeEditor/LEAVE and CLOSE), with the
+    // other editor's changes in mind.
+    restore() {
+      if (this.restored) {
+        return;
+      }
+      this.preview.flush();
+      this.restored = true;
+    },
+    // Closing without saving, with changes of its own (the materials
+    // editor's are that editor's to ask about, while it is open): asked
+    // first. Confirmed,
+    // `proceed`, and the changes are taken back as it goes
+    // (themeEditor/LEAVE, CLOSE); declined, the editor as it is, and
+    // `stay`. (One question at a time: another way out meanwhile stays.
+    // A way out by the route is asked about by Editors.vue's leave, through
+    // here, once for both editors.)
     confirmDiscard(proceed, stay) {
-      if (this.leaving || this.isSaved) {
+      if (!this.wouldAsk()) {
         proceed();
         return;
       }
@@ -1220,8 +1479,8 @@ export default {
         ok: this.$t("Discard"),
         success: () => {
           this.confirming = false;
-          this.leaving = true;
-          this.restore();
+          // (those of the other, closed in this one's place, too)
+          this.$store.commit("themeEditor/DROP_PARKED");
           proceed();
         },
         failure: () => {
@@ -1232,56 +1491,64 @@ export default {
         },
       });
     },
-    // Closed without saving (Cancel, Escape, Shift+T), asked first if
-    // there are changes
-    close() {
-      this.confirmDiscard(() => this.$refs.dialog.$refs.dialog.hide());
+    // Whether closing now asks first: changes of its own unsaved, or the
+    // materials editor's, closed in this one's place on a narrow screen
+    // (they go with the last editor open); and not on its way out or saving
+    wouldAsk() {
+      return (
+        !this.leaving &&
+        !this.saving &&
+        (!this.isSaved || this.$store.getters["themeEditor/parkedUnsaved"])
+      );
     },
-    // On the way out, however it goes (Cancel, Escape, Shift+T, or another
-    // dialog opened in its place): the theme as it was, unless saved
-    restore() {
-      if (this.restored) {
-        return;
-      }
-      this.restored = true;
-      this.preview.cancel();
-      this.$store.commit("ui/SET_THEME", this.initialTheme);
+    // Closed without saving (Cancel, the header's X, Escape, Shift+T),
+    // asked first if there are changes
+    close() {
+      this.confirmDiscard(this.dismiss);
+    },
+    // Closed, not asked: closed in the materials editor's place on a narrow
+    // screen, which keeps its changes as its own (Editors.vue toggleEditor,
+    // themeEditor/KEEP)
+    dismiss() {
+      this.$refs.dialog.$refs.dialog.hide();
+    },
+    card() {
+      return this.$refs.dialog && this.$refs.dialog.$refs.content;
     },
   },
   created() {
     // Not reactive, nothing drawn from them:
-    // `restored`: the theme put back on the way out (restore), after which
-    // nothing more is previewed
+    // `restored`: on its way out (restore), after which nothing more is
+    // previewed
     this.restored = false;
     // `confirming`: the question about unsaved changes is open
     // (confirmDiscard), and another way out meanwhile stays
     this.confirming = false;
-    // `leaving`: its changes discarded on the way out, which then needs no
-    // second question (its route left after it has hidden)
+    // `leaving`: hiding, on its way out, which then needs no question (its
+    // route left after it has hidden)
     this.leaving = false;
+    this.$store.dispatch("themeEditor/OPEN", "theme");
     this.init();
-    // (nothing drawn once it has put the theme back on its way out)
+    // (nothing sent once it is on its way out)
     const preview = this.preview;
     this.preview = debounce(() => this.restored || preview(), 50);
   },
   mounted() {
     this.init();
   },
-  // Leaving its route (Back, another dialog, a link) with changes: asked
-  // first, and declined, the way out is cancelled
-  beforeRouteLeave(to, from, next) {
-    this.confirmDiscard(
-      () => next(),
-      () => next(false)
-    );
-  },
   beforeDestroy() {
     if (this.scrollTarget) {
       this.scrollTarget.removeEventListener("scroll", this.onScroll);
     }
     this.restore();
+    this.$store.dispatch("themeEditor/CLOSE", "theme");
   },
   watch: {
+    // The theme changed elsewhere (follow)
+    "$store.state.ui.theme": "follow",
+    // The name typed here, kept through the materials editor's save
+    // (themeEditor/SAVE), which this editor's copy has followed by then
+    "$store.state.themeEditor.sessions.theme.name": "typed",
     // A section's mode changes how tall it is
     sectionModes: {
       handler() {
@@ -1305,13 +1572,14 @@ export default {
   max-width: 100%;
 }
 // Against the window's right edge, with Quasar's margin, so the board
-// stays in sight beside it; still moved by its header
+// stays in sight beside it; still moved by its header, and put beside the
+// materials editor when both are open (Editors.vue place)
 .q-dialog.theme-config .q-dialog__inner--minimized.q-dialog__inner--standard {
   justify-content: flex-end;
 }
-// At the foot of a phone's screen, no taller than 60% of it: the board's
-// top rows show above it, and take its taps (the dialog is seamless). Over
-// Quasar's own cap for a phone's browser
+// At the foot of a phone's screen, no taller than the materials editor's
+// sheet: the board's top rows show above it, and take its taps (the dialog
+// is seamless). Over Quasar's own cap for a phone's browser
 // (body.platform-android .q-dialog__inner--minimized > div)
 body
   .q-dialog.theme-config

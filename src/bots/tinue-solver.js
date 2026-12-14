@@ -69,7 +69,9 @@ export default class TinueSolverBot extends Bot {
       // It reports a verdict, not an evaluation, so there is nothing to
       // normalize and no evaluation marks to set thresholds for. That leaves
       // the Edit Engine dialog empty, so it isn't offered.
-      meta: { hideNormalization: true, noEditDialog: true },
+      // (runsInTab: it runs in a worker in this tab,
+      // store/analysis/localEngine.js)
+      meta: { hideNormalization: true, noEditDialog: true, runsInTab: true },
       settings: {
         limitTypes: ["depth", "nodes"],
         // Depth 11 proves ~97% of the 6x6 tinues in the labelled PlayTak

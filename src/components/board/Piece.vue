@@ -1,12 +1,14 @@
 <template>
   <div
     class="piece"
-    @transitionend="releaseZIndex"
+    :class="{ crossing }"
+    @transitionend="transitionEnded"
     @transitioncancel="releaseCancelled"
     :style="{
       '--x': x,
       '--y': y,
       '--z': z,
+      '--reserve-y': reserveY,
       zIndex: board3D ? null : shownZIndex,
     }"
   >
@@ -23,6 +25,8 @@
         unplayed: !square,
         firstSelected,
         immovable,
+        'fade-buried': buried === 'fade',
+        'mini-buried': buried === 'mini',
         selectable,
         ply: isPlyPiece,
         'instant-radius': instantRadius,
@@ -53,11 +57,17 @@
 
 <script>
 import { last } from "lodash";
+import { pieceIsSelectable, selectReservePiece } from "./boardInput";
+import {
+  isPlyPiece as plyPieceRule,
+  isPlyReservePiece,
+} from "../../utils/moveHighlight";
+import { animationSpeedOf } from "../../utils/animationSpeed";
 
 const SELECTED_GAP = 3;
 
 // The longest a piece moving lower keeps its old z-index, in case its move's
-// transition never ends
+// transition never ends, at 1× (Animation Speed)
 const Z_INDEX_HOLD = 1000;
 
 // The z-index between one piece of a stack and the next
@@ -67,6 +77,9 @@ const Z_INDEX_LEVEL = 1000;
 // any stack
 const Z_INDEX_FLIGHT = 100 * Z_INDEX_LEVEL;
 const SPACING = 7;
+// How far above the one before it, in pieces, the tilted board draws a
+// buried piece it draws as 2D does: enough to keep them in order
+const MINI_DEPTH = 0.05;
 
 export default {
   name: "Piece",
@@ -75,6 +88,8 @@ export default {
     return {
       instantRadius: false,
       heldZIndex: null,
+      // On its way between the reserve and the board (see reserveY)
+      crossing: false,
     };
   },
   computed: {
@@ -133,15 +148,7 @@ export default {
       return this.square ? this.piece.isImmovable : false;
     },
     selectable() {
-      return (
-        !this.square &&
-        !this.$store.state.ui.disableBoard &&
-        (this.$store.state.game.editingTPS !== undefined ||
-          this.piece.color ===
-            this.game.position[
-              this.piece.index || this.piece.isCapstone ? "turn" : "color"
-            ])
-      );
+      return pieceIsSelectable(this, this.id);
     },
     overflow() {
       return this.square
@@ -159,6 +166,22 @@ export default {
     board3D() {
       return this.$store.state.ui.board3D;
     },
+    // How the tilted views draw the pieces buried past the carry limit
+    buried() {
+      return this.$store.state.ui.board3DBuried;
+    },
+    // Whether the tilted board draws this piece as the 2D board does, small
+    // beside its stack
+    mini() {
+      return this.board3D && this.immovable && this.buried === "mini";
+    },
+    // How many of this piece's stack are buried, with "mini": the pieces on
+    // them start from the board, as in 2D
+    buriedBelow() {
+      return this.board3D && this.buried === "mini" && !this.immovable
+        ? Math.max(0, this.square.pieces.length - this.config.size)
+        : 0;
+    },
     // Whether this piece belongs to the current ply, when those are being
     // highlighted. Each such piece wears a ring of its own, on top of it:
     // on the board, or in the reserve for a placement not yet done.
@@ -167,18 +190,19 @@ export default {
         return false;
       }
       if (!this.square) {
-        const next = this.$store.getters["game/plyReservePieces"];
-        return Boolean(
-          next &&
-            this.$store.state.ui.unplayedPieces &&
-            this.piece.color === next.color &&
-            this.piece.type === next.type &&
-            next.indices.includes(this.piece.index)
+        return (
+          this.$store.state.ui.unplayedPieces &&
+          isPlyReservePiece(
+            this.piece,
+            this.$store.getters["game/plyReservePieces"]
+          )
         );
       }
-      const count =
-        this.$store.getters["game/plyPieceCounts"][this.piece.square] || 0;
-      return this.piece.z >= this.square.pieces.length - count;
+      return plyPieceRule(
+        this.piece,
+        this.square.pieces.length,
+        this.$store.getters["game/plyPieceCounts"]
+      );
     },
     ringedShape() {
       return this.isPlyPiece + ":" + this.piece.isStanding;
@@ -241,9 +265,13 @@ export default {
     },
     stackCountTextColor() {
       const theme = this.$store.state.ui.theme || {};
-      const isSpecialPiece = this.piece.isCapstone || this.piece.isStanding;
+      // (the colour under it: a capstone's, a wall's or a flat's)
       const darknessKey = `player${this.piece.color}${
-        isSpecialPiece ? "Special" : "Flat"
+        this.piece.isCapstone
+          ? "Special"
+          : this.piece.isStanding
+          ? "Wall"
+          : "Flat"
       }Dark`;
       return theme[darknessKey]
         ? "var(--q-color-textLight)"
@@ -251,6 +279,26 @@ export default {
     },
     isVertical() {
       return this.$store.state.ui.isVertical;
+    },
+    // Whether the reserve under the board lies below the large coordinates'
+    // row (Board.vue's labelsBetween), that row's height (--reserve-gap)
+    // further down, as layout.js's unplayedPlace puts it
+    reserveGap() {
+      return this.$store.getters["ui/labelsBetween"](this.isVertical);
+    },
+    // How much further down than its place (y) a reserve piece under the
+    // board lies: the gap (its `translate`, apart from its transform). It
+    // goes with the gap's row: easing with it while the large coordinates
+    // are turned on or off (Board.vue's .gap-easing), else at once, never
+    // easing after a row that has jumped; and on its way between the
+    // reserve and the board (`crossing`), with its move.
+    reserveY() {
+      return this.isVertical && this.reserveGap && !this.square
+        ? "var(--reserve-gap)"
+        : "0px";
+    },
+    onBoard() {
+      return Boolean(this.square);
     },
     transform() {
       return this.$store.state.ui.boardTransform;
@@ -287,48 +335,69 @@ export default {
       }
       return x + "%";
     },
+    // In the tilted view, how far along its player's column (or row) of
+    // piles the piece's pile is, from 0 (its first pile) to 1 (its
+    // capstones): each player's flats in piles of the board's size
+    pileAlong() {
+      if (this.piece.isCapstone) {
+        return 1;
+      }
+      const groupSize = this.config.size;
+      const groupIndex = Math.floor(
+        (this.pieceCounts[this.piece.type] -
+          this.stackIndex -
+          1 +
+          this.dbsExtra) /
+          groupSize
+      );
+      const totalGroups =
+        Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
+        1 * !this.pieceCounts.cap;
+      return groupIndex / (totalGroups || 1);
+    },
+    // Whether the 2D board lays the reserve under it as the 3D board does
+    // (Vertical Layout Style: Full; the store's ui/fullLayout)
+    fullLayout() {
+      return this.$store.getters["ui/fullLayout"];
+    },
+    // On the 2D board, how far along its player's line the piece lies, from
+    // 0 (the first to be played) to 1 (its last capstone)
+    lineAlong() {
+      let n = this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
+      if (!this.piece.isCapstone) {
+        n -= this.pieceCounts.cap;
+      }
+      return n / (this.pieceCounts.total - 1 + this.dbsExtra);
+    },
     unplayedX() {
       let x;
-      if (this.isVertical) {
+      if (this.isVertical && this.board3D) {
+        // Vertical Layout, tilted: the horizontal layout's two columns
+        // laid as two rows across the panel, each player's piles from the
+        // left to its capstones at the right
+        x = 100 * (this.config.size - 1) * this.pileAlong;
+      } else if (this.isVertical && this.fullLayout) {
+        // Vertical Layout, Full: the horizontal layout's two columns laid
+        // as two rows across the panel, where the tilted views have their
+        // piles, each player's pieces from the left to its capstones at
+        // the right
+        x = 100 * (this.config.size - 1) * this.lineAlong;
+      } else if (this.isVertical) {
         // Vertical Layout
         const spacing = -0.125;
         x = this.config.size / 2 - 1 - spacing;
-        if (this.board3D) {
-          // 3D
-          if (!this.piece.isCapstone) {
-            // Calculate the group index for this piece type
-            const groupIndex = Math.floor(
-              (this.pieceCounts[this.piece.type] -
-                this.stackIndex -
-                1 +
-                this.dbsExtra) /
-                (this.config.size * 2)
-            );
-
-            // Calculate the total number of groups for flat pieces
-            const hasCap = this.pieceCounts.cap;
-            const groupSize = this.config.size * 2;
-            const totalGroups =
-              Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
-              1 * !hasCap;
-
-            // Scale x by the ratio of groupIndex to totalGroups and the scale factor
-            x *= groupIndex / totalGroups;
-          }
+        // 2D
+        if (this.piece.isCapstone) {
+          x *= this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
         } else {
-          // 2D
-          if (this.piece.isCapstone) {
-            x *= this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
-          } else {
-            x *=
-              this.pieceCounts.total -
-              this.stackIndex -
-              this.pieceCounts.cap -
-              1 +
-              this.dbsExtra;
-          }
-          x /= this.pieceCounts.total - 1 + this.dbsExtra;
+          x *=
+            this.pieceCounts.total -
+            this.stackIndex -
+            this.pieceCounts.cap -
+            1 +
+            this.dbsExtra;
         }
+        x /= this.pieceCounts.total - 1 + this.dbsExtra;
         if (this.stackColor === 1) {
           x = this.config.size / 2 - 1 - x - spacing;
         } else {
@@ -346,8 +415,8 @@ export default {
       if (this.square) {
         // Played piece
         y = 100 * this.row;
-        if (!this.board3D) {
-          // 2D
+        if (!this.board3D || this.mini) {
+          // 2D, or a buried piece the tilted board draws as 2D does
           y += this.stackOffset(this.piece);
         }
       } else {
@@ -358,10 +427,21 @@ export default {
     },
     unplayedY() {
       let y;
-      if (this.isVertical) {
-        // Vertical Layout
+      if (this.isVertical && this.board3D) {
+        // Vertical Layout, tilted: player 1's row by the board, player 2's
+        // in front of it, as far apart and as far from the panel's edges
+        // as the horizontal layout's columns (and the gap, reserveY)
+        y = 100 + 75 * (this.stackColor === 2);
+      } else if (this.isVertical && this.fullLayout) {
+        // Vertical Layout, Full: the same two rows (and the gap, reserveY)
+        y = 100 + 75 * (this.stackColor === 2);
+        if (this.isSelected) {
+          y -= SPACING * SELECTED_GAP;
+        }
+      } else if (this.isVertical) {
+        // Vertical Layout (and the gap, reserveY)
         y = 100;
-        if (!this.board3D && this.isSelected) {
+        if (this.isSelected) {
           y -= SPACING * SELECTED_GAP;
         }
       } else {
@@ -369,27 +449,7 @@ export default {
         y = 1 - this.config.size;
         if (this.board3D) {
           // 3D
-          if (!this.piece.isCapstone) {
-            // Calculate the group index for this piece type
-            const groupIndex = Math.floor(
-              (this.pieceCounts[this.piece.type] -
-                this.stackIndex -
-                1 +
-                this.dbsExtra) /
-                this.config.size
-            );
-
-            // Calculate the total number of groups for flat pieces
-            const hasCap = this.pieceCounts.cap;
-            const groupSize = this.config.size;
-            const totalGroups =
-              Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
-              1 * !hasCap;
-
-            // Scale y by the ratio of groupIndex to totalGroups
-            y *= groupIndex / totalGroups;
-          }
-          y *= 100;
+          y *= 100 * this.pileAlong;
         } else {
           // 2D
           if (this.piece.isCapstone) {
@@ -434,6 +494,11 @@ export default {
           if (this.piece.isImmovable) {
             z -= this.overflow;
           }
+        } else if (this.mini) {
+          // Lying on the board, each a little over the one before
+          z = (this.piece.z - this.overflow) * MINI_DEPTH;
+        } else {
+          z -= this.buriedBelow;
         }
       } else {
         // Unplayed piece
@@ -444,24 +509,13 @@ export default {
     unplayedZ() {
       let z;
       if (this.board3D) {
-        // 3D
-        if (this.isVertical) {
-          // Vertical Layout
-          z =
-            (this.pieceCounts[this.piece.type] -
-              this.stackIndex -
-              1 +
-              this.dbsExtra) %
-            (this.config.size * 2);
-        } else {
-          // Horizontal Layout
-          z =
-            (this.pieceCounts[this.piece.type] -
-              this.stackIndex -
-              1 +
-              this.dbsExtra) %
-            this.config.size;
-        }
+        // 3D: in piles of the board's size, in either layout
+        z =
+          (this.pieceCounts[this.piece.type] -
+            this.stackIndex -
+            1 +
+            this.dbsExtra) %
+          this.config.size;
       } else {
         // 2D
         z = (this.pieceCounts.total - this.stackIndex) / this.pieceCounts.total;
@@ -515,8 +569,36 @@ export default {
         // Let go when the piece arrives. The timer is for a move with no
         // transition to end; it runs long because the board can take a while
         // to render the move, and the transition only starts then.
-        this.zIndexTimer = setTimeout(this.releaseZIndex, Z_INDEX_HOLD);
+        this.zIndexTimer = setTimeout(
+          this.releaseZIndex,
+          Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
+        );
       }
+    },
+    // Between the reserve and the board, its share of the gap under the
+    // board (reserveY) eases with its move, until that ends; with none run
+    // (the board's animations off, scrubbing, finishing), not at all, once
+    // the move has been rendered. (The timer is for a transition that ends
+    // without its end being reported.)
+    onBoard() {
+      this.crossing = true;
+      clearTimeout(this.crossTimer);
+      this.crossTimer = setTimeout(
+        () => (this.crossing = false),
+        Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
+      );
+      this.$nextTick(() => {
+        if (
+          this.crossing &&
+          this.$el.getAnimations &&
+          !this.$el
+            .getAnimations()
+            .some((animation) => animation.transitionProperty === "translate")
+        ) {
+          clearTimeout(this.crossTimer);
+          this.crossing = false;
+        }
+      });
     },
     // A piece takes the ring's corners while it wears one. Those come and go
     // at once, as the ring does, rather than easing like a wall flattening,
@@ -536,6 +618,7 @@ export default {
   },
   beforeDestroy() {
     clearTimeout(this.zIndexTimer);
+    clearTimeout(this.crossTimer);
   },
   methods: {
     // A slide cut short by the next position (Board's finishAnimations)
@@ -558,6 +641,13 @@ export default {
         return;
       }
       this.releaseZIndex();
+    },
+    transitionEnded(event) {
+      this.releaseZIndex(event);
+      if (event.target === this.$el && event.propertyName === "translate") {
+        clearTimeout(this.crossTimer);
+        this.crossing = false;
+      }
     },
     releaseZIndex(event) {
       if (
@@ -589,21 +679,7 @@ export default {
       return y;
     },
     select(alt = false) {
-      if (this.$store.state.game.editingTPS !== undefined) {
-        let type = this.piece.typeCode;
-        if (alt && !this.piece.isCapstone) {
-          type = "S";
-        }
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type },
-        ]);
-      } else {
-        this.$store.dispatch("game/SELECT_PIECE", {
-          type: this.piece.type,
-          alt: alt || this.isSelected,
-        });
-      }
+      selectReservePiece(this, this.id, alt);
     },
   },
 };
@@ -628,7 +704,7 @@ export default {
   position: absolute;
   bottom: 0;
   left: 0;
-  will-change: transform;
+  will-change: transform, translate;
   // A 2D translate except on the 3D board, which needs the height. Firefox
   // splits a 3D-transformed piece where its render tiles meet and snaps each
   // part on its own, so redrawing one tile (a square's highlight fading
@@ -637,9 +713,16 @@ export default {
   .board-space.board-3D & {
     transform: translate3d(var(--x), var(--y), var(--z));
   }
-  transition-duration: $transition-duration;
+  // (a reserve piece's share of the gap under the board: see reserveY)
+  translate: 0 var(--reserve-y);
+  transition-duration: $board-transition-duration;
   transition-timing-function: $transition-easing;
   transition-property: transform, opacity;
+  &.crossing,
+  .board-container.gap-easing &,
+  .board-container.gap-settling & {
+    transition-property: transform, opacity, translate;
+  }
 
   .stone {
     --stroke-width: calc(var(--piece-border-width) * 0.013em);
@@ -667,7 +750,7 @@ export default {
     padding: 0.5px;
     background: var(--stone-fill) content-box;
     will-change: transform, box-shadow;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: opacity, transform, width, height, left, border-radius,
       --stone-fill, --stone-stroke, box-shadow;
@@ -701,7 +784,7 @@ export default {
 
       --offset-factor: 0.78;
       &.p1 {
-        --stone-fill: var(--q-color-player1special);
+        --stone-fill: var(--q-color-player1wall);
         transform: rotate(-45deg);
         box-shadow: var(--stroke),
           calc(var(--shadow-y) * -1 * var(--offset-factor))
@@ -718,7 +801,7 @@ export default {
         }
       }
       &.p2 {
-        --stone-fill: var(--q-color-player2special);
+        --stone-fill: var(--q-color-player2wall);
         transform: rotate(45deg);
         box-shadow: var(--stroke),
           calc(var(--shadow-y) * var(--offset-factor))
@@ -739,13 +822,16 @@ export default {
       border-radius: 50%;
       &.p1 {
         --stone-fill: var(--q-color-player1special);
+        --stone-stroke: var(--q-color-player1capborder);
       }
       &.p2 {
         --stone-fill: var(--q-color-player2special);
+        --stone-stroke: var(--q-color-player2capborder);
       }
     }
 
-    .board-space:not(.board-3D) &.immovable {
+    .board-space:not(.board-3D) &.immovable,
+    .board-space.board-3D &.immovable.mini-buried {
       bottom: 0;
       left: 50%;
       width: 15%;
@@ -753,8 +839,8 @@ export default {
       border-radius: 15%/30%;
     }
 
-    .board-space.board-3D &.immovable {
-      opacity: 0.35;
+    .board-space.board-3D &.immovable.fade-buried {
+      opacity: var(--fade-buried-opacity, 0.6);
     }
 
     &.selectable {

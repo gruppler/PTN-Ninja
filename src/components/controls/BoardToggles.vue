@@ -68,7 +68,8 @@
         </q-menu>
       </q-btn>
 
-      <!-- Shows what it switches to, as the 3D Board row and its hotkey do -->
+      <!-- Shows what it switches to: 2D, or the tilted view used last, as
+           its hotkey does -->
       <q-btn
         v-if="shown.includes('3d')"
         @contextmenu.prevent
@@ -82,8 +83,8 @@
         flat
         round
       >
-        <hint>
-          {{ $t(board3D ? "2D Board" : "3D Board") }}
+        <hint @before-show="askWebGL">
+          {{ $t(board3DTarget) }}
           <div v-if="hotkeys.UI.board3D">
             {{ $t("Hotkey") }}: {{ hotkeysFormatted.UI.board3D }}
           </div>
@@ -261,11 +262,39 @@ const SECTIONS = [
     title: "settings.categories.analysis",
   },
   { key: "view", category: "board", section: "view" },
+  { key: "scene3d", category: "board", section: "scene3d" },
   { key: "sound", category: "board", section: "sound" },
 ];
 
+// The hotkeys that turn or flip the board: held down, the 3D board's change
+// of Quality tier waits till they are let go
+const HELD_TRANSFORMS = [
+  "rotate180",
+  "rotateLeft",
+  "rotateRight",
+  "flipHorizontal",
+  "flipVertical",
+];
+// Cmd on a Mac, the Windows key elsewhere ("OS" in older Firefox): a Mac
+// sends no keyup for a key let go while Cmd is down
+const META = ["Meta", "OS"];
+
 export default {
   name: "BoardToggles",
+  created() {
+    // Not data: the template never shows them
+    this.lastKeydown = null;
+    this.heldKey = null;
+  },
+  mounted() {
+    window.addEventListener("keydown", this.onKeydown, true);
+    window.addEventListener("keyup", this.onKeyup, true);
+  },
+  beforeDestroy() {
+    window.removeEventListener("keydown", this.onKeydown, true);
+    window.removeEventListener("keyup", this.onKeyup, true);
+    this.releaseKey();
+  },
   components: { FullscreenToggle, SettingsLink },
   props: ["fullscreenTarget"],
   data() {
@@ -297,7 +326,18 @@ export default {
     board3D() {
       return this.$store.state.ui.board3D;
     },
-    // As the 3D Board row's
+    // The view the 3D button switches to: 2D from a tilted view, or else
+    // the tilted view used last (utils/boardView.js), but 2.5D where the
+    // browser can't draw the 3D scene, as the board then shows
+    board3DTarget() {
+      const { board25D, webGL } = this.$store.state.ui;
+      return this.board3D
+        ? "2D Board"
+        : board25D || webGL === false
+        ? "2.5D Board"
+        : "3D Board";
+    },
+    // As the Board View row's
     board3DState() {
       return board3DState(
         this.$store.state,
@@ -322,9 +362,7 @@ export default {
       return this.$store.state.ui.boardMenuSections;
     },
     fg() {
-      return this.$store.state.ui.theme.secondaryDark
-        ? "textLight"
-        : "textDark";
+      return this.$store.getters["ui/overSceneDark"] ? "textLight" : "textDark";
     },
     size() {
       return this.$store.state.ui.isSmallToggles ? "sm" : "md";
@@ -354,6 +392,24 @@ export default {
       });
       this.$store.dispatch("ui/SET_UI", ["boardMenuSections", sections]);
     },
+    // Before the 3D button's hint first shows: whether this browser can
+    // make a WebGL 2 context, the 3D scene's (the context let go at once)
+    askWebGL() {
+      if (this.$store.state.ui.webGL !== null) {
+        return;
+      }
+      let context = null;
+      try {
+        context = document.createElement("canvas").getContext("webgl2");
+      } catch (error) {
+        context = null;
+      }
+      if (context) {
+        const lose = context.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      }
+      this.$store.commit("ui/SET_WEBGL", Boolean(context));
+    },
     resetTransform() {
       this.$store.dispatch("ui/RESET_TRANSFORM");
     },
@@ -377,6 +433,46 @@ export default {
     },
     transformHotkey({ srcKey }) {
       this[srcKey]();
+      if (HELD_TRANSFORMS.includes(srcKey) && this.lastKeydown) {
+        this.holdKey(this.lastKeydown);
+      }
+    },
+    // A transform's hotkey held down, from its keydown till its keyup (or
+    // a sign the keyup may never come: Cmd, focus lost, the page hidden)
+    holdKey({ key, code }) {
+      if (!this.heldKey) {
+        window.addEventListener("blur", this.releaseKey);
+        document.addEventListener("visibilitychange", this.releaseKey);
+        this.$store.commit("ui/SET_TRANSFORM_HELD", true);
+      }
+      this.heldKey = { key, code };
+    },
+    releaseKey() {
+      if (this.heldKey) {
+        this.heldKey = null;
+        window.removeEventListener("blur", this.releaseKey);
+        document.removeEventListener("visibilitychange", this.releaseKey);
+        this.$store.commit("ui/SET_TRANSFORM_HELD", false);
+      }
+    },
+    // The latest keydown, seen before vue-shortkey handles it, for its
+    // `key` and `code`, which the shortkey event does not carry
+    onKeydown(event) {
+      this.lastKeydown = { key: event.key, code: event.code };
+      if (this.heldKey && META.includes(event.key)) {
+        this.releaseKey();
+      }
+    },
+    onKeyup(event) {
+      const held = this.heldKey;
+      if (
+        held &&
+        (event.key === held.key ||
+          (held.code && event.code === held.code) ||
+          META.includes(event.key))
+      ) {
+        this.releaseKey();
+      }
     },
     // As the D hotkey does
     toggleBoard3D() {

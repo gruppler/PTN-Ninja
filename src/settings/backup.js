@@ -14,6 +14,8 @@
  */
 
 import { SETTINGS, UNLISTED } from "./registry";
+import { migratePieceBorders } from "../utils/pieceBorders";
+import { exportedUI, myMaterialsSetting, storedUI } from "../utils/materials";
 
 export const FORMAT = "ptn-ninja-settings";
 export const VERSION = 1;
@@ -36,9 +38,11 @@ export const BACKUP_IDS = [
 
 /**
  * Settings that fit the device rather than the person: how it scrolls, the
- * layout its screen suits, and whether it can draw the 3D board. An import
- * only fills these in where this device hasn't set them. Each engine's
- * settings are the person's: an import replaces them, as it does the rest.
+ * layout its screen suits, and which board view it draws (it may not draw
+ * 3D). An import only fills these in where this device hasn't set them. How
+ * the 3D board is tilted, turned and zoomed is the device's alone, and isn't
+ * in a backup at all (sync "never"). Each engine's settings are the
+ * person's: an import replaces them, as it does the rest.
  */
 const DEVICE_GROUPS = ["input", "layout", "board3D"];
 const syncOf = (id) => {
@@ -57,7 +61,11 @@ export function exportSettings(storage, { appVersion } = {}) {
   BACKUP_IDS.forEach((id) => {
     const key = keyOf(id);
     if (storage.has(key)) {
-      settings[id] = storage.getItem(key);
+      // (material sets as written out for a person: minimized, as a
+      // theme's export writes them)
+      settings[id] = id.startsWith("ui:")
+        ? exportedUI(key, storage.getItem(key))
+        : storage.getItem(key);
     }
   });
   return {
@@ -102,17 +110,38 @@ export function parseSettings(input) {
 /**
  * A file's settings as this version holds them, where an earlier one held
  * them otherwise: Orthographic was a switch of its own, and is now a
- * perspective of 0
+ * perspective of 0; Use My Materials Over the Theme's was a switch, and is
+ * now Show My Materials ("always" for on, "unset" for off, unless the file
+ * says the setting too); Piece Borders was a setting of its own, and is now
+ * the pieces' materials' border (a choice other than Ring is Everything's,
+ * as stored settings are upgraded: utils/pieceBorders.js)
  */
 function upgradeSettings(data) {
-  if (!("ui:orthographic" in data.settings)) {
-    return data;
+  let settings = data.settings;
+  if ("ui:orthographic" in settings) {
+    const { "ui:orthographic": orthographic, ...rest } = settings;
+    if (orthographic === true) {
+      rest["ui:perspective"] = 0;
+    }
+    settings = rest;
   }
-  const { "ui:orthographic": orthographic, ...settings } = data.settings;
-  if (orthographic === true) {
-    settings["ui:perspective"] = 0;
+  if ("ui:board3DMaterialsOverTheme" in settings) {
+    const { "ui:board3DMaterialsOverTheme": overTheme, ...rest } = settings;
+    rest["ui:board3DMyMaterials"] = myMaterialsSetting(
+      rest["ui:board3DMyMaterials"],
+      overTheme
+    );
+    settings = rest;
   }
-  return { ...data, settings };
+  if ("ui:board3DPieceBorders" in settings) {
+    const { "ui:board3DPieceBorders": borders, ...rest } = settings;
+    const migrated = migratePieceBorders(borders, rest["ui:board3DMaterials"]);
+    if (migrated) {
+      rest["ui:board3DMaterials"] = migrated;
+    }
+    settings = rest;
+  }
+  return settings === data.settings ? data : { ...data, settings };
 }
 
 /**
@@ -134,7 +163,13 @@ export function importSettings(storage, input) {
     if (device.has(id) && storage.has(key)) {
       kept.push(id);
     } else if (id in data.settings && data.settings[id] !== undefined) {
-      storage.set(key, data.settings[id]);
+      // (material sets stored whole, against today's defaults)
+      storage.set(
+        key,
+        id.startsWith("ui:")
+          ? storedUI(key, data.settings[id])
+          : data.settings[id]
+      );
       applied.push(id);
     } else if (storage.has(key)) {
       storage.remove(key);

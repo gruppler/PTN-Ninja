@@ -18,6 +18,9 @@ export const canAddBot = (state) => {
   return unadded > empty;
 };
 
+// Whether an engine that runs in this tab is at work (localEngine.js)
+export { localEngineRunning } from "./localEngine";
+
 // Whether there are any actual saved analysis results in the current game's notes
 export const hasAnySavedResults = (state, getters, rootState) => {
   const comments = rootState.game && rootState.game.comments;

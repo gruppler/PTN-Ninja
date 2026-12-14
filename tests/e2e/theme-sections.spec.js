@@ -13,7 +13,10 @@ const { test, expect } = require("@playwright/test");
 // The fixtures were worked out once by origin/dev's theme code (e8282dff:
 // src/themes.js, src/utils/ptnColors.js and src/utils/oklch.js, run in
 // Node), before sections had modes and harmonies of their own. This spec
-// only reads them.
+// only reads them. (theme-builtins: worked out again the same way by this
+// branch's theme code as it was before those came to it, 740826f6, whose
+// built-in themes differ from dev's: a wall's text flags, and Aether's
+// see-through pieces.)
 const fixture = (name) =>
   JSON.parse(
     fs.readFileSync(path.join(__dirname, "fixtures", name + ".json"), "utf8")
@@ -290,14 +293,16 @@ test.describe("theme editor sections", () => {
     ).toHaveCount(1);
 
     const controls = {
-      pieces: ["Stone Border Width"],
+      pieces: ["Piece Border Width"],
       board: ["Board Style", "Checker"],
       rings: ["From Center", "Rings"],
       ptn: ["Text Shadow"],
     };
     // Interface's text colours and shadow are its own, never left to the
-    // theme
-    const counts = { interface: 5, pieces: 8, board: 3, rings: 4, ptn: 18 };
+    // theme; each player's Wall and Capstone Border follow another colour
+    // (piece-colors.spec.js), so are not left to the theme either
+    const counts = { interface: 5, pieces: 12, board: 3, rings: 4, ptn: 18 };
+    const player = ["auto", "auto", "fixed", "auto", "auto", "fixed"];
     for (const id of ["interface", "pieces", "board", "rings", "ptn"]) {
       // Nothing set: Automatic, with no colour fields but a harmony
       await expect(section(page, id)).toHaveAttribute("data-mode", "auto");
@@ -328,6 +333,8 @@ test.describe("theme editor sections", () => {
       ).toEqual(
         id === "interface"
           ? ["auto", "auto", "fixed", "fixed", "fixed"]
+          : id === "pieces"
+          ? [...player, ...player]
           : Array(counts[id]).fill("auto")
       );
       await expect(

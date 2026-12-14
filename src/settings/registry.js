@@ -19,6 +19,8 @@
  *                 labels too long to share a line
  *   min?, max?, step?
  *   unit?         i18n key shown after a slider's value
+ *   format?       (value) => the text a slider shows for its value, in
+ *                 place of the value and its unit
  *   per?          what a slider's value is divided by to be shown
  *   component?    name of the component rendered for "component"
  *   dependsOn?    id of the parent, which must come before it in SETTINGS
@@ -26,6 +28,12 @@
  *   forcedValue?  the value shown while disabledWhen is true
  *   disabledHint? i18n key explaining why it is disabled, or
  *                 (rootState) => that key, where the reason varies
+ *   warningWhen?  (rootState) => boolean: the row works, but what it sets
+ *                 isn't seen now; while true its warningHint shows under it
+ *                 as a warning
+ *   warningHint?  i18n key of that warning, or (rootState) => that key
+ *   optionLabel?  (value, rootState) => [i18n key, params] for an option
+ *                 whose label depends on the state, or null for its own
  *   hotkey?       key of HOTKEYS.UI
  *   get?, set?    (rootState) => value and (dispatch, value), for a row
  *                 that stands for several settings rather than one key
@@ -36,7 +44,18 @@
  * children (and their children) between them.
  */
 
+import {
+  SPOTLIGHT_MAX,
+  SPOTLIGHT_MIN,
+  SPOTLIGHT_STEP,
+} from "../utils/lighting";
 import { HOTKEYS } from "../keymap";
+import { formatSpeed } from "../utils/animationSpeed";
+import {
+  BOARD_VIEW_OPTIONS,
+  boardViewFlags,
+  getBoardView,
+} from "../utils/boardView";
 
 export { HOTKEYS };
 
@@ -54,6 +73,7 @@ export const CATEGORIES = [
       { id: "onBoard", label: "settings.sections.board.onBoard" },
       { id: "aroundBoard", label: "settings.sections.board.aroundBoard" },
       { id: "view", label: "settings.sections.board.view" },
+      { id: "scene3d", label: "settings.sections.board.scene3d" },
       { id: "sound", label: "settings.sections.board.sound" },
     ],
   },
@@ -123,6 +143,9 @@ const ui = (key, fields) =>
   entry("ui:" + key, { control: "toggle", ...fields });
 const analysis = (key, fields) =>
   entry("analysis:" + key, { control: "toggle", ...fields });
+
+// The Quality tiers' labels, by tier
+const QUALITY_LABELS = { low: "Low", medium: "Medium", high: "High" };
 
 const EVAL_TYPES = ["advantage", "cp", "wdl"].map((value) => ({
   label: "analysis.evalTypes." + value,
@@ -243,6 +266,19 @@ export const SETTINGS = [
     section: "view",
     sync: "always",
   }),
+  ui("animationSpeed", {
+    label: "Animation Speed",
+    keywords: ["animation", "fast", "slow", "speed"],
+    control: "slider",
+    min: 0.25,
+    max: 2,
+    step: 0.25,
+    format: formatSpeed,
+    category: "board",
+    section: "view",
+    dependsOn: "ui:animateBoard",
+    sync: "always",
+  }),
   ui("verticalLayout", {
     label: "Vertical Layout",
     category: "board",
@@ -258,12 +294,74 @@ export const SETTINGS = [
     dependsOn: "ui:verticalLayout",
     sync: "layout",
   }),
-  ui("board3D", {
-    label: "3D Board",
+  // The tilted views lay the reserve under the board one way only, as
+  // "full" has it in 2D (the store's ui/fullLayout): the panel as deep, the
+  // gap as tall
+  ui("verticalLayoutStyle", {
+    label: "Vertical Layout Style",
+    keywords: ["compact", "full", "reserve", "panel"],
+    control: "select",
+    options: [
+      { label: "Compact", value: "compact" },
+      { label: "Full", value: "full" },
+    ],
     category: "board",
     section: "view",
+    dependsOn: "ui:verticalLayout",
+    disabledWhen: (rootState) => Boolean(rootState.ui.board3D),
+    forcedValue: "full",
+    disabledHint: (rootState) =>
+      getBoardView(rootState.ui) === "3d"
+        ? "settings.alwaysFullIn3D"
+        : "settings.alwaysFullIn25D",
+    sync: "layout",
+  }),
+
+  // Board / 3D: every setting of the tilted views. Perspective and Buried
+  // Pieces apply to 2.5D as well; the rest only to the 3D view. Which view a
+  // device draws is the device's own (sync "board3D"); the 3D view's zoom
+  // and angles are the device's alone, left out of a backup ("never"); the
+  // rest are the person's ("always").
+  ui("board3D", {
+    label: "Board View",
+    keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
+    control: "select",
+    options: BOARD_VIEW_OPTIONS,
+    category: "board",
+    section: "scene3d",
     hotkey: "board3D",
+    get: (rootState) => getBoardView(rootState.ui),
+    set: (dispatch, value) =>
+      Object.entries(boardViewFlags(value)).forEach((flag) =>
+        dispatch("ui/SET_UI", flag)
+      ),
     sync: "board3D",
+  }),
+  ui("board3DRotation", {
+    label: "Rotation",
+    keywords: ["turntable", "tilt", "orbit", "spin"],
+    control: "select",
+    options: [
+      { label: "Tilt", value: "tilt" },
+      { label: "Turntable", value: "turntable" },
+    ],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
+  ui("board3DZoom", {
+    label: "Zoom",
+    control: "slider",
+    min: 0.5,
+    max: 3,
+    step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "never",
   }),
   ui("perspective", {
     label: "Perspective",
@@ -273,9 +371,157 @@ export const SETTINGS = [
     max: 10,
     step: 1,
     category: "board",
-    section: "view",
-    dependsOn: "ui:board3D",
+    section: "scene3d",
+    disabledWhen: (rootState) => !rootState.ui.board3D,
+    disabledHint: "settings.requiresTiltedView",
     sync: "always",
+  }),
+
+  ui("board3DBuried", {
+    label: "Buried Pieces",
+    keywords: ["captives", "carry limit", "immovable", "transparent"],
+    control: "select",
+    options: [
+      { label: "Fade", value: "fade" },
+      { label: "Mini", value: "mini" },
+      { label: "Full Size", value: "full" },
+    ],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
+    disabledHint: "settings.requiresTiltedView",
+    sync: "always",
+  }),
+  ui("board3DFadeBuriedOpacity", {
+    label: "Buried Piece Opacity",
+    keywords: ["captives", "fade", "see-through", "transparent"],
+    control: "slider",
+    min: 0.05,
+    max: 0.95,
+    step: 0.05,
+    category: "board",
+    section: "scene3d",
+    dependsOn: "ui:board3DBuried",
+    // Only for faded pieces
+    disabledWhen: (rootState) =>
+      getBoardView(rootState.ui) === "2d" ||
+      rootState.ui.board3DBuried !== "fade",
+    disabledHint: (rootState) =>
+      getBoardView(rootState.ui) === "2d"
+        ? "settings.requiresTiltedView"
+        : null,
+    sync: "always",
+  }),
+  // The 3D parts' materials (utils/materials.js): edited in their own
+  // dialog (/materials)
+  ui("board3DMaterials", {
+    label: "Materials",
+    control: "component",
+    component: "SettingMaterials",
+    category: "board",
+    section: "scene3d",
+    keywords: [
+      "texture",
+      "wood",
+      "stone",
+      "metal",
+      "glass",
+      "frost",
+      "sheen",
+      "clearcoat",
+      // (how the board's squares and frame lay their pattern)
+      "layout",
+      "angle",
+      "grain",
+      "seamless",
+      // (a piece's border is its material's)
+      "piece borders",
+      "border",
+      "edge",
+      "outline",
+      "rim",
+    ],
+    sync: "always",
+  }),
+  // Where my materials show (utils/materials.js MY_MATERIALS): on no
+  // theme, on a theme without materials of its own, or on every theme
+  ui("board3DMyMaterials", {
+    label: "Show My Materials",
+    keywords: ["materials", "override", "textures", "theme's materials"],
+    control: "select",
+    options: [
+      { label: "Never", value: "never" },
+      { label: "If Theme Has None", value: "unset" },
+      { label: "Always", value: "always" },
+    ],
+    dependsOn: "ui:board3DMaterials",
+    category: "board",
+    section: "scene3d",
+    sync: "always",
+  }),
+  ui("board3DStacking", {
+    label: "Disorder",
+    keywords: [
+      "askew",
+      "chaos",
+      "disorder",
+      "hand-placed",
+      "jitter",
+      "messy",
+      "stacking",
+    ],
+    control: "slider",
+    min: 0,
+    max: 1,
+    step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
+  // How much the scene's lamps are gathered into a spotlight over the
+  // board (utils/lighting.js): none, the lighting as it is without, to all
+  ui("board3DSpotlight", {
+    label: "Spotlight",
+    keywords: ["dim", "lamp", "light", "lighting", "pool", "spot", "vignette"],
+    control: "slider",
+    min: SPOTLIGHT_MIN,
+    max: SPOTLIGHT_MAX,
+    step: SPOTLIGHT_STEP,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
+  // Each device's own: what it draws smoothly
+  ui("board3DQuality", {
+    label: "Quality",
+    keywords: ["detail", "performance", "resolution", "shadows", "smooth"],
+    control: "select",
+    options: [
+      { label: "Auto", value: "auto" },
+      ...Object.entries(QUALITY_LABELS).map(([value, label]) => ({
+        label,
+        value,
+      })),
+    ],
+    // Auto names the tier it chose on this device: the one the board is
+    // drawn at under Auto, else the one it remembers; none before either
+    optionLabel: (value, rootState) => {
+      const { ui } = rootState;
+      const tier =
+        (ui.board3DQuality === "auto" && ui.tierDrawn) || ui.board3DAutoQuality;
+      return value === "auto" && QUALITY_LABELS[tier]
+        ? ["settings.autoTier", { tier: QUALITY_LABELS[tier] }]
+        : null;
+    },
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "never",
   }),
 
   // Board / Sound
@@ -612,8 +858,13 @@ export const SETTINGS = [
  */
 export const UNLISTED = {
   "ui:analysisSections": "layout",
+  "ui:board25D": "board3D",
+  // The Quality tier Auto settled on: the device's alone
+  "ui:board3DAutoQuality": "never",
+  // How the 3D board is turned (with boardRotation, its tilt) is the
+  // device's own, and a backup leaves it out
+  "ui:board3DTurntable": "never",
   "ui:boardMenuSections": "never",
-  // The board's tilt is the device's own, and a backup leaves it out
   "ui:boardRotation": "never",
   "ui:boardSize": "never",
   "ui:boardSpace": "never",
@@ -821,6 +1072,13 @@ export const entryState = (
 };
 
 /** The i18n key of why a locked entry is disabled, if it gives one */
+export const warningHintOf = (rootState, entry) =>
+  entry.warningWhen && entry.warningWhen(rootState)
+    ? typeof entry.warningHint === "function"
+      ? entry.warningHint(rootState)
+      : entry.warningHint
+    : null;
+
 export const disabledHintOf = (rootState, entry) =>
   typeof entry.disabledHint === "function"
     ? entry.disabledHint(rootState)

@@ -38,7 +38,8 @@ You can save your settings to a file, and load them on another device or after c
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
-  - Whether the board is shown in 3D. Its Perspective comes with the file, but how the board is tilted doesn't.
+  - Whether the board is shown in 3D. Its other 3D settings, such as Perspective and Buried Pieces, come with the file, but how the board is tilted, turned and zoomed doesn't.
+- The 3D view's Quality isn't in a backup: each device keeps its own.
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
 ## Games
@@ -136,11 +137,11 @@ A followed game is an ordinary game in every other respect; you can annotate it,
 
 # The Board
 
-PTN Ninja's board offers a 2D representation of the 3D game. To accommodate large stacks, any pieces beyond the carry limit are displayed in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. In 3D mode, all pieces beyond the carry limit are displayed as normal, but translucent.
+PTN Ninja's board offers a 2D representation of the 3D game, and it can also be shown tilted or in 3D (see Board Views). To accommodate large stacks, the 2D board displays any pieces beyond the carry limit in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. The 2.5D and 3D views draw them as the **Buried Pieces** setting says.
 
-## Place a Stone
+## Place a Piece
 
-PTN Ninja offers multiple modes of interaction for placing a stone. You may interact with the board directly, selecting an empty square multiple times to cycle the stone type, or you may select an un-played stone to determine its type before placing it.
+PTN Ninja offers multiple modes of interaction for placing a piece. You may interact with the board directly, selecting an empty square multiple times to cycle the piece type, or you may select an un-played piece to determine its type before placing it.
 
 ::: tip
 
@@ -150,21 +151,21 @@ To **right-click** on a touchscreen device, try **long-pressing**.
 
 :::
 
-- **Click** on a square to place a flat stone.
-  - **Click** the square again to cycle the stone type.
+- **Click** on a square to place a flat.
+  - **Click** the square again to cycle the piece type.
   - Or, **right-click** the square to cycle in the reverse order.
-- Alternatively, **click** an un-played stone to select it.
-  - **Click** the selected stone to make it standing or flat again.
-  - Or, **right-click** any un-played flat stone to select a standing stone or make it flat again.
-  - **Click** another un-played stone to drop the selected stone.
+- Alternatively, **click** an un-played piece to select it.
+  - **Click** the selected piece to make it a wall or a flat again.
+  - Or, **right-click** any un-played flat to select it as a wall or make it a flat again.
+  - **Click** another un-played piece to drop the selected piece.
 
 :::
 
 The last move is highlighted on the board. **Highlight Squares** highlights the squares it touched, and **Highlight Pieces** outlines the pieces it moved. Turn on either, both or neither, in the **Board Preferences** menu or in **Settings** under Board, On the Board.
 
-## Move Stones
+## Move Pieces
 
-Moving a stone or stack of stones is fairly straightforward:
+Moving a piece or stack of pieces is fairly straightforward:
 
 :::
 
@@ -180,11 +181,11 @@ If you're using a keyboard and mouse, you can move stacks more efficiently:
 
 :::
 
-- You can press <kbd>Enter</kbd> while hovering a square to pick up or drop as many stones as possible.
+- You can press <kbd>Enter</kbd> while hovering a square to pick up or drop as many pieces as possible.
 - You can also use <kbd>1-8</kbd> to pick up or drop specific numbers of pieces.
 - To dynamically select or drop pieces such that your piece remains on top, press <kbd>\`</kbd>.
 - Once a direction is defined by hovering over an adjacent square and dropping one or more pieces, further hotkeys will drop pieces in neighboring squares without regard to the mouse position.
-- If the next square holds a standing stone, pieces are dropped into the current square instead, until only the capstone remains to flatten it.
+- If the next square holds a wall, pieces are dropped into the current square instead, until only the capstone remains to flatten it.
 
 :::
 
@@ -208,7 +209,7 @@ The Play/Pause button is hidden by default and can be shown via **Settings** und
 
 :::
 
-Each move animates as you step through a game. Scroll again before a move has finished and it completes immediately, then the next move animates, so the board keeps up however fast you scroll. To turn animation off, use **Animate Board** in **Settings** under Board, View.
+Each move animates as you step through a game. Scroll again before a move has finished and it completes immediately, then the next move animates, so the board keeps up however fast you scroll. To turn animation off, use **Animate Board** in **Settings** under Board, View. **Animation Speed**, just under it, makes every animation slower or faster, from a quarter of the speed to twice it.
 
 To navigate through a game quickly, you can scrub using a **mouse wheel** or the **Scrub Bar**, which is located above the **Navigation Controls** but disabled by default.
 
@@ -237,18 +238,97 @@ If you want to preserve a transformation, you can apply it to the game notation.
 
 :::
 
-## 3D Mode
+## Board Views
 
-While 2D mode gives a more analytical view of the board, 3D mode offers some semblance of how the game might look on a physical board.
+The board can be shown in three views. The 2D view is the most analytical, with every square and stack laid out flat. The 2.5D view tilts that flat board. The 3D view shows a realistic board, with solid pieces, light and shadow, in your theme's colors.
+
+:::
+
+- Choose the view with **Board View**, in the 3D section of the **Board Preferences** menu or in **Settings** under Board, 3D.
+- Press <kbd>D</kbd>, or the **3D** button in the corner of the board area (between the **Board Preferences** and **Transform Board** buttons), to switch between 2D and the tilted view you used last, 2.5D or 3D.
+- If your browser can't draw the 3D view, the 2.5D view is shown instead.
 
 :::
 
-- Toggle 3D/2D mode using the **3D** button in the corner of the board area, between the **Board Preferences** and **Transform Board** buttons, using **3D Board** in the View section of the **Board Preferences** menu, or using the hotkey <kbd>D</kbd>.
-- Rotate the board by dragging in the space around it.
-- Reset the board rotation by **right-clicking** in the space around the board.
-- Set how much depth the board is drawn with using **Perspective**, in the View section of the **Board Preferences** menu or in **Settings** under Board, View. At 0, the board is drawn orthographic, without perspective.
+Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, pieces never get in the way of the board: pointing at a square picks that square, even where a tall stack stands in front of it.
+
+### Turning and Zooming
 
 :::
+
+- **Drag** in the space around the board to rotate it, in 2.5D or 3D.
+- **Right-click** in the space around the board to reset its rotation, and in 3D its zoom too.
+- In 3D, you can also:
+  - **Drag** with the **middle mouse button** anywhere, on the board too, to rotate it.
+  - Hold <kbd>Ctrl</kbd> (or <kbd>Cmd</kbd> on a Mac) while scrolling, or pinch a trackpad, to zoom.
+  - On a touchscreen, put **two fingers** on the board. Pinch or spread them to zoom, and move them together to rotate.
+  - **Double-click** in the space around the board to reset the zoom.
+  - Or set the zoom with the **Zoom** slider.
+
+:::
+
+### Rotation
+
+**Rotation** sets how the 3D board turns as you drag it:
+
+- **Turntable**, the default, gives you full freedom. Drag sideways to spin the board all the way round, and up or down to look at it from anywhere between straight above and low over the table. The board keeps one size as it turns, so zoom in or out to suit the view.
+- **Tilt** keeps the board upright, as if you were sitting at the table: it turns only part of the way to either side, and it is fitted to the space at every angle. Near straight above, it tilts just as the 2.5D view does.
+
+### 3D Settings
+
+These are in **Settings** under Board, 3D, and in the 3D section of the **Board Preferences** menu:
+
+- **Perspective** sets how much depth the 2.5D and 3D boards are drawn with. At 0, the board is drawn orthographic, without perspective.
+- **Buried Pieces** sets how the 2.5D and 3D boards draw the pieces buried past the carry limit:
+  - **Fade**, the default: see-through, as much as **Buried Piece Opacity** says.
+  - **Mini**: small, beside their stack, as the 2D board draws them.
+  - **Full Size**: like any other piece.
+- **Materials** opens the materials editor (see Materials).
+- **Show My Materials** sets which themes show your materials: **Never** (a theme without materials of its own then shows none: every part Painted), **If Theme Has None** (the default: on a theme without materials of its own), or **Always**, over a theme's own too.
+- **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
+- **Quality** sets how finely the 3D view is drawn. Low, Medium and High each fix it at one level:
+  - **Low** is the lightest to draw: at your screen's standard sharpness, with less detail in the textures' patterns, and without Sheen or Clearcoat. Glass pieces are drawn see-through.
+  - **Medium** is sharper on a high-resolution screen, with more detail in the patterns, relief that stays smooth close up, and Sheen and Clearcoat. Glass pieces show their thickness and reflections.
+  - **High** is sharper still, with the most detail in the patterns and finer shadows. What is behind a glass piece bends and blurs through it.
+  - **Auto**, the default, chooses one of the three for you, early in each session, by how smoothly pieces move on this device, and then keeps it for the rest of the session. It remembers its choice on this device and starts from it next time, and the setting names it, as in "Auto (Medium)". It doesn't judge the moves made while an engine is analyzing in this tab, and choosing Auto again after a fixed level starts a fresh choice.
+
+### Materials
+
+In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor; the board behind it shows each change as you make it. It lists the parts, each with a swatch of its material, the material's name and where it comes from; tap one to edit it (on a narrow screen it opens on a page of its own, and the back arrow or your device's Back returns to the list; on a wide or maximized dialog the list stays on the left):
+
+- **Everything**: every part that has no material of its own.
+- **Pieces**: Flats, Flat Edges, Flat Borders, Capstones and Capstone Borders. Flat Edges and Flat Borders use the Flats' material until you give them their own, and Capstone Borders the Capstones'. Walls are flats stood on edge.
+- **Board**: the Board itself, and its Light Squares and Dark Squares, which use the Board's; the Rings, which use each square's; and the Unplayed Pieces' tray, which uses the Board's.
+- **Frame**: the frame around the board.
+
+Each part says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
+
+When the part you are editing has its own material and other parts have their own material exactly like it, a switch, **Also change the other parts using this material**, names them: on (as it is each time the editor opens), every change goes to them all, so a brushed-metal accent stays the same everywhere; off, only this part changes. Parts that take their material from elsewhere (Everything, another part, or the Default) are never among them, and while the players' materials differ, neither are the other player's pieces. When every part ends up the same, they all take Everything's again.
+
+**Border**, under the textures on Everything, Flats and Capstones, sets how those pieces show your theme's piece borders, whatever their texture: **Ring**, the default, round each piece's top and bottom, as the 2D board draws them; **Edge**, along every edge of the piece (Flats and Everything only: a capstone offers Ring and None, and draws Ring where Everything says Edge); or **None**. Walls take the Flats'. With the players apart, each player's pieces have their own. Where a piece's border is None, its border's part (Flat Borders or Capstone Borders) leaves the list; its material is kept, and comes back with the border.
+
+Each material has a **Texture**, chosen from the swatches: Painted (the theme's colour with no pattern, from matte to glossy as its numbers set it), Stone, Wood or Metal, which changes the surface but never its colour (the colours are your theme's). Metal reflects like metal; the others do not. Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ), and keeps the part's Border and how its pattern is laid; **Reset to … Defaults** puts the numbers back after you change them, with a Border of Ring and the part's own way of laying its pattern. Every one that applies shows at once: first how the pattern is laid (below), then the pattern, then the surface. Its numbers, each from 0 to 1:
+
+- **Uniqueness**: how much each piece and square differs from the next.
+- **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
+- **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows: at 0 the surface is its plain colour (its relief, Bump's, aside), at 1 the pattern is bold. On wood it also sets how much the grain varies the colour itself, as real wood's does.
+- **Bump**: how deep the texture's relief is.
+- **Cavity** (wood only): darkens the low places of the relief and lightens its high ones, keeping the average colour; it grows with Bump, and does nothing at Bump 0.
+- **Roughness**: matte at 1, glossy toward 0.
+- **Clearcoat**: a glossy varnish over the surface.
+- **Sheen**: a soft, cloth-like glow at grazing angles.
+
+Scale and Contrast show only with a texture, and Uniqueness and Bump need one. Sheen and Clearcoat are not drawn at Low quality.
+
+The board's squares and the frame also say how their pattern is laid, with a texture. On Board, Light Squares and Dark Squares: **Layout**, **One Piece** (one unbroken pattern across the squares, as if cut from one slab), **Each Square** (each square its own piece, all one way) or **Alternating** (each its own, every other square a quarter turn on, like a checkerboard: the default); **Angle**, the way the pattern runs, from 0° (left to right, seen from White's side) round to 165°; **Rings**, how many rings of squares, counted in from the edge, follow the edge instead (Off, 1, 2, 3 or All), their corners running across the corner; and **Ring Angle**, once there are rings, the way a ring square runs from its own edge (0° along it, 90° toward the centre). On the Frame: **Layout**, **Along the Rails** (each rail its own piece, along it: the default) or **One Piece**, with its **Angle**. The frame belongs to the room: turning or flipping the board never changes it.
+
+**Glass**: a part is glass when its theme colour is see-through. Choosing Glass makes the part's colour see-through, and **Opacity** sets how much: these change your theme's colour, so the 2D board shows the change too. Each piece part has a theme colour of its own (Flats the Flat colour, Flat Edges the Wall colour, Capstones the Capstone colour, Flat Borders the Border, Capstone Borders the Capstone Border), so Glass on one leaves the others: where a theme's Wall or Capstone Border follows the Capstone colour or the Border, Glass on Capstones or Flat Borders gives it a colour of its own, as it was (unless the edit goes to Flat Edges or Capstone Borders too, linked: then both become glass). The Board and its squares share a colour, and the editor says which others it changes. Glass on Everything is for the pieces only; give the board and the frame Glass on their own. On a built-in theme, the change is shown until you close the editor: give it a name and **Save** it as a theme of your own to keep it. Choosing another texture makes the colour solid again. **Frost** blurs and whitens what shows through glass; a border takes its piece's frost. On a glass part, **Reset Opacity and Frost** puts those back to half see-through and unfrosted; the part stays Glass. At Low quality, glass pieces are drawn see-through; at Medium they show their thickness and reflections; at High, what is behind them bends and blurs through them.
+
+**Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
+
+A theme can carry materials of its own, which show instead of yours unless **Show My Materials** is set to **Always**; on a theme without materials of its own, yours show unless it is set to **Never**, and then none do. In the theme list, such a theme names the textures its materials use under its name: the board's first, then the pieces'. The switch at the top of the editor chooses which you edit: **My Materials** or **This Theme's**. It opens on the theme's when they are the ones that show, or when you open it from the theme editor, and on yours otherwise; while it is open the board shows the set you are editing, and a line says so when another set will show once it closes (with **Show My Materials**, which would change that). The theme's materials, and the colours Glass changes (whichever set you are editing: they are the theme's colours), are kept as the theme editor keeps its changes: shown as you make them, and kept only with the editor's **Save** (on a built-in theme, once you name it and **Save** it as a theme of your own). **Cancel**, or any other way of closing the editor, puts them back as saved; a part whose colour goes back is no longer glass. With the theme editor open too, each editor's Save keeps its own changes and its Cancel takes back its own. Your materials are kept as you change them, and Cancel leaves them. **Copy** (or **Share**) gives the set you are viewing, as it is shown, as code; **Import**, at the foot of the list, puts pasted materials code (or the materials of pasted theme code) in its place, as an edit like any other: on the theme's, kept with **Save**.
+
+**Reset**, in the editor, clears the materials you are editing and makes solid again what you made Glass (or less see-through what you changed with Opacity): a built-in theme's colours go back to its own, and a theme of your own's to what they were when you opened the editor (or last saved it), so a part the theme itself makes see-through stays glass. On your materials, when the theme has some, it offers **Reset to the Theme's Materials**, which makes a copy of them yours, to change, and **Reset to Defaults**; on the theme's, **Reset to the Saved Materials** (the theme's as it is saved; off while nothing differs from them, as **Save** is), **Reset to My Materials** and **Reset to No Materials**.
 
 ## Sound
 
@@ -259,6 +339,8 @@ Pieces make a sound when they land. Choose when in **Piece Sounds**, in the Soun
 - **Off**: no sound.
 
 The volume is set there too.
+
+Painted pieces land with a softer clack. In every view, pieces sound like their material, and glass ones with a brighter clack.
 
 # PTN
 
@@ -734,6 +816,8 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 - Access the theme editor directly using <kbd>Shift</kbd><kbd>T</kbd>.
 - Themes can be exported as JSON text, enabling you to share your theme with others.
+- With the Pieces section set to **Custom**, each player's piece colours are Road, Flat, Wall, Capstone, Border and Capstone Border. Walls take the Wall colour (in 3D, so do the narrow edges of flats and walls), and capstones the Capstone colour with the Capstone Border round them. Until you give it a colour of its own, the Wall follows the Capstone colour and the Capstone Border follows the Border, and their fields show a link; a see-through Capstone colour makes a following Wall see-through too. The link button beside a Wall or Capstone Border of its own makes it follow again.
+- A theme of your own can carry 3D materials, which go with it in its code when you share it. Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header); **Use My Materials** there gives the theme a copy of yours, and **Remove Materials** takes them away. **Show My Materials**, in Settings, decides which show. Glass is the theme's colours either way.
 - **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::
@@ -790,6 +874,6 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 ## PTN Colors
 
-The colors of move notation (counts, stones, drops and results) are picked automatically so they read well on each player's color and on the panel. Choose **Custom** in the PTN section to set any of them yourself.
+The colors of move notation (counts, pieces, drops and results) are picked automatically so they read well on each player's color and on the panel. Choose **Custom** in the PTN section to set any of them yourself.
 
 **Text Shadow**, under the sample, sets how far the glow around the squares of moves not yet played spreads, so they read on any panel; at 0% there is none.

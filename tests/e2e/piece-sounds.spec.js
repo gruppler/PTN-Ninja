@@ -1,6 +1,45 @@
 // @ts-check
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, installProbe } = require("./helpers");
 const { compressToEncodedURIComponent: compress } = require("lz-string");
+
+// With NO_SOUND_WORKER=1 the spec runs as in a browser that can't make the
+// sound worker (an old WebView, a CSP, a file: embed): its construction
+// throws, and every sound is made on the main thread. The stub stays on the
+// page shared with other specs, but it acts only while this spec runs.
+const NO_WORKER = /^(1|true|yes)$/i.test(process.env.NO_SOUND_WORKER || "");
+const reloadShared = async (sharedPage) => {
+  await sharedPage.reload();
+  await sharedPage.waitForFunction(
+    () => window.app && window.app.$store && window.app.$game,
+    null,
+    { timeout: 60000 }
+  );
+  await installProbe(sharedPage);
+};
+if (NO_WORKER) {
+  test.beforeAll(async ({ sharedPage }) => {
+    await sharedPage.context().addInitScript(() => {
+      const Real = window.Worker;
+      window.Worker = function Worker(url, options) {
+        if (
+          sessionStorage.getItem("noSoundWorker") &&
+          /sound\.worker/.test(String(url))
+        ) {
+          throw new Error("No sound worker here");
+        }
+        return new Real(url, options);
+      };
+    });
+    await sharedPage.evaluate(() =>
+      sessionStorage.setItem("noSoundWorker", "1")
+    );
+    await reloadShared(sharedPage);
+  });
+  test.afterAll(async ({ sharedPage }) => {
+    await sharedPage.evaluate(() => sessionStorage.removeItem("noSoundWorker"));
+    await reloadShared(sharedPage);
+  });
+}
 
 /**
  * The sounds pieces make: synthesized, chosen for each landing, and played.
@@ -25,6 +64,268 @@ test("no two seeds sound the same", async ({ page }) => {
   const a = await stats(page, "flat", { seed: 1 });
   const b = await stats(page, "flat", { seed: 2 });
   expect(a[3]).not.toBeCloseTo(b[3], 4);
+});
+
+// Every sound in stone, wood and metal at seed 3, by stats, recorded at
+// b03b6c04 (before "none" and "glass"): these three keep their sound. The
+// smash's recorded again as its slap came 110 ms after its knock, not 55,
+// with the 3D wall's slower fall (FLATTEN_TIME)
+const BEFORE = [
+  [
+    "flat",
+    "stone",
+    [
+      6774, 0.5663565993309021, 0.036611991023690595, -0.06728944182395935,
+      -0.007724983152002096,
+    ],
+  ],
+  [
+    "flat",
+    "wood",
+    [
+      6363, 0.5663565993309021, 0.04664479207436162, 0.17384132742881775,
+      0.0001308087375946343,
+    ],
+  ],
+  [
+    "flat",
+    "metal",
+    [
+      7596, 0.5663565993309021, 0.03415105230277479, 0.012033829465508461,
+      0.007386314682662487,
+    ],
+  ],
+  [
+    "flatStack",
+    "stone",
+    [
+      4199, 0.5663565993309021, 0.06308542501722547, -0.10392064601182938,
+      -0.042062971740961075,
+    ],
+  ],
+  [
+    "flatStack",
+    "wood",
+    [
+      3950, 0.5663565993309021, 0.0973508998839183, 0.06384630501270294,
+      -0.029888562858104706,
+    ],
+  ],
+  [
+    "flatStack",
+    "metal",
+    [
+      4696, 0.5663565993309021, 0.04404444403505286, -0.01786419190466404,
+      -0.002522969152778387,
+    ],
+  ],
+  [
+    "cap",
+    "stone",
+    [
+      6016, 0.800000011920929, 0.0789096121588296, -0.4408888518810272,
+      -0.004007089417427778,
+    ],
+  ],
+  [
+    "cap",
+    "wood",
+    [
+      5575, 0.800000011920929, 0.12255651157744198, 0.6007006168365479,
+      -0.01834717206656933,
+    ],
+  ],
+  [
+    "cap",
+    "metal",
+    [
+      6898, 0.800000011920929, 0.07004321563115466, 0.10041972994804382,
+      -0.004519867245107889,
+    ],
+  ],
+  [
+    "capStack",
+    "stone",
+    [
+      4781, 0.800000011920929, 0.06341033028840787, -0.1752205640077591,
+      0.02948092482984066,
+    ],
+  ],
+  [
+    "capStack",
+    "wood",
+    [
+      4569, 0.800000011920929, 0.08977196356833622, 0.16764232516288757,
+      0.006598928011953831,
+    ],
+  ],
+  [
+    "capStack",
+    "metal",
+    [
+      5204, 0.800000011920929, 0.0587105756710124, 0.020688433200120926,
+      0.010570419020950794,
+    ],
+  ],
+  [
+    "wall",
+    "stone",
+    [
+      4947, 0.35734686255455017, 0.02781900508902147, 0.0054928273893892765,
+      -0.0016495987074449658,
+    ],
+  ],
+  [
+    "wall",
+    "wood",
+    [
+      4618, 0.35734686255455017, 0.038601688283281296, 0.15117275714874268,
+      -0.0007861499907448888,
+    ],
+  ],
+  [
+    "wall",
+    "metal",
+    [
+      5604, 0.35734686255455017, 0.024922919803279518, 0.01099328137934208,
+      0.0025014816783368587,
+    ],
+  ],
+  [
+    "wallStack",
+    "stone",
+    [
+      3648, 0.35734686255455017, 0.04239931830892283, -0.06283637136220932,
+      -0.001324339653365314,
+    ],
+  ],
+  [
+    "wallStack",
+    "wood",
+    [
+      3449, 0.35734686255455017, 0.06117122594385574, 0.07445026934146881,
+      0.00041875048191286623,
+    ],
+  ],
+  [
+    "wallStack",
+    "metal",
+    [
+      4046, 0.35734686255455017, 0.034607074246415154, -0.0032811900600790977,
+      0.0034841049928218126,
+    ],
+  ],
+  [
+    "slap",
+    "stone",
+    [
+      4993, 0.800000011920929, 0.08480692665038318, -0.14679181575775146,
+      0.08989456295967102,
+    ],
+  ],
+  [
+    "slap",
+    "wood",
+    [
+      4744, 0.800000011920929, 0.1295915474528481, 0.0867529958486557,
+      0.09542225301265717,
+    ],
+  ],
+  [
+    "slap",
+    "metal",
+    [
+      5490, 0.800000011920929, 0.06403744445794368, -0.025233842432498932,
+      0.02525172382593155,
+    ],
+  ],
+  [
+    "smash",
+    "stone",
+    [
+      9844, 0.800000011920929, 0.07296462223279805, -0.1752205640077591,
+      0.02948092482984066,
+    ],
+  ],
+  [
+    "smash",
+    "wood",
+    [
+      9595, 0.800000011920929, 0.08886621134147037, 0.16764232516288757,
+      0.006598928011953831,
+    ],
+  ],
+  [
+    "smash",
+    "metal",
+    [
+      10341, 0.800000011920929, 0.060103471846243366, 0.020688433200120926,
+      0.010570419020950794,
+    ],
+  ],
+];
+
+test("stone, wood and metal sound as they did", async ({ page }) => {
+  for (const [name, material, before] of BEFORE) {
+    const now = await stats(page, name, { seed: 3, material });
+    expect(now[0], `${name} in ${material}`).toBe(before[0]);
+    for (let i = 1; i < before.length; i++) {
+      expect(now[i], `${name} in ${material}, stat ${i}`).toBeCloseTo(
+        before[i],
+        5
+      );
+    }
+  }
+});
+
+// How often a synthesized sound crosses zero, per sample: the higher and
+// brighter, the more often
+const crossings = (page, name, options) =>
+  page.evaluate(
+    ([name, options]) => {
+      const x = window.app.$sound.clack.synth(name, options);
+      let count = 0;
+      for (let i = 1; i < x.length; i++) {
+        if (x[i - 1] < 0 !== x[i] < 0) count++;
+      }
+      return count / x.length;
+    },
+    [name, options]
+  );
+
+const soundNames = (page) =>
+  page.evaluate(() => Object.keys(window.app.$sound.clack.SOUNDS));
+
+test("none is the stone sound, muted", async ({ page }) => {
+  for (const name of await soundNames(page)) {
+    const stone = await stats(page, name, { seed: 3, material: "stone" });
+    const none = await stats(page, name, { seed: 3, material: "none" });
+    expect(none[0], name).toBeLessThan(stone[0]);
+    expect(none[1] / stone[1], name).toBeCloseTo(10 ** (-4 / 20), 4);
+    expect(
+      await crossings(page, name, { seed: 3, material: "none" }),
+      name
+    ).toBeLessThan(await crossings(page, name, { seed: 3, material: "stone" }));
+  }
+});
+
+test("glass rings brighter and a little longer than stone", async ({
+  page,
+}) => {
+  for (const name of await soundNames(page)) {
+    const stone = await stats(page, name, { seed: 3, material: "stone" });
+    const metal = await stats(page, name, { seed: 3, material: "metal" });
+    const glass = await stats(page, name, { seed: 3, material: "glass" });
+    expect(glass[0], name).toBeGreaterThan(stone[0]);
+    expect(glass[0], name).toBeLessThan(metal[0]);
+    expect(glass[1], name).toBeCloseTo(stone[1], 4);
+    expect(
+      await crossings(page, name, { seed: 3, material: "glass" }),
+      name
+    ).toBeGreaterThan(
+      await crossings(page, name, { seed: 3, material: "stone" })
+    );
+  }
 });
 
 const GAME = `[Size "5"]
@@ -80,22 +381,57 @@ const plyCount = (page) =>
 const contextMade = (page) =>
   page.evaluate(() => window.app.$sound.player.context !== null);
 
+// How late, in seconds, the player may call start() for a time already past
+// (player.js's LATE_TOLERANCE)
+const LATE_TOLERANCE = 0.005;
+
+// Every start() the fakes saw is called before its time is past
+test.beforeEach(async ({ page }) => {
+  await page.evaluate(() => (window.__startedAt = []));
+});
+test.afterEach(async ({ page }) => {
+  const late = await page.evaluate(
+    (tolerance) =>
+      (window.__startedAt || []).filter(
+        ([time, now]) => time < now - tolerance
+      ),
+    LATE_TOLERANCE
+  );
+  expect(late, "[start, currentTime] of sounds started late").toEqual([]);
+});
+
 /**
  * Make the player's contexts fakes that play nothing. The latest one's gain
  * node is window.__gain, and window.__resumes counts the calls to resume().
  * A suspended one stays suspended unless `resumeAfter` (ms) is given.
+ * Its clock, `currentTime`, is window.__clock.t, which stands still until a
+ * test moves it, or with `clock: "real"` runs in real time from the
+ * context's making. window.__starts has each start() time and
+ * window.__startedAt each [time, currentTime] at the call, and
+ * window.__stops the start time of each source stopped.
  */
-const useFakeContext = (page, { state = "running", resumeAfter } = {}) =>
+const useFakeContext = (
+  page,
+  { state = "running", resumeAfter, clock = "still" } = {}
+) =>
   page.evaluate(
-    ([state, resumeAfter]) => {
+    ([state, resumeAfter, clock]) => {
       window.__resumes = 0;
       window.__starts = [];
+      window.__stops = [];
+      window.__startedAt = [];
+      window.__clock = { t: 0 };
       // The timer as it is now, should a test slow the page's timers down
       const wait = window.setTimeout.bind(window);
       window.app.$sound.player.setContextFactory(() => {
+        const born = performance.now();
         const context = {
           state,
-          currentTime: 0,
+          get currentTime() {
+            return clock === "real"
+              ? (performance.now() - born) / 1000
+              : window.__clock.t;
+          },
           destination: {},
           resume() {
             window.__resumes++;
@@ -110,15 +446,23 @@ const useFakeContext = (page, { state = "running", resumeAfter } = {}) =>
           close: () => Promise.resolve(),
           createBuffer: () => ({ copyToChannel() {} }),
           createGain: () => (window.__gain = { gain: {}, connect() {} }),
-          createBufferSource: () => ({
-            connect() {},
-            start: (time) => window.__starts.push(time),
-          }),
+          createBufferSource: () => {
+            let start = null;
+            return {
+              connect() {},
+              start: (time) => {
+                start = time;
+                window.__starts.push(time);
+                window.__startedAt.push([time, context.currentTime]);
+              },
+              stop: () => window.__stops.push(start),
+            };
+          },
         };
         return context;
       });
     },
-    [state, resumeAfter === undefined ? null : resumeAfter]
+    [state, resumeAfter === undefined ? null : resumeAfter, clock]
   );
 
 test.describe("the player", () => {
@@ -328,6 +672,569 @@ test.describe("the player", () => {
   });
 });
 
+// How many sounds the player has made, and where: `here` on the main thread
+// (`late` of them because the worker's would have come too late), `worker`
+// in the worker
+const made = (page) =>
+  page.evaluate(() => ({ ...window.app.$sound.player.made }));
+
+// The worker started, and the time a sound takes timed, as in a session
+// some time after the first sounds
+const warm = (page) =>
+  page.evaluate(async () => {
+    const { player } = window.app.$sound;
+    await player.makeSound("flat", { seed: 1, material: "glass" });
+  });
+
+// Every sound asked of the worker from now on reaches it `ms` late, as if it
+// took that long to make, which the player can't know
+const slowWorker = (page, ms) =>
+  page.evaluate((ms) => {
+    if (!window.__post) {
+      window.__post = Worker.prototype.postMessage;
+    }
+    const post = window.__post;
+    window.__held = 0;
+    Worker.prototype.postMessage = function (message, transfer) {
+      if (message && message.type === "synth") {
+        window.__held++;
+        setTimeout(() => {
+          window.__held--;
+          post.call(this, message, transfer);
+        }, ms);
+      } else {
+        post.call(this, message, transfer);
+      }
+    };
+  }, ms);
+
+// The worker as it was, once every sound held back has reached it and been
+// made
+const drainWorker = async (page) => {
+  await expect
+    .poll(() => page.evaluate(() => window.__held || 0), { timeout: 10000 })
+    .toBe(0);
+  await page.evaluate(async () => {
+    if (window.__post) {
+      Worker.prototype.postMessage = window.__post;
+      delete window.__post;
+    }
+    // Answered in order: once this one is back, so are the others
+    await window.app.$sound.player.makeSound("flat", { seed: 1 });
+  });
+};
+
+test.describe("made in a worker", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.setContextFactory(null);
+      player.history.length = 0;
+    });
+  });
+  test.afterEach(async ({ page }) => {
+    await drainWorker(page);
+  });
+
+  test("the worker makes each sound as the main thread does", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    const before = await made(page);
+    const differ = await page.evaluate(async () => {
+      const { clack, player } = window.app.$sound;
+      const names = Object.keys(clack.SOUNDS);
+      const bits = (x) => new Uint32Array(x.buffer, x.byteOffset, x.length);
+      const same = (a, b) => {
+        const [x, y] = [bits(a), bits(b)];
+        return x.length === y.length && x.every((v, i) => v === y[i]);
+      };
+      const differ = [];
+      const check = async (label) => {
+        const materials = Object.keys(clack.MATERIALS);
+        for (const [i, material] of materials.entries()) {
+          for (const seed of [3, 1234]) {
+            const name = names[(i + seed) % names.length];
+            // With a wander in pitch and level, as a landing's sound has
+            const options = { seed, material, pitch: 1.03, level: -1.2 };
+            const there = await player.makeSound(name, options);
+            if (!same(there, clack.synth(name, options))) {
+              differ.push(`${label} ${name} ${material} ${seed}`);
+            }
+          }
+        }
+      };
+      await check("code");
+      // The tuning panel's numbers reach the worker
+      player.tune({ ...clack.MATERIALS, wood: { pitch: 1.4, tilt: 1 } });
+      await check("tuned");
+      player.tune(null);
+      await check("untuned");
+      return differ;
+    });
+    expect(differ).toEqual([]);
+    const after = await made(page);
+    // (and any sound made ahead meanwhile)
+    expect(after.worker - before.worker).toBeGreaterThanOrEqual(30);
+    expect(after.here).toBe(before.here);
+  });
+
+  test("a sound wanted ahead comes from the worker, at its time", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    await page.evaluate(() =>
+      window.app.$sound.player.play([{ name: "flat", material: "glass" }], {
+        delay: 0.6,
+      })
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__starts))
+      .toEqual([0.6]);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.worker).toBeGreaterThan(before.worker);
+    expect(await requests(page)).toEqual(["flat 0.60 true"]);
+  });
+
+  test("a sound wanted with no time to spare is made at once, and plays once", async ({
+    page,
+  }) => {
+    await useFakeContext(page);
+    const before = await made(page);
+    const [starts, here] = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "cap", material: "metal" }]);
+      player.play([{ name: "wall", material: "metal" }], { delay: 0.03 });
+      return [window.__starts.slice(), player.made.here];
+    });
+    expect(starts).toEqual([0, 0.03]);
+    // Both made here, at once (the sounds then made ahead are not counted)
+    expect(here - before.here).toBe(2);
+    // Nothing comes later from the worker
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.__starts)).toEqual([0, 0.03]);
+  });
+
+  test("a sound the busy worker can't make in time is made here at once", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      // A second's work and more for the worker, asked first
+      const list = [];
+      for (let i = 0; i < 60; i++) {
+        list.push(
+          player.makeSound("smash", { seed: i + 1, material: "glass" })
+        );
+      }
+      window.__busy = Promise.all(list).then(() => true);
+      player.play([{ name: "flat", material: "wood" }], { delay: 0.4 });
+      // Made in the request's own task, started there
+      return [player.made.here, window.__starts.slice()];
+    });
+    expect(here).toEqual([before.here + 1, [0.4]]);
+    await expect.poll(() => page.evaluate(() => window.__busy)).toBe(true);
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.4]);
+    const after = await made(page);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+  });
+
+  test("a sound the worker is slow with is made here by its time, once", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    // Every request reaches the worker 1.2 s late, which the player can't know
+    await slowWorker(page, 1200);
+    const before = await made(page);
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "wood" }], { delay: 1 });
+      return player.made.here;
+    });
+    // Asked of the worker
+    expect(here).toBe(before.here);
+    await expect.poll(() => page.evaluate(() => window.__starts)).toEqual([1]);
+    let after = await made(page);
+    expect(after.late - before.late).toBe(1);
+    expect(after.here - before.here).toBe(1);
+    // The worker's copy, made since, is not played as well
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([1]);
+    after = await made(page);
+    expect(after.worker).toBeGreaterThan(before.worker);
+    expect(after.dropped).toBe(before.dropped);
+  });
+
+  test("a sound with a slow synth plays on time", async ({ page }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    // The context's clock stands still: each sound, made here or in the
+    // worker, however long either takes, starts at its own time, once
+    await useFakeContext(page);
+    await slowWorker(page, 120);
+    const before = await made(page);
+    for (const delay of [0.15, 0.25, 0.4]) {
+      await page.evaluate(
+        (delay) =>
+          window.app.$sound.player.play([{ name: "flat", material: "metal" }], {
+            delay,
+          }),
+        delay
+      );
+    }
+    await expect
+      .poll(() => page.evaluate(() => window.__starts.length))
+      .toBe(3);
+    await drainWorker(page);
+    expect(
+      await page.evaluate(() => window.__starts.slice().sort((a, b) => a - b))
+    ).toEqual([0.15, 0.25, 0.4]);
+    expect((await made(page)).dropped).toBe(before.dropped);
+  });
+
+  // The fallback's timer comes when there is no longer time to make the
+  // sound here before its start (the main thread was held up to just before
+  // it): the sound is left to the worker's copy, which plays if it comes in
+  // time and is dropped if not, never late, never twice
+  const tooCloseToMake = (page, { pastStartAt } = {}) =>
+    page.evaluate((pastStartAt) => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      // Held up to just before the start, by the fallback's time
+      window.__clock.t = 0.999;
+      if (pastStartAt) {
+        // After the fallback's timer (due at most 0.89 s in), before the
+        // worker's copy comes back (held 1.5 s)
+        setTimeout(() => (window.__clock.t = 1.5), pastStartAt);
+      }
+      return player.made.here;
+    }, pastStartAt);
+
+  test("a fallback too late to make the sound leaves it to the worker", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1500);
+    const before = await made(page);
+    expect(await tooCloseToMake(page)).toBe(before.here);
+    await expect.poll(() => page.evaluate(() => window.__starts)).toEqual([1]);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([1]);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+    expect(after.worker).toBeGreaterThan(before.worker);
+  });
+
+  test("a fallback too late to make the sound, then a copy too late, drops it once", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1500);
+    const before = await made(page);
+    expect(await tooCloseToMake(page, { pastStartAt: 1200 })).toBe(before.here);
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 1);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    const after = await made(page);
+    expect(after.dropped).toBe(before.dropped + 1);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+  });
+
+  test("a sound whose time has passed when it is ready is dropped", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    // The worker's copy comes after the start: the main thread was held
+    // past it
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      window.__clock.t = 1.5;
+      return player.made.here;
+    });
+    expect(here).toBe(before.here);
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 1);
+    // The fallback's time comes and goes: it neither makes it nor plays it
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    expect((await made(page)).here).toBe(before.here);
+    expect((await made(page)).dropped).toBe(before.dropped + 1);
+
+    // The fallback's time comes after the start: dropped, not made
+    await slowWorker(page, 1200);
+    await page.evaluate(() => {
+      window.__clock.t = 0;
+      window.app.$sound.player.play([{ name: "wall", material: "glass" }], {
+        delay: 1,
+      });
+      window.__clock.t = 1.5;
+    });
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 2);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+  });
+
+  test("without board animation a spread starts each sound at its time", async ({
+    page,
+  }) => {
+    await warm(page);
+    const sound = await page.evaluate(() => window.app.$store.state.ui.sound);
+    try {
+      await setUI(page, "animateBoard", true);
+      await loadPTN(
+        page,
+        '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2'
+      );
+      await setUI(page, "animateBoard", false);
+      await setUI(page, "sound", "moves");
+      await useFakeContext(page);
+      const before = await made(page);
+      // None of its sounds made ahead, and the move's commit, Vue and the
+      // board hold the main thread 100 ms after they are asked for
+      await page.evaluate(() => {
+        const { $store, $sound } = window.app;
+        const stop = $store.subscribe(({ type }) => {
+          if (type === "game/INSERT_PLY") {
+            window.__clock.t += 0.1;
+            stop();
+          }
+        });
+        $sound.player.forget();
+        return $store.dispatch("game/INSERT_PLY", "2c3<11");
+      });
+      expect(await requests(page)).toEqual(["flat 0.00 true", "cap 0.09 true"]);
+      await expect
+        .poll(() => page.evaluate(() => window.__starts))
+        .toEqual([0, 0.09]);
+      await page.waitForTimeout(500);
+      expect(await page.evaluate(() => window.__starts)).toEqual([0, 0.09]);
+      const after = await made(page);
+      expect(after.dropped).toBe(before.dropped);
+    } finally {
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "sound", sound);
+    }
+  });
+
+  test("a hidden page makes its sounds at once", async ({ page }) => {
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      try {
+        player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      } finally {
+        delete document.hidden;
+      }
+      return [player.made.here, window.__starts.slice()];
+    });
+    expect(here).toEqual([before.here + 1, [1]]);
+  });
+
+  test("a fallback pending when the context is replaced makes nothing", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1200);
+    const before = await made(page);
+    await page.evaluate(() =>
+      window.app.$sound.player.play([{ name: "flat", material: "wood" }], {
+        delay: 1,
+      })
+    );
+    await useFakeContext(page);
+    // Past the fallback's time and the worker's copy
+    await page.waitForTimeout(1200);
+    await drainWorker(page);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+  });
+
+  test("a worker that stops answering is given up", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    test.setTimeout(180000);
+    const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    try {
+      // A worker that answers once, then hangs without an error
+      await context.route(/sound\.worker\.js/, (route) =>
+        route.fulfill({
+          contentType: "application/javascript",
+          // As the page is cross-origin isolated, so must its worker be
+          headers: {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+          },
+          body: `let answered = false;
+self.onmessage = ({ data }) => {
+  if (!data || data.type !== "synth" || answered) return;
+  answered = true;
+  const samples = new Float32Array(64);
+  self.postMessage({ id: data.id, samples, ms: 1 }, [samples.buffer]);
+};`,
+        })
+      );
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => {
+        if (!/Game not found/.test(error.message)) errors.push(error.message);
+      });
+      await page.goto("/", { timeout: 120000 });
+      await page.waitForFunction(
+        () => window.app && window.app.$store && window.app.$game,
+        null,
+        { timeout: 120000 }
+      );
+      await page.evaluate(() => window.app.$sound.player.prime("wood"));
+      // Made on the main thread once the worker is given up
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              window.app.$sound.player.ready("smash", "wood")
+            ),
+          { timeout: 60000 }
+        )
+        .toBe(2);
+      const counts = await made(page);
+      expect(counts.worker).toBe(1);
+      expect(counts.here).toBeGreaterThan(0);
+      // and a landing then is made here at once
+      await useFakeContext(page);
+      const here = await page.evaluate(() => {
+        const { player } = window.app.$sound;
+        player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+        return player.made.here;
+      });
+      expect(here).toBe(counts.here + 1);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("sounds made ahead are made off the main thread", async ({ page }) => {
+    const before = await made(page);
+    const longTasks = await page.evaluate(async () => {
+      const { clack, player } = window.app.$sound;
+      const tasks = [];
+      const observer = new PerformanceObserver((list) =>
+        tasks.push(...list.getEntries().map((entry) => entry.duration))
+      );
+      observer.observe({ entryTypes: ["longtask"] });
+      player.prime("metal");
+      const names = Object.keys(clack.SOUNDS);
+      while (names.some((name) => player.ready(name, "metal") < 2)) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      observer.disconnect();
+      return tasks;
+    });
+    const after = await made(page);
+    if (NO_WORKER) {
+      expect(after.here - before.here).toBe(16);
+    } else {
+      expect(after.here).toBe(before.here);
+      expect(after.worker - before.worker).toBeGreaterThanOrEqual(16);
+      expect(longTasks).toEqual([]);
+    }
+  });
+
+  test("a worker that fails to load leaves every sound to the main thread", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    test.setTimeout(180000);
+    const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    try {
+      await context.route(/sound\.worker\.js/, (route) => route.abort());
+      const page = await context.newPage();
+      const errors = [];
+      // (as the shared page's fixture does, less the dev environment's own)
+      page.on("pageerror", (error) => {
+        if (!/Game not found/.test(error.message)) errors.push(error.message);
+      });
+      await page.goto("/", { timeout: 120000 });
+      await page.waitForFunction(
+        () => window.app && window.app.$store && window.app.$game,
+        null,
+        { timeout: 120000 }
+      );
+      await page.evaluate(() => window.app.$sound.player.prime("wood"));
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              window.app.$sound.player.ready("smash", "wood")
+            ),
+          { timeout: 60000 }
+        )
+        .toBe(2);
+      await useFakeContext(page);
+      await page.evaluate(() =>
+        window.app.$sound.player.play([{ name: "flat", material: "glass" }], {
+          delay: 0.2,
+        })
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.__starts))
+        .toEqual([0.2]);
+      const counts = await made(page);
+      expect(counts.worker).toBe(0);
+      expect(counts.here).toBeGreaterThan(16);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
 const setUI = (page, key, value) =>
   page.evaluate(
     ([key, value]) => window.app.$store.dispatch("ui/SET_UI", [key, value]),
@@ -356,6 +1263,87 @@ const touch = (page) =>
     )
   );
 
+// A landing that comes sooner or later than it was going to (the 3D board's
+// Animation Speed or slow motion changed mid-flight): its sound, scheduled
+// already or still being made, moves with it
+test.describe("retimed", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.setContextFactory(null);
+      player.history.length = 0;
+    });
+  });
+  test.afterEach(async ({ page }) => {
+    await drainWorker(page);
+  });
+
+  const readyFlat = async (page) => {
+    await page.evaluate(() => window.app.$sound.player.prime("stone"));
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.app.$sound.player.ready("flat", "stone"))
+      )
+      .toBeGreaterThan(0);
+  };
+
+  test("a scheduled sound moves with its landing", async ({ page }) => {
+    await useFakeContext(page);
+    await readyFlat(page);
+    await page.evaluate(() => {
+      window.__clock.t = 0.1;
+      window.app.$sound.player.play([{ name: "flat" }], { delay: 0.6 });
+    });
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.7]);
+    // Half as long from now: stopped, and started anew at its new time
+    await page.evaluate(() => window.app.$sound.player.retime(0.5));
+    const [starts, stops] = await page.evaluate(() => [
+      window.__starts,
+      window.__stops,
+    ]);
+    expect(stops).toEqual([0.7]);
+    expect(starts[0]).toBe(0.7);
+    expect(starts[1]).toBeCloseTo(0.4, 9);
+    // And back: from the new one
+    await page.evaluate(() => window.app.$sound.player.retime(2));
+    const again = await page.evaluate(() => [window.__starts, window.__stops]);
+    expect(again[1][1]).toBeCloseTo(0.4, 9);
+    expect(again[0][2]).toBeCloseTo(0.7, 9);
+  });
+
+  test("a sound already started, or about to, stays", async ({ page }) => {
+    await useFakeContext(page);
+    await readyFlat(page);
+    await page.evaluate(() => {
+      window.app.$sound.player.play([{ name: "flat" }], { delay: 0.3 });
+      window.__clock.t = 0.299;
+      window.app.$sound.player.retime(2);
+      window.__clock.t = 0.5;
+      window.app.$sound.player.retime(2);
+    });
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.3]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([]);
+  });
+
+  test("a sound still being made plays at its new time", async ({ page }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 300);
+    await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      // Nothing made ahead: it is made in the worker, which is slow
+      player.forget();
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      player.retime(1.5);
+    });
+    await expect
+      .poll(() => page.evaluate(() => window.__starts), { timeout: 10000 })
+      .toEqual([1.5]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([]);
+  });
+});
+
 test.describe("playing on moves", () => {
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
@@ -372,12 +1360,295 @@ test.describe("playing on moves", () => {
     expect(
       await heard(page, () => dispatch(page, "game/INSERT_PLY", "e1"))
     ).toEqual(["flat 0.30 true"]);
-    // No textures yet: every piece is stone
+    // The default theme shows no materials: its pieces sound "none"
     expect(
       await page.evaluate(() =>
         window.app.$sound.player.history.map((request) => request.material)
       )
-    ).toEqual(["stone"]);
+    ).toEqual(["none"]);
+  });
+
+  // Each landing sounds the material 3D would show for its piece, by the set
+  // in use and the theme's colours, in every view (Craig, 2026-12-06)
+  test.describe("in their material", () => {
+    // Software rendering can take seconds to build the 3D scene
+    test.describe.configure({ timeout: 180000 });
+    const SAVED = "sounds-test";
+
+    test.afterEach(async ({ page }) => {
+      await page.evaluate(async (saved) => {
+        const { state, dispatch } = window.app.$store;
+        for (const key of [
+          "board3D",
+          "board25D",
+          "board3DMaterials",
+          "board3DMyMaterials",
+        ]) {
+          await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+        }
+        await dispatch("ui/SET_UI", ["themeID", "classic"]);
+        await dispatch("ui/SET_UI", [
+          "themes",
+          state.ui.themes.filter((theme) => !theme.id.startsWith(saved)),
+        ]);
+      }, SAVED);
+    });
+
+    const setView = (page, view) =>
+      page.evaluate(async (view) => {
+        const { dispatch } = window.app.$store;
+        // board25D first, so as never to pass through the other tilted view
+        if (view !== "2d") {
+          await dispatch("ui/SET_UI", ["board25D", view === "2.5d"]);
+        }
+        await dispatch("ui/SET_UI", ["board3D", view !== "2d"]);
+      }, view);
+
+    // A copy of classic, saved and shown, with these colours and more
+    const saveCopy = (page, colors, more = {}) =>
+      page.evaluate(
+        async ([saved, colors, more]) => {
+          const { state, getters, dispatch } = window.app.$store;
+          const theme = JSON.parse(
+            JSON.stringify(getters["ui/theme"]("classic"))
+          );
+          const copy = {
+            ...theme,
+            ...more,
+            id: `${saved}-classic`,
+            name: "Sounds test classic",
+            isBuiltIn: false,
+            colors: { ...theme.colors, ...colors },
+          };
+          await dispatch("ui/SET_UI", [
+            "themes",
+            [...state.ui.themes.filter((t) => t.id !== copy.id), copy],
+          ]);
+          await dispatch("ui/SET_UI", ["themeID", copy.id]);
+        },
+        [SAVED, colors, more]
+      );
+
+    // Classic's player 1 flat colour at alpha 0x80
+    const seeThrough = (page) =>
+      page.evaluate(
+        () =>
+          window.app.$store.getters["ui/theme"]("classic").colors.player1flat +
+          "80"
+      );
+
+    // The materials the landings of `plies`, played in a new game, sound in
+    const materialsOf = async (page, plies) => {
+      await loadPTN(page, '[Size "5"]');
+      await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+      for (const ply of plies) {
+        await dispatch(page, "game/INSERT_PLY", ply);
+      }
+      return page.evaluate(() =>
+        window.app.$sound.player.history.map((request) => request.material)
+      );
+    };
+
+    // Black's flat (White's first move), White's flat, White's capstone
+    const OPENING = ["a1", "e5", "Cc3"];
+    // Black's flat, White's flat, White's wall, Black's flat, White's
+    // capstone
+    const EVERY_KIND = ["a1", "e5", "Sc3", "b1", "Cd3"];
+
+    test("a move in 3D sounds its pieces' material", async ({ page }) => {
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: false,
+          1: { flat: { texture: "wood" }, cap: { texture: "stone" } },
+          2: { flat: { texture: "metal" } },
+        },
+      });
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "metal",
+        "wood",
+        "stone",
+      ]);
+    });
+
+    test("untextured pieces sound none in every view", async ({ page }) => {
+      for (const view of ["3d", "2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, OPENING), view).toEqual([
+          "none",
+          "none",
+          "none",
+        ]);
+      }
+    });
+
+    test("see-through pieces sound glass in 3D", async ({ page }) => {
+      await saveCopy(page, { player1flat: await seeThrough(page) });
+      await setView(page, "3d");
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "none",
+        "glass",
+        "glass",
+        "none",
+        "none",
+      ]);
+      // Glass whatever its texture
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "wood",
+        "glass",
+        "glass",
+        "wood",
+        "none",
+      ]);
+      // The same in 2D and 2.5D
+      for (const view of ["2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, EVERY_KIND), view).toEqual([
+          "wood",
+          "glass",
+          "glass",
+          "wood",
+          "none",
+        ]);
+      }
+    });
+
+    test("2D and 2.5D sound the materials 3D would", async ({ page }) => {
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: false,
+          1: { flat: { texture: "wood" }, cap: { texture: "stone" } },
+          2: { flat: { texture: "metal" } },
+        },
+      });
+      for (const view of ["3d", "2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, OPENING), view).toEqual([
+          "metal",
+          "wood",
+          "stone",
+        ]);
+      }
+    });
+
+    test("2D follows Show My Materials", async ({ page }) => {
+      await setView(page, "2d");
+      // Never, on a theme with no materials: none, though mine are set
+      await setUI(page, "board3DMaterials", {
+        all: { texture: "stone" },
+        players: { sync: true },
+      });
+      await setUI(page, "board3DMyMaterials", "never");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "none",
+        "none",
+        "none",
+      ]);
+      await setUI(page, "board3DMyMaterials", "always");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "stone",
+        "stone",
+        "stone",
+      ]);
+    });
+
+    test("the face decides", async ({ page }) => {
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: true,
+          1: {
+            flat: { texture: "none" },
+            flatEdge: { texture: "wood" },
+            flatBorder: { texture: "metal" },
+          },
+        },
+      });
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+
+    test("a theme's materials sound unless mine are on top", async ({
+      page,
+    }) => {
+      await saveCopy(page, {}, { materials: { all: { texture: "wood" } } });
+      await setView(page, "3d");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "wood",
+        "wood",
+        "wood",
+      ]);
+      await setUI(page, "board3DMyMaterials", "always");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+
+    test("changing the board view primes nothing new", async ({ page }) => {
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      // Count what is primed, then put the player back as it was
+      await page.evaluate(() => {
+        const { player } = window.app.$sound;
+        const prime = player.prime;
+        window.__primed = { list: [], prime };
+        player.prime = function (...args) {
+          window.__primed.list.push(args[0]);
+          return prime.apply(this, args);
+        };
+      });
+      let primed;
+      try {
+        for (const view of ["3d", "2d", "2.5d", "2d"]) {
+          await setView(page, view);
+        }
+      } finally {
+        primed = await page.evaluate(() => {
+          const { list, prime } = window.__primed;
+          window.app.$sound.player.prime = prime;
+          delete window.__primed;
+          return list;
+        });
+      }
+      expect(primed).toEqual([]);
+    });
+
+    test("the materials in use are made ahead", async ({ page }) => {
+      await page.evaluate(() =>
+        window.app.$sound.player.setContextFactory(null)
+      );
+      const ready = (material) =>
+        page.evaluate(
+          (material) => window.app.$sound.player.ready("flat", material),
+          material
+        );
+      expect(await ready("wood")).toBe(0);
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      await expect.poll(() => ready("wood"), { timeout: 30000 }).toBe(2);
+      expect(await ready("glass")).toBe(0);
+      await saveCopy(page, { player1flat: await seeThrough(page) });
+      await expect.poll(() => ready("glass"), { timeout: 30000 }).toBe(2);
+    });
   });
 
   test("a stack being spread sounds each drop", async ({ page }) => {
@@ -484,6 +1755,82 @@ test.describe("playing on moves", () => {
     expect(await heard(page, () => tap(page, "c3"))).toEqual([
       "flat 0.30 true",
     ]);
+    expect(await heard(page, () => tap(page, "b3"))).toEqual([
+      "flat 0.30 true",
+    ]);
+    expect(await heard(page, () => tap(page, "a3"))).toEqual([
+      "flat 0.30 true",
+    ]);
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.position.ply.text)
+    ).toBe("2c3<11");
+  });
+
+  // A right-click lifts only the top piece (each further one, another from
+  // below), so the hand lands back on the rest of its stack
+  const rightClick = (page, square) =>
+    dispatch(page, "game/SELECT_SQUARE", { square, alt: true });
+  const handState = (page) =>
+    page.evaluate(() => ({
+      hand: window.app.$store.state.game.selected.pieces.length,
+      plies: window.app.$store.state.game.ptn.allPlies.length,
+    }));
+
+  test("a partial hand put back on its own stack sounds", async ({ page }) => {
+    // c3: White, Black, White
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
+    const lift = async (lifts) => {
+      for (let i = 0; i < lifts; i++) {
+        expect(
+          await heard(page, () => rightClick(page, "c3")),
+          `lift ${i + 1} of ${lifts}`
+        ).toEqual([]);
+      }
+    };
+    for (const lifts of [1, 2]) {
+      // Escape puts the whole hand back at once
+      await lift(lifts);
+      expect(
+        await heard(page, () => dispatch(page, "game/CANCEL_MOVE")),
+        `Escape, ${lifts} in hand`
+      ).toEqual(["flatStack 0.30 true"]);
+      expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+      // Each tap on the square sets one down; each lands on the stack
+      await lift(lifts);
+      for (let i = 0; i < lifts; i++) {
+        expect(
+          await heard(page, () => tap(page, "c3")),
+          `tap ${i + 1} of ${lifts}`
+        ).toEqual(["flatStack 0.30 true"]);
+      }
+      expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+    }
+  });
+
+  // A left-click lifts only as many as the carry limit: on a stack taller
+  // than it, the hand put back lands on the rest of its own stack, and
+  // sounds once (task 49's review)
+  test("a carry-limit hand of a taller stack put back sounds once", async ({
+    page,
+  }) => {
+    // b2: five pieces on a 3x3 board, whose carry limit is 3
+    await loadPTN(page, '[Size "3"]\n[TPS "x3/x,12121,x/x3 1 10"]');
+    expect(await heard(page, () => tap(page, "b2"))).toEqual([]);
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.selected.pieces)
+    ).toHaveLength(3);
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["flatStack 0.30 true"]
+    );
+    expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+  });
+
+  test("a partial hand spread by right-click and taps sounds each drop", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
+    await rightClick(page, "c3");
+    expect(await heard(page, () => rightClick(page, "c3"))).toEqual([]);
     expect(await heard(page, () => tap(page, "b3"))).toEqual([
       "flat 0.30 true",
     ]);
@@ -747,6 +2094,58 @@ test.describe("playing on moves", () => {
           () => window.app.$store.state.game.position.ply.text
         )
       ).toBe("b2");
+    });
+
+    test("pieces set down by taps or hotkeys, or called back, sound their material", async ({
+      page,
+    }) => {
+      // Software rendering can take seconds to build the 3D scene
+      test.setTimeout(180000);
+      // In 3D, every piece wood
+      await setUI(page, "board25D", false);
+      await setUI(page, "board3D", true);
+      await setUI(page, "board3DMaterials", {
+        all: { texture: "wood" },
+        players: { sync: true },
+      });
+      try {
+        const sounds = () =>
+          page.evaluate(() =>
+            window.app.$sound.player.history.map(
+              ({ name, material }) => `${name} ${material}`
+            )
+          );
+        // Spread by taps
+        await heard(page, async () => {
+          await tap(page, "c3");
+          await tap(page, "b3");
+          await tap(page, "a3");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+        await dispatch(page, "game/UNDO");
+        // The same move by hotkeys
+        await heard(page, async () => {
+          await key(page, "c3", "2");
+          await key(page, "b3", "1");
+          await key(page, null, "1");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+        await dispatch(page, "game/UNDO");
+        // Called back
+        await heard(page, async () => {
+          await tap(page, "c3");
+          await tap(page, "b3");
+          await dispatch(page, "game/CANCEL_MOVE");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+      } finally {
+        await page.evaluate(async () => {
+          const { state, dispatch } = window.app.$store;
+          for (const key of ["board3D", "board25D", "board3DMaterials"]) {
+            await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+          }
+        });
+      }
     });
 
     test("a capstone flattening a wall by hotkeys sounds the smash", async ({
@@ -1108,8 +2507,9 @@ test.describe("playing on moves", () => {
   });
 
   test("a silent embed makes no sounds ahead", async ({ page }) => {
+    // (in the material the 2D board's pieces sound)
     const ready = (body) =>
-      body.evaluate(() => window.app.$sound.player.ready("flat"));
+      body.evaluate(() => window.app.$sound.player.ready("flat", "none"));
     await inEmbed(page, "", async (body) => {
       await page.waitForTimeout(1000);
       expect(await ready(body)).toBe(0);

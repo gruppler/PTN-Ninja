@@ -39,6 +39,7 @@ export default {
   close: "mdi-close",
   close_multiple: "mdi-close-box-multiple",
   color: "mdi-palette",
+  color_linked: "mdi-link-variant",
   connect: "mdi-lan-connect",
   copy: "mdi-content-copy",
   date_arrow_left: "mdi-calendar-arrow-left",
@@ -85,12 +86,23 @@ export default {
   keyboard: "mdi-keyboard-variant",
   komi: "mdi-scale-balance",
   last: "mdi-page-last",
+  // The board's squares' and the frame's layouts (MaterialEditor): two by
+  // two squares with their grain, the squares' own or one piece; the
+  // frame's rails
+  layout_alternating:
+    "M3 3h18v18H3zm2 2v6h6V5zm8 0v6h6V5zm-8 8v6h6v-6zm8 0v6h6v-6zM6 7.5h4v1H6zm9.5-1.5h1v4h-1zm-8 8h1v4h-1zm6.5 1.5h4v1h-4z",
+  layout_each:
+    "M3 3h18v18H3zm2 2v6h6V5zm8 0v6h6V5zm-8 8v6h6v-6zm8 0v6h6v-6zM6 7.5h4v1H6zm8 0h4v1h-4zm-8 8h4v1H6zm8 0h4v1h-4z",
+  layout_rails: "mdi-border-outside",
+  layout_seamless:
+    "M3 3h18v18H3zm2 2v14h14V5zM6 7.5h12v1H6zm0 4h12v1H6zm0 4h12v1H6z",
   less: "mdi-unfold-less-horizontal",
   local: "mdi-monitor-cellphone",
   lock: "mdi-lock",
   lock_open: "mdi-lock-open-variant",
   logs: "mdi-console",
   make_main: "mdi-source-branch-check",
+  materials: "mdi-texture-box",
   menu_horizontal: "mdi-dots-horizontal",
   menu_vertical: "mdi-dots-vertical",
   more: "mdi-unfold-more-horizontal",
@@ -141,6 +153,8 @@ export default {
   save_all: "mdi-content-save-all",
   save_edit: "mdi-content-save-edit",
   save_move: "mdi-content-save-move",
+  scale_linked: "mdi-link-variant",
+  scale_unlinked: "mdi-link-variant-off",
   search: "mdi-magnify",
   send: "mdi-send",
   settings: "mdi-cog",

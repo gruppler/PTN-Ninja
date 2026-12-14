@@ -70,6 +70,7 @@
 import { last } from "lodash";
 import { isDark, compositeColors } from "src/themes";
 import { transformCoord } from "src/utils/boardTransform";
+import { hoverSquare, selectSquare, squareIsValid } from "./boardInput";
 
 export default {
   name: "Square",
@@ -166,23 +167,6 @@ export default {
     },
     isHighlighted() {
       return this.coord in this.visibleHighlighterSquares;
-    },
-    isEditingTPS() {
-      return this.game.editingTPS !== undefined;
-    },
-    selectedPiece() {
-      return this.$store.state.ui.selectedPiece;
-    },
-    editingTPS: {
-      get() {
-        return this.game.editingTPS;
-      },
-      set(tps) {
-        this.$store.dispatch("game/EDIT_TPS", tps);
-      },
-    },
-    firstMoveNumber() {
-      return this.$store.state.ui.firstMoveNumber;
     },
     square() {
       return this.board.squares[this.coord];
@@ -427,45 +411,16 @@ export default {
   },
   methods: {
     mouseover() {
-      this.checkValid();
-      this.$store.dispatch("game/HOVER_SQUARE", this.coord);
+      this.valid = hoverSquare(this, this.coord);
     },
     mouseout() {
-      this.$store.dispatch("game/HOVER_SQUARE", null);
-    },
-    checkValid() {
-      this.valid =
-        !this.$store.state.ui.disableBoard &&
-        (this.isEditingTPS ||
-          this.$store.getters["ui/isValidSquare"](this.square));
+      hoverSquare(this, null);
     },
     select(alt = false) {
-      // A drawing mode takes the board's clicks
-      if (this.isAnnotating) {
-        return;
+      if (!this.isAnnotating) {
+        this.valid = squareIsValid(this, this.coord);
       }
-
-      this.checkValid();
-      if (!this.valid) {
-        return;
-      }
-      if (alt && this.isEditingTPS && this.piece) {
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type: this.piece.typeCode },
-        ]);
-      }
-      this.$store.dispatch("game/SELECT_SQUARE", {
-        square: this.square,
-        alt,
-        selectedPiece: this.selectedPiece,
-      });
-      if (this.isEditingTPS) {
-        this.editingTPS = this.$game.board.getTPS(
-          this.selectedPiece.color,
-          this.firstMoveNumber
-        );
-      }
+      selectSquare(this, this.coord, alt);
     },
   },
 };
@@ -560,7 +515,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     left: 0;
     right: 0;
     opacity: 0;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: background-color, opacity;
   }
@@ -720,7 +675,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     > div {
       opacity: 0;
       position: absolute;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing-road-out;
       transition-property: opacity, background-color;
       &.center {
@@ -769,7 +724,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   &.s .road .s,
   &.w .road .w {
     opacity: 0.2;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing-road-in;
     transition-property: opacity, background-color;
   }

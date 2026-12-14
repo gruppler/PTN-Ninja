@@ -223,6 +223,9 @@ export default {
     showPlayButton() {
       return this.$store.state.ui.showPlayButton;
     },
+    stepping() {
+      return this.isPlaying || !!this.hold;
+    },
     interval() {
       // A speed from a URL or a backup may be a string, or nonsense
       const speed = Number(this.$store.state.ui.playSpeed);
@@ -551,6 +554,11 @@ export default {
     },
   },
   watch: {
+    // Whether Play or a held Backward or Forward is stepping, for what must
+    // not happen meanwhile (the 3D board's change of Quality tier)
+    stepping(stepping) {
+      this.$store.commit("ui/SET_PLAYING", stepping);
+    },
     // Make playback and held navigation respond immediately to speed changes
     "$store.state.ui.playSpeed"() {
       let now = new Date().getTime();
@@ -586,6 +594,7 @@ export default {
   beforeDestroy() {
     this.stopHold();
     this.pause();
+    this.$store.commit("ui/SET_PLAYING", false);
     this.endPress();
     clearTimeout(this.pressSteppedTimer);
     window.removeEventListener("keydown", this.onKeydown, true);

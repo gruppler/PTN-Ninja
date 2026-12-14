@@ -1,6 +1,7 @@
 import { Dark } from "quasar";
 import { cloneDeep, forEach, isBoolean } from "lodash";
 import { computeMissing } from "../../themes";
+import { withPieceColors } from "../../utils/pieceColors";
 import { deepFreeze, postMessage } from "../../utilities";
 
 export const SET_THEME = (state, theme) => {
@@ -10,7 +11,9 @@ export const SET_THEME = (state, theme) => {
   state.theme = cloneDeep(theme);
   Dark.set(theme.isDark);
   window.themeColor.content = theme.colors.accent;
-  forEach(theme.colors, (color, key) => {
+  // (a Wall or Capstone Border the theme has none of drawn in the colour
+  // it follows)
+  forEach(withPieceColors(theme.colors), (color, key) => {
     document.body.style.setProperty("--q-color-" + key, color);
   });
   forEach(theme.vars, (value, key) => {
@@ -59,6 +62,28 @@ export const SET_EMBED_GAME = (state, disabled = []) => {
 
 export const SET_SCRUBBING = (state, phase) => {
   state.scrubbing = phase === "start";
+};
+
+export const SET_PLAYING = (state, playing) => {
+  state.playing = playing;
+};
+
+export const SET_SLIDING = (state, sliding) => {
+  state.sliding = sliding;
+};
+
+// The Quality tier the 3D scene draws at, null without a scene
+export const SET_TIER_DRAWN = (state, tier) => {
+  state.tierDrawn = tier || null;
+};
+
+// Whether this browser can draw the 3D scene
+export const SET_WEBGL = (state, drawable) => {
+  state.webGL = drawable;
+};
+
+export const SET_TRANSFORM_HELD = (state, held) => {
+  state.transformHeld = held;
 };
 
 export const SET_PLY_PREVIEW_ACTIVE = (state, active) => {
