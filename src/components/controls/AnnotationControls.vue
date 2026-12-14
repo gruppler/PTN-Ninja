@@ -16,7 +16,7 @@
     <q-btn
       v-for="(color, i) in palette.slice(
         0,
-        $q.screen.gt.xs ? palette.length : -1
+        $q.screen.gt.xs ? palette.length : 3
       )"
       :key="i"
       :style="{ background: color }"
@@ -26,9 +26,32 @@
       <hint>{{ $t(colorNames["color" + (i + 1)]) }}</hint>
     </q-btn>
 
+    <template v-if="!$store.state.ui.disableUndo">
+      <q-btn
+        @click="$store.dispatch('game/UNDO_ANNOTATION')"
+        icon="undo"
+        :disable="!canUndo"
+        :dense="$q.screen.lt.sm"
+        stretch
+        flat
+      >
+        <hint v-if="canUndo">{{ $t("Undo") }}</hint>
+      </q-btn>
+      <q-btn
+        @click="$store.dispatch('game/REDO_ANNOTATION')"
+        icon="redo"
+        :disable="!canRedo"
+        :dense="$q.screen.lt.sm"
+        stretch
+        flat
+      >
+        <hint v-if="canRedo">{{ $t("Redo") }}</hint>
+      </q-btn>
+    </template>
+
     <q-btn
       @click="saveToNotes"
-      icon="add_note"
+      icon="save"
       :color="canSaveToNotes ? 'primary' : undefined"
       :disable="!canSaveToNotes"
       :dense="$q.screen.lt.sm"
@@ -133,6 +156,12 @@ export default {
         isEmpty(getters["game/visibleHighlighterArrows"])
       );
     },
+    canUndo() {
+      return this.$store.getters["game/canUndoAnnotation"];
+    },
+    canRedo() {
+      return this.$store.getters["game/canRedoAnnotation"];
+    },
     // Whether the PTN's annotation notes are out of date
     canSaveToNotes() {
       return this.$store.getters["game/annotationsOutOfSync"];
@@ -154,7 +183,7 @@ export default {
         return;
       }
       this.notifyUndo({
-        icon: "add_note",
+        icon: "save",
         message: this.$t("success.annotationsSaved"),
         handler: () => this.$store.dispatch("game/UNDO"),
       });

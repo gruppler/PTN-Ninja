@@ -53,6 +53,7 @@ import {
 } from "../../utils/arrowGeometry";
 import {
   DEFAULT_ARROW_OPACITY,
+  REMOVING_ARROW_OPACITY,
   annotationBorderColor,
   arrowKey,
   isHorizontalArrow,
@@ -110,9 +111,16 @@ export default {
         preview.from !== preview.to
       ) {
         const key = arrowKey(preview.from, preview.to);
+        const existing = arrows.find((arrow) => arrow.key === key);
+        // Releasing on an arrow of the same color removes it: show it dimmed
+        if (existing && existing.color === preview.color) {
+          return arrows.map((arrow) =>
+            arrow === existing ? { ...arrow, removing: true } : arrow
+          );
+        }
         // The preview replaces an identical arrow rather than sitting beside it
         return arrows
-          .filter((arrow) => arrow.key !== key)
+          .filter((arrow) => arrow !== existing)
           .concat({ ...preview, key: "preview" });
       }
       return arrows;
@@ -179,7 +187,8 @@ export default {
         strokeWidth: ARROW_STROKE_WIDTH,
         borderStrokeWidth: ARROW_STROKE_WIDTH + borderWidth * 2,
         headBorderWidth: borderWidth,
-        opacity: this.arrowOpacity,
+        opacity:
+          this.arrowOpacity * (arrow.removing ? REMOVING_ARROW_OPACITY : 1),
         style: this.board3D ? arrow3DStyle(squares, this.boardSquares) : {},
       };
     },

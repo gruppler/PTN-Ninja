@@ -7,7 +7,7 @@
     },
     {
       "type": "changed",
-      "description": "Annotations belong to the position they're drawn on, with their own undo while Annotate is on."
+      "description": "Annotations belong to the position they're drawn on, with their own undo and redo buttons while Annotate is on."
     },
     {
       "type": "added",
