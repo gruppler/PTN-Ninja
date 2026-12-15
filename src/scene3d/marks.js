@@ -94,7 +94,8 @@ export function squareMarks({ ui, game, hover, highlights }) {
   const ply = position.ply;
   // The board container's classes
   const highlightSquares = Boolean(ui.highlightSquares);
-  const highlighter = Boolean(game.highlighterEnabled);
+  // (either annotation mode, as the 2D board's .annotating)
+  const highlighter = Boolean(game.highlighterEnabled || game.arrowsEnabled);
   const turn =
     game.editingTPS !== undefined ? ui.selectedPiece.color : position.turn;
   const piecesSelected = game.selected.pieces.length > 0;

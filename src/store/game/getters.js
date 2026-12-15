@@ -101,8 +101,13 @@ export const plyReservePieces = (state) => {
   };
 };
 
-// Whether the annotation mode is on
-export const isAnnotating = (state) => Boolean(state.highlighterEnabled);
+// Whether an annotation mode (the Highlighter or Arrows) is on
+export const isAnnotating = (state) =>
+  Boolean(state.highlighterEnabled || state.arrowsEnabled);
+
+// The annotation mode that's on: "highlight", "arrow" or null
+export const annotationMode = (state) =>
+  state.highlighterEnabled ? "highlight" : state.arrowsEnabled ? "arrow" : null;
 
 // The ply whose annotations are the board's: the ply that
 // made the position on the board, or -1 for the position before the first.
@@ -134,8 +139,8 @@ export const hasAnnotations = (state) =>
       Object.keys(state.comments.annotations).length
   );
 
-// Whether the PTN has annotation notes, which closing Annotate keeps in step
-// with the annotations
+// Whether the PTN has annotation notes, which closing an annotation mode
+// keeps in step with the annotations
 export const hasNoteAnnotations = (state) =>
   Boolean(
     state.comments &&
@@ -164,7 +169,8 @@ export const annotationsOutOfSync = (state) => {
   });
 };
 
-// Annotate's own undo and redo, for the strokes drawn since it was turned on
+// The annotation modes' own undo and redo, for the strokes drawn since one
+// was turned on
 export const canUndoAnnotation = (state) => state.annotationHistoryIndex > 0;
 
 export const canRedoAnnotation = (state) =>

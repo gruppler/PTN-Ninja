@@ -202,7 +202,7 @@ export default {
     plyInProgress() {
       return this.$store.state.game.selected.pieces.length !== 0;
     },
-    // In Annotate, its own undo and redo
+    // Annotating, its own undo and redo
     canUndo() {
       if (this.isBoardDisabled) {
         return false;

@@ -281,7 +281,7 @@ export default {
     // Whether the user is doing something with the board that a change of
     // Quality tier must not land in (Board's sceneUserBusy)
     busy: { type: Function, default: () => false },
-    // The arrow being drawn in Annotate, { from, to, color }, or null
+    // The arrow being drawn in Arrows, { from, to, color }, or null
     // (Board's arrowPreview, which the 2D board's AnnotationOverlay takes)
     arrowPreview: { type: Object, default: null },
   },
@@ -483,7 +483,7 @@ export default {
           : null,
       };
     },
-    // The arrows drawn in Annotate, and the one being drawn, as shapes on
+    // The arrows drawn, and the one being drawn, as shapes on
     // the board: as the 2D board's AnnotationOverlay has them, in their
     // colours and borders, at Arrow Annotation Opacity
     annotations() {
@@ -538,8 +538,8 @@ export default {
       });
     },
     // The suggested moves, as shapes on the board (Visualize Suggestions),
-    // and the arrows drawn in Annotate: one or the other, as suggestions
-    // never show in Annotate (utils/suggestions.js)
+    // and the arrows drawn: one or the other, as suggestions
+    // never show while annotating (utils/suggestions.js)
     suggestions() {
       if (!this.wanted || !this.squares) {
         return null;

@@ -41,8 +41,8 @@ test.afterEach(async ({ page }) => {
   await page.evaluate(async () => {
     const { dispatch, commit, state } = window.app.$store;
     await dispatch("ui/SET_UI", ["disableBoard", false]);
-    if (state.game.highlighterEnabled) {
-      await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
+    if (state.game.highlighterEnabled || state.game.arrowsEnabled) {
+      await dispatch("game/SET_ANNOTATION_MODE", null);
     }
     if (state.game.editingTPS !== undefined) {
       commit("game/EDIT_TPS", undefined);
@@ -550,13 +550,13 @@ test("TPS editing places pieces in 3D", async ({ page }) => {
   await expect.poll(async () => (await store(page)).editingTPS).toBe(first);
 });
 
-// Annotate on the 3D board, as on the 2D: a click highlights a square (a
+// Arrows on the 3D board, as on the 2D: a click highlights a square (a
 // second clears it), a drag draws an arrow, the right button erases both
-test("Annotate highlights and draws arrows in 3D", async ({ page }) => {
+test("Arrows highlights and draws arrows in 3D", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page);
   await page.evaluate(() =>
-    window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+    window.app.$store.dispatch("game/SET_ARROWS_ENABLED", true)
   );
   const at = async (coord) => drawnAt(page, await squareTop(page, coord));
   const [a3, a4, a5] = [await at("a3"), await at("a4"), await at("a5")];
@@ -606,7 +606,7 @@ test("Annotate highlights and draws arrows in 3D", async ({ page }) => {
 });
 
 // A finger annotates as the mouse does
-test("Annotate highlights and draws arrows in 3D by touch", async ({
+test("Arrows and the Highlighter work in 3D by touch", async ({
   browser,
   baseURL,
 }) => {
@@ -628,7 +628,7 @@ test("Annotate highlights and draws arrows in 3D by touch", async ({
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
     await enter3D(page);
     await page.evaluate(() =>
-      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+      window.app.$store.dispatch("game/SET_ARROWS_ENABLED", true)
     );
     const at = async (coord) => drawnAt(page, await squareTop(page, coord));
     const [a3, a4, a5] = [await at("a3"), await at("a4"), await at("a5")];
@@ -643,29 +643,42 @@ test("Annotate highlights and draws arrows in 3D by touch", async ({
     await expect
       .poll(async () => (await store(page)).highlighted)
       .toEqual(["a4"]);
-    // A drag draws an arrow
-    await touch("touchStart", [[a3.x, a3.y]]);
-    for (const [p, q] of [
-      [a3, a4],
-      [a4, a5],
-    ]) {
-      // A frame apart, as a finger moves
-      for (let i = 1; i <= 4; i++) {
-        await touch("touchMove", [
-          [p.x + ((q.x - p.x) * i) / 4, p.y + ((q.y - p.y) * i) / 4],
-        ]);
-        await page.evaluate(
-          () => new Promise((resolve) => requestAnimationFrame(resolve))
-        );
+    // A drag along the squares given, a frame apart, as a finger moves
+    const drag = async (...squares) => {
+      await touch("touchStart", [[squares[0].x, squares[0].y]]);
+      for (let s = 1; s < squares.length; s++) {
+        const [p, q] = [squares[s - 1], squares[s]];
+        for (let i = 1; i <= 4; i++) {
+          await touch("touchMove", [
+            [p.x + ((q.x - p.x) * i) / 4, p.y + ((q.y - p.y) * i) / 4],
+          ]);
+          await page.evaluate(
+            () => new Promise((resolve) => requestAnimationFrame(resolve))
+          );
+        }
       }
-    }
-    await touch("touchEnd", []);
+      await touch("touchEnd", []);
+    };
+    // A drag draws an arrow
+    await drag(a3, a4, a5);
     await expect
       .poll(async () => {
         const { highlighted, arrows } = await store(page);
         return { highlighted, arrows };
       })
       .toEqual({ highlighted: ["a4"], arrows: ["a3-a5"] });
+    // With the Highlighter, a drag paints the squares it passes
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+    );
+    const [b3, b4, b5] = [await at("b3"), await at("b4"), await at("b5")];
+    await drag(b3, b4, b5);
+    await expect
+      .poll(async () => {
+        const { highlighted, arrows } = await store(page);
+        return { highlighted, arrows };
+      })
+      .toEqual({ highlighted: ["a4", "b3", "b4", "b5"], arrows: ["a3-a5"] });
   } finally {
     await context.close();
   }

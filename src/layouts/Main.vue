@@ -513,11 +513,8 @@ export default {
         this.$store.dispatch("ui/SET_UI", ["notifyNotes", value]);
       },
     },
-    isHighlighting() {
-      return this.$store.state.game.highlighterEnabled;
-    },
     isAnnotating() {
-      return this.isHighlighting;
+      return this.$store.getters["game/isAnnotating"];
     },
     miscHotkeys() {
       return { ...HOTKEYS.MISC, ...HOTKEYS.ANNOTATIONS };

@@ -53,7 +53,7 @@ function sourceOf(state) {
 }
 
 // The suggestions for the position shown, as their source gives them. None
-// in Annotate: drawn annotations and suggestions are never shown together.
+// while annotating: drawn annotations and suggestions are never shown together.
 function rawMoves({ state, getters }) {
   const tps = state.game.position.tps;
   const turn = state.game.position.turn;

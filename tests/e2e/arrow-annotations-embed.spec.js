@@ -3,7 +3,7 @@ const { test, expect } = require("@playwright/test");
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 
 /**
- * An embedded board has no annotation mode: no button, H turns nothing on,
+ * An embedded board has no annotation mode: no button, H and A turn nothing on,
  * and the annotations its PTN holds stay hidden, as they are outside the
  * mode.
  */
@@ -49,7 +49,8 @@ const marks = (frame) =>
     return {
       squares: Object.keys(squares),
       arrows: arrows.map(({ from, to }) => from + ">" + to),
-      annotating: store.state.game.highlighterEnabled,
+      annotating:
+        store.state.game.highlighterEnabled || store.state.game.arrowsEnabled,
       shown: store.getters["game/visibleHighlighterArrows"].length,
     };
   });
@@ -89,7 +90,7 @@ test("an embedded board has no annotation mode, so it hides its annotations", as
     /highlighted/
   );
 
-  // H turns nothing on, and A and C clear nothing
+  // H and A turn nothing on, and C clears nothing
   await frame.locator("body").evaluate(() => document.activeElement?.blur());
   for (const key of ["h", "a", "c"]) {
     await page.keyboard.press(key);

@@ -80,11 +80,20 @@ import { HOTKEYS, HOTKEY_NAMES } from "../../keymap";
 import { isModalRoute } from "../../utils/seamlessDialogs";
 import { compact, isEmpty, map, omit, uniq } from "lodash";
 
-// The annotation mode's hotkeys and the settings its color is kept in
-const CONFIG = {
-  section: "HIGHLIGHTER",
-  colorKey: "highlighterColor",
-  customColorKey: "highlighterCustomColor",
+// The Highlighter and Arrows share this toolbar, which shows and edits the
+// color of the one that's on: each mode keeps its own color, and its own
+// hotkeys for choosing one
+const MODES = {
+  highlight: {
+    section: "HIGHLIGHTER",
+    colorKey: "highlighterColor",
+    customColorKey: "highlighterCustomColor",
+  },
+  arrow: {
+    section: "ARROWS",
+    colorKey: "arrowColor",
+    customColorKey: "arrowCustomColor",
+  },
 };
 
 export default {
@@ -97,7 +106,9 @@ export default {
   },
   computed: {
     config() {
-      return CONFIG;
+      return (
+        MODES[this.$store.getters["game/annotationMode"]] || MODES.highlight
+      );
     },
     hotkeys() {
       return {

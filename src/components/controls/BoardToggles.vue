@@ -222,10 +222,34 @@
         round
       >
         <hint>
-          {{ $t("Annotate") }}
+          {{ $t("Toggle Highlighter") }}
           <div v-if="hotkeys.HIGHLIGHTER.toggle">
             {{ $t("Hotkey") }}:
             {{ hotkeysFormatted.HIGHLIGHTER.toggle }}
+          </div>
+        </hint>
+      </q-btn>
+
+      <q-btn
+        v-if="shown.includes('arrows')"
+        @contextmenu.prevent
+        @click="toggleArrows"
+        @shortkey="toggleArrows"
+        v-shortkey="hotkeys.ARROWS.toggle"
+        icon="arrows"
+        :class="{ 'dimmed-btn': !arrowsEnabled }"
+        v-ripple="false"
+        :color="arrowsEnabled ? '' : fg"
+        :style="{ color: arrowsEnabled ? arrowColor : '' }"
+        :size="size"
+        flat
+        round
+      >
+        <hint>
+          {{ $t("Toggle Arrows") }}
+          <div v-if="hotkeys.ARROWS.toggle">
+            {{ $t("Hotkey") }}:
+            {{ hotkeysFormatted.ARROWS.toggle }}
           </div>
         </hint>
       </q-btn>
@@ -344,13 +368,18 @@ export default {
         this.$store.getters["game/disabledOptions"]
       );
     },
-    highlighterEnabled: {
-      get() {
-        return this.$store.state.game.highlighterEnabled;
-      },
-      set(value) {
-        this.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", value);
-      },
+    // The annotation modes, one on at a time
+    highlighterEnabled() {
+      return this.$store.state.game.highlighterEnabled;
+    },
+    arrowsEnabled() {
+      return this.$store.state.game.arrowsEnabled;
+    },
+    arrowColor() {
+      return (
+        this.$store.state.ui.arrowColor ||
+        this.$store.state.ui.theme.colors.primary
+      );
     },
     highlighterColor() {
       return (
@@ -478,8 +507,15 @@ export default {
     toggleBoard3D() {
       this.$store.dispatch("ui/TOGGLE_UI", "board3D");
     },
+    // Turning one annotation mode on turns the other off
+    toggleArrows() {
+      this.$store.dispatch("game/SET_ARROWS_ENABLED", !this.arrowsEnabled);
+    },
     toggleHighlighter() {
-      this.highlighterEnabled = !this.highlighterEnabled;
+      this.$store.dispatch(
+        "game/SET_HIGHLIGHTER_ENABLED",
+        !this.highlighterEnabled
+      );
     },
   },
 };

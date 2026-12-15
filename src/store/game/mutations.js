@@ -485,14 +485,16 @@ export const SET_GAME = function (state, game) {
   state.ptn = game.board.output.ptn;
   state.selected = game.board.output.selected;
   state.editingTPS = game.editingTPS;
-  state.highlighterEnabled = game.highlighterEnabled || false;
+  // One annotation mode at a time, the Highlighter's first
+  state.highlighterEnabled = Boolean(game.highlighterEnabled);
+  state.arrowsEnabled =
+    !state.highlighterEnabled && Boolean(game.arrowsEnabled);
   state.annotationDraft = null;
   if (previousGame !== game) {
     state.annotationHistory = [];
     state.annotationHistoryIndex = 0;
-    state.annotationSessionStart = game.highlighterEnabled
-      ? game.annotations
-      : null;
+    state.annotationSessionStart =
+      state.highlighterEnabled || state.arrowsEnabled ? game.annotations : null;
   }
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
@@ -523,6 +525,7 @@ export const ADD_GAME = (state, game) => {
     historyIndex: game.historyIndex,
     editingTPS: game.editingTPS,
     highlighterEnabled: game.highlighterEnabled,
+    arrowsEnabled: game.arrowsEnabled,
     highlighterSquares: game.highlighterSquares,
     annotations: game.annotations,
   });
@@ -546,6 +549,7 @@ export const ADD_GAMES = (state, { games, index }) => {
       historyIndex: game.historyIndex,
       editingTPS: game.editingTPS,
       highlighterEnabled: game.highlighterEnabled,
+      arrowsEnabled: game.arrowsEnabled,
       highlighterSquares: game.highlighterSquares,
       annotations: game.annotations,
     }))
@@ -850,20 +854,27 @@ export const SELECT_GAME = (state, index) => {
   }
 };
 
-export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
-  state.highlighterEnabled = Boolean(enabled);
-  if (!state.highlighterEnabled) {
-    // Annotate's undo history lasts while it's on
+// The annotation mode: "highlight" (the Highlighter), "arrow" (Arrows) or
+// null. Switching between the two keeps the session's undo history.
+export const SET_ANNOTATION_MODE = (state, mode) => {
+  state.highlighterEnabled = mode === "highlight";
+  state.arrowsEnabled = mode === "arrow";
+  const game = Vue.prototype.$game;
+  if (!mode) {
+    // The annotation undo history lasts while a mode is on
     state.annotationHistory = [];
     state.annotationHistoryIndex = 0;
     state.annotationSessionStart = null;
-  } else if (!state.annotationSessionStart) {
-    state.annotationSessionStart = Vue.prototype.$game.annotations;
+  } else if (!state.annotationSessionStart && game) {
+    state.annotationSessionStart = game.annotations;
   }
-  state.list[0].highlighterEnabled = state.highlighterEnabled;
-  const game = Vue.prototype.$game;
+  if (state.list[0]) {
+    state.list[0].highlighterEnabled = state.highlighterEnabled;
+    Vue.set(state.list[0], "arrowsEnabled", state.arrowsEnabled);
+  }
   if (game) {
     game.highlighterEnabled = state.highlighterEnabled;
+    game.arrowsEnabled = state.arrowsEnabled;
   }
 };
 
@@ -880,7 +891,7 @@ export const SET_POSITION_ANNOTATIONS = (state, { plyID, squares, arrows }) => {
   Vue.prototype.$game.setAnnotations(plyID, { squares, arrows });
 };
 
-// Adds a change ({ plyID, before, after }) to Annotate's undo history,
+// Adds a change ({ plyID, before, after }) to the annotation undo history,
 // dropping whatever was undone before it
 export const RECORD_ANNOTATION_CHANGE = (state, change) => {
   state.annotationHistory = state.annotationHistory
@@ -896,15 +907,15 @@ export const SET_ANNOTATION_HISTORY_INDEX = (state, index) => {
 export const SAVE_ANNOTATIONS_TO_NOTES = (state) => {
   const game = Vue.prototype.$game;
   game.saveAnnotationsToNotes();
-  if (state.highlighterEnabled) {
-    // The PTN is in step from here, so closing Annotate records changes since
+  if (state.highlighterEnabled || state.arrowsEnabled) {
+    // The PTN is in step from here, so closing the mode records changes since
     state.annotationSessionStart = game.annotations;
   }
 };
 
-// Writes the annotations into the PTN as Annotate closes. Undoing this
-// takes the annotations back to how they were when it opened, and opens it
-// again to show them.
+// Writes the annotations into the PTN as an annotation mode closes. Undoing
+// this takes the annotations back to how they were when it opened, and opens
+// that mode again to show them.
 export const SYNC_ANNOTATIONS_TO_NOTES = (state) => {
   const game = Vue.prototype.$game;
   const start = state.annotationSessionStart || {};
@@ -921,7 +932,10 @@ export const SYNC_ANNOTATIONS_TO_NOTES = (state) => {
     }
   });
   game.saveAnnotationsToNotes({
-    annotations: { changes, reopen: true },
+    annotations: {
+      changes,
+      reopen: state.arrowsEnabled ? "arrow" : "highlight",
+    },
   });
 };
 

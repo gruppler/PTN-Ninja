@@ -399,7 +399,7 @@ export function suggestionShapes({ moves, board, squares, hovered = null }) {
 // What the scene keys a drawn arrow by, before its arrowKey
 export const ANNOTATION_KEY = "annotation:";
 
-// The arrows drawn in Annotate (the store's game/visibleHighlighterArrows,
+// The arrows drawn in Arrows (the store's game/visibleHighlighterArrows,
 // and the one being drawn), as shapes on `board` (the store's
 // state.game.board) of `size`, whose squares lie as `squares` gives them
 // (layout.squares): suggestionShapes's arrows, each `strength` (Arrow

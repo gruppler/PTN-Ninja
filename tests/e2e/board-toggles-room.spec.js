@@ -205,8 +205,8 @@ test("main page: the buttons cover nothing", async ({ page }) => {
   test.setTimeout(240000);
   await page.goto("/" + compress(PTN));
   await page.waitForSelector(".stone");
-  // Fullscreen, Board Preferences, 3D, Transform Board, Highlighter
-  await check(page, page, 5, "main");
+  // Fullscreen, Board Preferences, 3D, Transform Board, Highlighter, Arrows
+  await check(page, page, 6, "main");
 });
 
 // An embed with each of its buttons hidden in turn, all of them, and none

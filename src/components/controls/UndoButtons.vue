@@ -31,7 +31,7 @@ export default {
     isBoardDisabled() {
       return this.$store.state.ui.disableBoard;
     },
-    // In Annotate, its own undo and redo
+    // Annotating, its own undo and redo
     canUndo() {
       if (this.isBoardDisabled) {
         return false;

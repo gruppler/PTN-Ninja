@@ -1317,6 +1317,7 @@ export const SAVE_CURRENT_GAME = function ({ commit }, rebuildState) {
         ptnUI: this.state.game.ptnUI,
         editingTPS: game.editingTPS,
         highlighterEnabled: game.highlighterEnabled,
+        arrowsEnabled: game.arrowsEnabled,
         annotations: game.annotations,
         history: game.history,
         historyIndex: game.historyIndex,
@@ -1514,11 +1515,11 @@ export const SELECT_GAME = function (
 };
 
 // Saves one annotation field of the current game to the database
-const saveCurrentGameAnnotation = async (state, key, value) => {
+const saveCurrentGameAnnotation = async (state, values) => {
   if (!state.list[0]) {
     return;
   }
-  const game = { ...state.list[0], [key]: value };
+  const game = { ...state.list[0], ...values };
   if (!game.lastSeen) {
     // Games are listed via the lastSeen index; a record without it
     // is skipped on load, which would orphan the game.
@@ -1531,27 +1532,44 @@ const saveCurrentGameAnnotation = async (state, key, value) => {
   }
 };
 
-// Closing Annotate in a game whose PTN has annotation notes writes the
-// annotations there, as one change to the game for the session
-export const SET_HIGHLIGHTER_ENABLED = async (
+// The annotation mode that's on: "highlight" (the Highlighter), "arrow"
+// (Arrows) or null. One is on at a time, and switching between them keeps
+// the session going, with its undo history. Closing it in a game whose PTN
+// has annotation notes writes the annotations there, as one change to the
+// game for the session.
+export const SET_ANNOTATION_MODE = async (
   { commit, dispatch, getters, state },
-  enabled
+  mode
 ) => {
+  mode = mode === "highlight" || mode === "arrow" ? mode : null;
   if (
-    !enabled &&
-    state.highlighterEnabled &&
+    !mode &&
+    getters.isAnnotating &&
     getters.hasNoteAnnotations &&
     getters.annotationsOutOfSync
   ) {
     commit("SYNC_ANNOTATIONS_TO_NOTES");
     dispatch("SAVE_CURRENT_GAME", true);
   }
-  commit("SET_HIGHLIGHTER_ENABLED", enabled);
-  await saveCurrentGameAnnotation(
-    state,
-    "highlighterEnabled",
-    Boolean(enabled)
-  );
+  commit("SET_ANNOTATION_MODE", mode);
+  await saveCurrentGameAnnotation(state, {
+    highlighterEnabled: state.highlighterEnabled,
+    arrowsEnabled: state.arrowsEnabled,
+  });
+};
+
+// Turning the Highlighter on turns Arrows off, and the other way round.
+// Turning one off that isn't on does nothing.
+export const SET_HIGHLIGHTER_ENABLED = ({ dispatch, state }, enabled) => {
+  if (enabled || state.highlighterEnabled) {
+    return dispatch("SET_ANNOTATION_MODE", enabled ? "highlight" : null);
+  }
+};
+
+export const SET_ARROWS_ENABLED = ({ dispatch, state }, enabled) => {
+  if (enabled || state.arrowsEnabled) {
+    return dispatch("SET_ANNOTATION_MODE", enabled ? "arrow" : null);
+  }
 };
 
 // The stroke being drawn, shown in place of the position's annotations until
@@ -1562,8 +1580,8 @@ export const SET_ANNOTATION_DRAFT = ({ commit }, draft) => {
 
 // Saves the highlights and arrows of a position (the current one unless
 // plyID is given) with the game, and ends any stroke being drawn. The change
-// goes into Annotate's undo history, not the game's: annotations aren't in
-// the PTN until they're saved to its notes.
+// goes into the annotation undo history, not the game's: annotations aren't
+// in the PTN until they're saved to its notes.
 export const SET_POSITION_ANNOTATIONS = (
   { commit, dispatch, getters },
   { plyID, squares = {}, arrows = [], record = true }
@@ -1628,7 +1646,7 @@ export const REDO_ANNOTATION = ({ commit, dispatch, getters, state }) => {
   return true;
 };
 
-// What the undo and redo buttons and hotkeys do: in Annotate, undo and redo
+// What the undo and redo buttons and hotkeys do: annotating, undo and redo
 // its strokes; otherwise, changes to the game
 export const UNDO_OR_UNDRAW = ({ dispatch, getters }) =>
   dispatch(getters.isAnnotating ? "UNDO_ANNOTATION" : "UNDO");
@@ -1653,7 +1671,7 @@ export const CLEAR_ANNOTATIONS = ({ dispatch, getters }) => {
 // What the Clear button, Esc and C do in the annotation mode: remove the
 // current position's annotations, or close the mode if it has none. Outside
 // the mode they do nothing, so a stray C never erases hidden annotations.
-export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
+export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, getters }) => {
   if (!getters.isAnnotating) {
     return;
   }
@@ -1662,9 +1680,7 @@ export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
     dispatch("CLEAR_ANNOTATIONS");
     return;
   }
-  if (state.highlighterEnabled) {
-    dispatch("SET_HIGHLIGHTER_ENABLED", false);
-  }
+  dispatch("SET_ANNOTATION_MODE", null);
 };
 
 export const HIGHLIGHT_SQUARES = function ({ commit }, args) {
@@ -2527,12 +2543,14 @@ export const RENAME_BOT_ANALYSIS_NOTES = function (
   return true;
 };
 
-// After UNDO of an Annotate session's change to the PTN, open Annotate to
-// show the annotations it took back; after REDO, close it again
+// After UNDO of an annotation session's change to the PTN, open the mode
+// it was made in to show the annotations it took back; after REDO, close
+// it again
 const reopenAnnotate = (dispatch, entry, isUndo) => {
   const meta = entry && entry.meta && entry.meta.annotations;
   if (meta && meta.reopen) {
-    dispatch("SET_HIGHLIGHTER_ENABLED", isUndo);
+    const mode = meta.reopen === "arrow" ? "arrow" : "highlight";
+    dispatch("SET_ANNOTATION_MODE", isUndo ? mode : null);
   }
 };
 

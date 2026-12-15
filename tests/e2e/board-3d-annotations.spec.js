@@ -1,7 +1,8 @@
 // @ts-check
-// Annotate on the 3D board: the drawn arrows, drawn as the suggestions'
+// Annotating on the 3D board: the drawn arrows, drawn as the suggestions'
 // arrows are (scene3d/suggestions.js) minus their pickup's head and counts,
-// the highlights, and the drag that draws an arrow.
+// the highlights, the drag that draws an arrow in Arrows, and the
+// Highlighter's drag that paints squares.
 const { test, expect, openApp, loadPTN } = require("./helpers");
 const {
   setUI,
@@ -34,8 +35,9 @@ test.afterEach(async ({ page }) => {
     const { dispatch, state } = window.app.$store;
     await dispatch("ui/SET_UI", ["arrowOpacity", 75]);
     await dispatch("ui/SET_UI", ["highlighterColor", ""]);
-    if (state.game.highlighterEnabled) {
-      await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
+    await dispatch("ui/SET_UI", ["arrowColor", ""]);
+    if (state.game.highlighterEnabled || state.game.arrowsEnabled) {
+      await dispatch("game/SET_ANNOTATION_MODE", null);
     }
   });
   await setUI(page, "board3D", false);
@@ -68,9 +70,10 @@ const enter3D = async (page, tier = "high", rotation = [0, 0]) => {
   await sceneAtRest(page);
 };
 
+// Arrows on (or off)
 const annotate = (page, on = true) =>
   page.evaluate(
-    (on) => window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", on),
+    (on) => window.app.$store.dispatch("game/SET_ARROWS_ENABLED", on),
     on
   );
 
@@ -282,7 +285,7 @@ test("an arrow drawn in 2D lies where the 2D arrow does, seen from above", async
   expect(colorMatches(shown, rgbOf(RED)), `${shown}`).toBe(true);
 });
 
-test("a drag in Annotate draws an arrow, previewed as it goes", async ({
+test("a drag in Arrows draws an arrow, previewed as it goes", async ({
   page,
 }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
@@ -375,7 +378,7 @@ test("drawing an arrow again dims it while drawn over, then takes it away at onc
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0]);
   // Drawing in red
-  await setUI(page, "highlighterColor", RED);
+  await setUI(page, "arrowColor", RED);
   await annotate(page);
   await setArrows(page, [["b2", "b5", RED]]);
   await arrowShape(page, KEY("b2", "b5"));
@@ -426,7 +429,7 @@ test("an arrow drawn over and left comes back whole at once", async ({
 }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0]);
-  await setUI(page, "highlighterColor", RED);
+  await setUI(page, "arrowColor", RED);
   await annotate(page);
   await setArrows(page, [["b2", "b5", RED]]);
   await arrowShape(page, KEY("b2", "b5"));
@@ -532,7 +535,7 @@ test("a click highlights its square in 3D", async ({ page }) => {
   // The colour chosen, as the store keeps it (lower case hex)
   const color = await page.evaluate(() =>
     (
-      window.app.$store.state.ui.highlighterColor ||
+      window.app.$store.state.ui.arrowColor ||
       window.app.$store.state.ui.theme.colors.primary
     )
       .slice(0, 7)
@@ -560,6 +563,54 @@ test("a click highlights its square in 3D", async ({ page }) => {
     .toBe(saved);
   // No arrow
   expect((await drawn(page)).state).toEqual([]);
+});
+
+test("a Highlighter drag paints each square it passes in 3D", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "low", [0, 0.65]);
+  await setUI(page, "highlighterColor", RED);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+  );
+  const before = await store(page);
+  const at = async (coord) => onPage(page, await squareTop(page, coord));
+  const [b2, b5, e5] = [await at("b2"), await at("b5"), await at("e5")];
+  await page.mouse.move(b2.x, b2.y);
+  await page.mouse.down();
+  // Up the file and along the rank
+  await page.mouse.move(b5.x, b5.y, { steps: 6 });
+  await page.mouse.move(e5.x, e5.y, { steps: 6 });
+  // Painted as it goes, before it is let go
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(
+          window.app.$store.getters["game/visibleHighlighterSquares"]
+        ).sort()
+      )
+    )
+    .toEqual(["b2", "b3", "b4", "b5", "c5", "d5", "e5"]);
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await store(page)).highlighted)
+    .toEqual(["b2", "b3", "b4", "b5", "c5", "d5", "e5"]);
+  // On the 3D board's squares, in red; no arrow drawn, nothing played and
+  // the view not turned
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const marks = window.__vm.BoardScene.squareMarks.c5;
+        return marks && marks.highlighter && marks.highlighter.color;
+      })
+    )
+    .toBe(RED);
+  const after = await store(page);
+  expect(after.arrows).toEqual([]);
+  expect((await drawn(page)).state).toEqual([]);
+  expect(after.ply).toBe(before.ply);
+  expect(after.rotation).toEqual(before.rotation);
 });
 
 test("the C key clears the arrows in 3D", async ({ page }) => {
@@ -694,7 +745,7 @@ test("a piece in front covers a drawn arrow", async ({ page }) => {
   expect(await shownAt(page, point)).toEqual(low);
 });
 
-test("arrows follow the board's turn and size, and Annotate's undo", async ({
+test("arrows follow the board's turn and size, and the annotation undo", async ({
   page,
 }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
@@ -726,7 +777,7 @@ test("arrows follow the board's turn and size, and Annotate's undo", async ({
     await setArrows(page, [["b2", "b5", RED]]);
     await sceneAtRest(page);
     expect(await lined()).toEqual(ends);
-    // Annotate's undo takes it away, fading; its redo brings it back
+    // The annotation undo takes it away, fading; its redo brings it back
     await page.evaluate(() =>
       window.app.$store.dispatch("game/UNDO_ANNOTATION")
     );
@@ -740,7 +791,7 @@ test("arrows follow the board's turn and size, and Annotate's undo", async ({
   }
 });
 
-test("suggestions and their squares hide in Annotate in 3D", async ({
+test("suggestions and their squares hide while annotating in 3D", async ({
   page,
 }) => {
   await loadPTN(page, STACKS_PTN);
@@ -759,7 +810,7 @@ test("suggestions and their squares hide in Annotate in 3D", async ({
       return Boolean(marks && marks.player);
     });
   expect(await marked()).toBe(true);
-  // Annotate on, with an arrow: the suggestion goes, the arrow shows
+  // Arrows on, with an arrow: the suggestion goes, the arrow shows
   await annotate(page);
   await setArrows(page, [["a1", "a4", RED]]);
   await expect

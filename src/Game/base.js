@@ -73,8 +73,10 @@ export default class GameBase {
       "config",
       "history",
       "historyIndex",
-      // Rebuilding the game (undo, redo, trimming) keeps the mode it's in
+      // Rebuilding the game (undo, redo, trimming) keeps the annotation
+      // mode it's in
       "highlighterEnabled",
+      "arrowsEnabled",
     ]);
     params.state = this.minState;
     params.annotations = this.annotations;
@@ -102,6 +104,7 @@ export default class GameBase {
     defaultSize,
     editingTPS,
     highlighterEnabled,
+    arrowsEnabled,
     highlighterSquares,
     annotations,
     ptnUI,
@@ -161,6 +164,7 @@ export default class GameBase {
     this.tags = {};
     this.editingTPS = editingTPS;
     this.highlighterEnabled = Boolean(highlighterEnabled);
+    this.arrowsEnabled = !this.highlighterEnabled && Boolean(arrowsEnabled);
     this.highlighterSquares = highlighterSquares || {};
     this.ptnUI = ptnUI || { branchPointOverrides: {} };
     this.defaultSize = defaultSize || 6;

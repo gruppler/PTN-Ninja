@@ -858,6 +858,8 @@ export const SETTINGS = [
  */
 export const UNLISTED = {
   "ui:analysisSections": "layout",
+  "ui:arrowColor": "always",
+  "ui:arrowCustomColor": "always",
   "ui:board25D": "board3D",
   // The Quality tier Auto settled on: the device's alone
   "ui:board3DAutoQuality": "never",

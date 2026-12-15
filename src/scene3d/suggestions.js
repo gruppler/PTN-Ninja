@@ -3,7 +3,7 @@
 // where it ends and where it leaves, as long and as wide as the 2D arrow's,
 // which faces the eye and points the way it does as the eye sees it, and
 // its counts on round badges; and each suggested placement's small piece.
-// The arrows drawn in Annotate are drawn here too, as arrows with no counts
+// The arrows drawn in Arrows are drawn here too, as arrows with no counts
 // and no head where they leave, in their own colours (suggestionShapes.js
 // annotationShapes): the board shows them or the suggestions, never both
 // (utils/suggestions.js), and they cost no programs of their own.
