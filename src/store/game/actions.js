@@ -1538,7 +1538,7 @@ const saveCurrentGameAnnotation = async (state, values) => {
 // has annotation notes writes the annotations there, as one change to the
 // game for the session.
 export const SET_ANNOTATION_MODE = async (
-  { commit, dispatch, getters, state },
+  { commit, dispatch, getters, rootState, state },
   mode
 ) => {
   mode = mode === "highlight" || mode === "arrow" ? mode : null;
@@ -1552,6 +1552,10 @@ export const SET_ANNOTATION_MODE = async (
     dispatch("SAVE_CURRENT_GAME", true);
   }
   commit("SET_ANNOTATION_MODE", mode);
+  if (mode && rootState.ui.lastAnnotationMode !== mode) {
+    // The board's button opens it next time
+    dispatch("ui/SET_UI", ["lastAnnotationMode", mode], { root: true });
+  }
   await saveCurrentGameAnnotation(state, {
     highlighterEnabled: state.highlighterEnabled,
     arrowsEnabled: state.arrowsEnabled,
@@ -1571,6 +1575,18 @@ export const SET_ARROWS_ENABLED = ({ dispatch, state }, enabled) => {
     return dispatch("SET_ANNOTATION_MODE", enabled ? "arrow" : null);
   }
 };
+
+// The board's annotation button: closes the mode that's on, or opens the
+// one used last (the Highlighter, the first time)
+export const TOGGLE_ANNOTATING = ({ dispatch, getters, rootState }) =>
+  dispatch(
+    "SET_ANNOTATION_MODE",
+    getters.isAnnotating
+      ? null
+      : rootState.ui.lastAnnotationMode === "arrow"
+      ? "arrow"
+      : "highlight"
+  );
 
 // The stroke being drawn, shown in place of the position's annotations until
 // it's saved, or null

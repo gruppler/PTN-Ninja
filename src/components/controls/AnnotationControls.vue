@@ -4,22 +4,36 @@
     v-shortkey="isDialogOpen ? null : hotkeys"
     @shortkey="hotkey($event.srcKey)"
   >
+    <q-btn
+      class="annotation-mode-switch"
+      @click="switchMode"
+      :icon="isArrows ? 'arrows' : 'highlighter'"
+      :dense="$q.screen.lt.sm"
+      stretch
+      flat
+    >
+      <hint>
+        {{ $t(isArrows ? "Switch to Highlighter" : "Switch to Arrows") }}
+        <div v-if="switchHotkey">{{ $t("Hotkey") }}: {{ switchHotkey }}</div>
+      </hint>
+    </q-btn>
+
     <ColorPicker
-      v-model="selectedColor"
-      :palette="pickerPalette"
+      v-model="pickerColor"
+      :palette="themeColors"
       icon="edit"
       stretch
+      @before-hide="pickerClosed"
     >
       <hint>{{ $t("Edit") }}</hint>
     </ColorPicker>
 
     <q-btn
-      v-for="(color, i) in palette.slice(
-        0,
-        $q.screen.gt.xs ? palette.length : 3
-      )"
+      v-for="(color, i) in shownColors"
       :key="i"
-      :style="{ background: color }"
+      class="recent-color"
+      :class="{ selected: isSelected(color) }"
+      :style="{ background: color, '--ring': ringColor }"
       round
       @click="selectedColor = color"
     >
@@ -75,89 +89,107 @@
 
 <script>
 import ColorPicker from "./ColorPicker";
-import { colors } from "quasar";
-import { HOTKEYS, HOTKEY_NAMES } from "../../keymap";
+import { HOTKEYS, HOTKEYS_FORMATTED, HOTKEY_NAMES } from "../../keymap";
 import { isModalRoute } from "../../utils/seamlessDialogs";
-import { compact, isEmpty, map, omit, uniq } from "lodash";
+import {
+  addRecentAnnotationColor,
+  isSameColor,
+  recentAnnotationColors,
+  themeAnnotationColors,
+} from "../../utils/annotations";
+import { isEmpty, pick } from "lodash";
 
 // The Highlighter and Arrows share this toolbar, which shows and edits the
-// color of the one that's on: each mode keeps its own color, and its own
-// hotkeys for choosing one
-const MODES = {
-  highlight: {
-    section: "HIGHLIGHTER",
-    colorKey: "highlighterColor",
-    customColorKey: "highlighterCustomColor",
-  },
-  arrow: {
-    section: "ARROWS",
-    colorKey: "arrowColor",
-    customColorKey: "arrowCustomColor",
-  },
-};
+// color of the one that's on: each mode keeps its own. The swatches are the
+// recent colors, which both share.
+const COLOR_KEYS = { highlight: "highlighterColor", arrow: "arrowColor" };
+const COLOR_HOTKEYS = [
+  "color1",
+  "color2",
+  "color3",
+  "color4",
+  "color5",
+  "color6",
+];
 
 export default {
   name: "AnnotationControls",
   components: { ColorPicker },
   data() {
     return {
-      recentColors: [],
+      // The color last chosen in the picker, until it joins the recent ones
+      // as the picker closes
+      picked: null,
     };
   },
   computed: {
-    config() {
-      return (
-        MODES[this.$store.getters["game/annotationMode"]] || MODES.highlight
-      );
+    mode() {
+      return this.$store.getters["game/annotationMode"] || "highlight";
+    },
+    isArrows() {
+      return this.mode === "arrow";
+    },
+    colorKey() {
+      return COLOR_KEYS[this.mode];
     },
     hotkeys() {
       return {
-        ...omit(HOTKEYS[this.config.section], "toggle"),
+        ...pick(HOTKEYS.ANNOTATIONS, COLOR_HOTKEYS.concat("clear")),
         ...HOTKEYS.CONTROLS,
       };
     },
+    // The key of the mode the switch turns on
+    switchHotkey() {
+      return HOTKEYS_FORMATTED.ANNOTATIONS[
+        this.isArrows ? "highlighter" : "arrows"
+      ];
+    },
     colorNames() {
-      return HOTKEY_NAMES[this.config.section];
+      return HOTKEY_NAMES.ANNOTATIONS;
     },
     selectedColor: {
       get() {
         return (
-          this.$store.state.ui[this.config.colorKey] ||
+          this.$store.state.ui[this.colorKey] ||
           this.$store.state.ui.theme.colors.primary
         );
       },
       set(color) {
-        this.$store.dispatch("ui/SET_UI", [this.config.colorKey, color || ""]);
-        if (color && !this.palette.includes(color)) {
-          this.$store.dispatch("ui/SET_UI", [
-            this.config.customColorKey,
-            color,
-          ]);
-          this.$set(this.palette, 0, color);
-        }
+        this.$store.dispatch("ui/SET_UI", [this.colorKey, color || ""]);
       },
     },
-    // The colors of the position's highlights and arrows
-    usedColors() {
-      const getters = this.$store.getters;
-      return Object.values(getters["game/visibleHighlighterSquares"]).concat(
-        map(getters["game/visibleHighlighterArrows"], "color")
+    // The picker's color: the mode's, which it changes as it goes; once it
+    // closes, a color chosen there joins the recent ones (pickerClosed)
+    pickerColor: {
+      get() {
+        return this.selectedColor;
+      },
+      set(color) {
+        this.picked = color || null;
+        this.selectedColor = color;
+      },
+    },
+    // The theme colors the picker offers, and the swatches start with
+    themeColors() {
+      return themeAnnotationColors(this.$store.state.ui.theme.colors);
+    },
+    recentColors() {
+      return recentAnnotationColors(
+        this.$store.state.ui.recentAnnotationColors,
+        this.themeColors
       );
     },
-    palette() {
-      const themeColors = this.$store.state.ui.theme.colors;
-      const palette = [
-        this.$store.state.ui[this.config.customColorKey] || themeColors.primary,
-        themeColors.player1,
-        themeColors.player2,
-        colors.getBrand("positive"),
-        colors.getBrand("negative"),
-        themeColors.primary,
-      ];
-      return palette;
+    // As many as there's room for: all of them, or on a phone, three
+    shownColors() {
+      return this.recentColors.slice(
+        0,
+        this.$q.screen.gt.xs ? this.recentColors.length : 3
+      );
     },
-    pickerPalette() {
-      return this.palette.slice(1).concat(this.recentColors);
+    // The selected color's swatch is ringed in the toolbar's text color
+    ringColor() {
+      const theme = this.$store.state.ui.theme;
+      return theme.isDark ? theme.colors.textLight : theme.colors.textDark;
     },
     // Whether the position has no highlights or arrows to clear
     isEmpty() {
@@ -182,6 +214,32 @@ export default {
     },
   },
   methods: {
+    isSelected(color) {
+      return isSameColor(color, this.selectedColor);
+    },
+    // The switch turns the other mode on
+    switchMode() {
+      this.$store.dispatch(
+        "game/SET_ANNOTATION_MODE",
+        this.isArrows ? "highlight" : "arrow"
+      );
+    },
+    pickerClosed() {
+      const color = this.picked;
+      if (!color) {
+        return;
+      }
+      this.picked = null;
+      const ui = this.$store.state.ui;
+      const recent = addRecentAnnotationColor(
+        ui.recentAnnotationColors,
+        this.themeColors,
+        color
+      );
+      if (recent !== ui.recentAnnotationColors) {
+        this.$store.dispatch("ui/SET_UI", ["recentAnnotationColors", recent]);
+      }
+    },
     clear() {
       this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
     },
@@ -201,7 +259,8 @@ export default {
     },
     hotkey(key) {
       if (key.startsWith("color")) {
-        let color = this.palette[key.slice(5) - 1];
+        // The Nth recent color, whether or not its swatch is shown
+        const color = this.recentColors[key.slice(5) - 1];
         if (color) {
           this.selectedColor = color;
         }
@@ -232,20 +291,11 @@ export default {
       }
     },
   },
-  mounted() {
-    this.recentColors = uniq(
-      compact(
-        [this.$store.state.ui[this.config.customColorKey]].concat(
-          this.recentColors,
-          this.usedColors
-        )
-      )
-    );
-  },
-  watch: {
-    usedColors(colors) {
-      this.recentColors = uniq(compact(this.recentColors.concat(colors)));
-    },
-  },
 };
 </script>
+
+<style lang="scss">
+.highlighter .recent-color.selected {
+  box-shadow: 0 0 0 2px var(--q-color-ui), 0 0 0 4px var(--ring);
+}
+</style>

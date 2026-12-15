@@ -517,7 +517,10 @@ export default {
       return this.$store.getters["game/isAnnotating"];
     },
     miscHotkeys() {
-      return { ...HOTKEYS.MISC, ...HOTKEYS.ANNOTATIONS };
+      return {
+        ...HOTKEYS.MISC,
+        clearAnnotations: HOTKEYS.ANNOTATIONS.clearAnnotations,
+      };
     },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
@@ -1004,7 +1007,7 @@ export default {
     },
     miscShortkey({ srcKey }) {
       switch (srcKey) {
-        case "clear":
+        case "clearAnnotations":
           this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
           break;
         case "focusGame":

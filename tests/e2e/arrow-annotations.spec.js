@@ -110,6 +110,8 @@ async function fresh(page) {
     await store.dispatch("game/SET_ANNOTATION_MODE", null);
     await store.dispatch("ui/SET_UI", ["highlighterColor", ""]);
     await store.dispatch("ui/SET_UI", ["arrowColor", ""]);
+    await store.dispatch("ui/SET_UI", ["recentAnnotationColors", []]);
+    await store.dispatch("ui/SET_UI", ["lastAnnotationMode", "highlight"]);
     await store.dispatch("ui/SET_UI", ["arrowOpacity", 75]);
   });
   // Nothing focused, so hotkeys land on the document
@@ -373,9 +375,7 @@ test.describe("the Highlighter", () => {
     expect((await game(page)).annotating).toBe(false);
   });
 
-  test("each mode keeps its own color, which the toolbar shows and sets", async ({
-    page,
-  }) => {
+  test("each mode keeps its own color", async ({ page }) => {
     const ui = () =>
       page.evaluate(() => {
         const { highlighterColor, arrowColor, theme } =
@@ -388,11 +388,12 @@ test.describe("the Highlighter", () => {
         };
       });
     const hex = (color) => color.slice(0, 7).toLowerCase();
-    // The swatches' hotkeys: 1 for player 1's color, 2 for player 2's
+    // The swatches' hotkeys: ` for the first recent color (player 1's), 1
+    // for the second (player 2's)
     await toggleMode(page, "h");
-    await page.keyboard.press("1");
+    await page.keyboard.press("`");
     await toggleMode(page, "a");
-    await page.keyboard.press("2");
+    await page.keyboard.press("1");
     const colors = await ui();
     expect(colors.highlighterColor).toBe(colors.player1);
     expect(colors.arrowColor).toBe(colors.player2);
@@ -410,17 +411,228 @@ test.describe("the Highlighter", () => {
     expect(hex(drawn.square)).toBe(hex(colors.player1));
     expect(hex(drawn.arrow)).toBe(hex(colors.player2));
 
-    // The toolbar's color is the mode's: picking one in the Highlighter
-    // leaves Arrows' alone
-    await page.keyboard.press("2");
+    // Choosing one in the Highlighter leaves Arrows' alone
+    await page.keyboard.press("1");
     const after = await ui();
     expect(after.highlighterColor).toBe(colors.player2);
     expect(after.arrowColor).toBe(colors.player2);
     await toggleMode(page, "a");
-    await page.keyboard.press("1");
+    await page.keyboard.press("`");
     const last = await ui();
     expect(last.arrowColor).toBe(colors.player1);
     expect(last.highlighterColor).toBe(colors.player2);
+  });
+});
+
+test.describe("the toolbar", () => {
+  test.beforeEach(async ({ page }) => {
+    await fresh(page);
+  });
+
+  const swatches = (page) => page.locator(".highlighter > .q-btn--round");
+  // Each swatch's color, as rgb(), and whether it's marked selected
+  const shown = (page) =>
+    swatches(page).evaluateAll((buttons) =>
+      buttons.map((button) => ({
+        color: getComputedStyle(button).backgroundColor,
+        selected: button.classList.contains("selected"),
+      }))
+    );
+  // Colors as rgb(), as the page computes them
+  const rgb = (page, colors) =>
+    page.evaluate((colors) => {
+      const probe = document.createElement("div");
+      document.body.appendChild(probe);
+      const out = colors.map((color) => {
+        probe.style.backgroundColor = color;
+        return getComputedStyle(probe).backgroundColor;
+      });
+      probe.remove();
+      return out;
+    }, colors);
+  // The theme's player 1, player 2 and primary, then positive and negative
+  const themeColors = (page) =>
+    page.evaluate(() => {
+      const { colors } = window.app.$store.state.ui.theme;
+      const css = getComputedStyle(document.body);
+      return [
+        colors.player1,
+        colors.player2,
+        colors.primary,
+        css.getPropertyValue("--q-color-positive").trim(),
+        css.getPropertyValue("--q-color-negative").trim(),
+      ];
+    });
+  const ui = (page, key) =>
+    page.evaluate((key) => window.app.$store.state.ui[key], key);
+  // Chooses a color in the picker, by its hex field, and closes it
+  const pick = async (page, color) => {
+    await page.locator(".highlighter .q-btn:has(.mdi-pencil)").click();
+    const field = page.locator(".color-picker .oklch-hex input");
+    await expect(field).toBeVisible();
+    await field.fill(color);
+    // Closed by a click outside it, on the page's header
+    await page.mouse.click(5, 5);
+    await expect(field).toHaveCount(0);
+  };
+
+  test("the swatches start with the theme's colors, and mark the selected one", async ({
+    page,
+  }) => {
+    await toggleMode(page, "h");
+    const theme = await rgb(page, await themeColors(page));
+    const swatchesShown = await shown(page);
+    expect(swatchesShown.map((s) => s.color)).toEqual(theme);
+    // With no color chosen, the Highlighter's is the theme's primary
+    expect(swatchesShown.map((s) => s.selected)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    await swatches(page).nth(0).click();
+    await expect
+      .poll(async () => (await shown(page)).map((s) => s.selected))
+      .toEqual([true, false, false, false, false]);
+  });
+
+  test("the picker offers the theme's five colors", async ({ page }) => {
+    await toggleMode(page, "h");
+    await page.locator(".highlighter .q-btn:has(.mdi-pencil)").click();
+    const offered = page.locator(".color-picker .oklch-palette button");
+    await expect(offered).toHaveCount(5);
+    const labels = await offered.evaluateAll((buttons) =>
+      buttons.map((b) => b.getAttribute("aria-label").toLowerCase())
+    );
+    expect(await rgb(page, labels)).toEqual(
+      await rgb(page, await themeColors(page))
+    );
+  });
+
+  test("a color chosen in the picker goes first, and the oldest goes", async ({
+    page,
+  }) => {
+    await toggleMode(page, "h");
+    const theme = await rgb(page, await themeColors(page));
+    await pick(page, "#123456");
+    const [blue] = await rgb(page, ["#123456"]);
+    await expect
+      .poll(async () => (await shown(page)).map((s) => s.color))
+      .toEqual([blue, ...theme]);
+    expect((await shown(page))[0].selected).toBe(true);
+    expect(await ui(page, "highlighterColor")).toBe("#123456");
+    // A sixth fills the row, and a seventh pushes out the oldest
+    await pick(page, "#654321");
+    await pick(page, "#abcdef");
+    const [brown, pale] = await rgb(page, ["#654321", "#abcdef"]);
+    await expect
+      .poll(async () => (await shown(page)).map((s) => s.color))
+      .toEqual([pale, brown, blue, ...theme.slice(0, 3)]);
+    // One there already is only selected
+    await pick(page, "#123456");
+    await expect
+      .poll(async () => (await shown(page)).map((s) => s.selected))
+      .toEqual([false, false, true, false, false, false]);
+    expect((await shown(page)).map((s) => s.color)).toEqual([
+      pale,
+      brown,
+      blue,
+      ...theme.slice(0, 3),
+    ]);
+    // Both modes share them
+    await toggleMode(page, "a");
+    expect((await shown(page)).map((s) => s.color)).toEqual([
+      pale,
+      brown,
+      blue,
+      ...theme.slice(0, 3),
+    ]);
+  });
+
+  test("a swatch selects its color for the mode, and moves nothing", async ({
+    page,
+  }) => {
+    await toggleMode(page, "a");
+    const before = (await shown(page)).map((s) => s.color);
+    await swatches(page).nth(3).click();
+    await expect
+      .poll(async () => (await shown(page)).map((s) => s.selected))
+      .toEqual([false, false, false, true, false]);
+    expect((await shown(page)).map((s) => s.color)).toEqual(before);
+    const [chosen] = await rgb(page, [await ui(page, "arrowColor")]);
+    expect(chosen).toBe(before[3]);
+    // The Highlighter's own is untouched
+    expect(await ui(page, "highlighterColor")).toBe("");
+  });
+
+  test("the color hotkeys choose the recent colors in order", async ({
+    page,
+  }) => {
+    await toggleMode(page, "h");
+    const theme = await themeColors(page);
+    for (const [key, i] of [
+      ["`", 0],
+      ["1", 1],
+      ["2", 2],
+      ["3", 3],
+      ["4", 4],
+    ]) {
+      await page.keyboard.press(key);
+      const [got, want] = await rgb(page, [
+        await ui(page, "highlighterColor"),
+        theme[i],
+      ]);
+      expect(got, key).toBe(want);
+    }
+  });
+
+  test("the mode switch turns the other mode on, and the board's button opens the last", async ({
+    page,
+  }) => {
+    const button = page.locator(".board-toggles .mdi-format-color-highlight");
+    const modeSwitch = page.locator(".highlighter .annotation-mode-switch");
+    // One annotation button over the board
+    await expect(button).toHaveCount(1);
+    await expect(
+      page.locator(".board-toggles .mdi-arrow-top-right")
+    ).toHaveCount(0);
+    // The first time, the Highlighter
+    await button.click();
+    await expect.poll(async () => (await game(page)).mode).toBe("highlight");
+    await steady(page);
+    await expect(modeSwitch.locator(".mdi-format-color-highlight")).toHaveCount(
+      1
+    );
+    await modeSwitch.click();
+    await expect.poll(async () => (await game(page)).mode).toBe("arrow");
+    await expect(modeSwitch.locator(".mdi-arrow-top-right")).toHaveCount(1);
+    // Closed, and opened again: Arrows, as last
+    await button.click();
+    await expect.poll(async () => (await game(page)).annotating).toBe(false);
+    await steady(page);
+    await button.click();
+    await expect.poll(async () => (await game(page)).mode).toBe("arrow");
+    await steady(page);
+    await modeSwitch.click();
+    await expect.poll(async () => (await game(page)).mode).toBe("highlight");
+  });
+
+  test("H and A open their mode, switch from the other, and close their own", async ({
+    page,
+  }) => {
+    await toggleMode(page, "a");
+    expect((await game(page)).mode).toBe("arrow");
+    await toggleMode(page, "h");
+    expect((await game(page)).mode).toBe("highlight");
+    await toggleMode(page, "a");
+    expect((await game(page)).mode).toBe("arrow");
+    await toggleMode(page, "a");
+    expect((await game(page)).annotating).toBe(false);
+    await toggleMode(page, "h");
+    expect((await game(page)).mode).toBe("highlight");
+    await toggleMode(page, "h");
+    expect((await game(page)).annotating).toBe(false);
   });
 });
 
@@ -564,22 +776,82 @@ test.describe("annotations belong to the position", () => {
     expect((await game(page)).plies).toBe(4);
   });
 
-  test("on a phone, the toolbar keeps three swatches beside undo and redo", async ({
+  test("on a phone, the toolbar keeps its swatches beside every other control", async ({
     page,
   }) => {
     const swatches = page.locator(".highlighter > .q-btn--round");
     await toggleMode(page);
-    await expect(swatches).toHaveCount(6);
+    // The theme's five, to start with
+    await expect(swatches).toHaveCount(5);
     await page.setViewportSize({ width: 360, height: 740 });
     await expect(swatches).toHaveCount(3);
-    const toolbar = await page
-      .locator(".footer-toolbar .highlighter")
-      .boundingBox();
+    const controls = page.locator(".footer-toolbar .highlighter > .q-btn");
+    // The mode switch, the picker, three swatches, undo, redo, save, clear
+    await expect(controls).toHaveCount(9);
+    // Once the layout has settled for the new size: each inside the
+    // toolbar, and none over the next
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const toolbar = document
+            .querySelector(".footer-toolbar .highlighter")
+            .getBoundingClientRect();
+          const buttons = [
+            ...document.querySelectorAll(
+              ".footer-toolbar .highlighter > .q-btn"
+            ),
+          ].map((b) => b.getBoundingClientRect());
+          const problems = [];
+          buttons.forEach((box, i) => {
+            if (!box.width) problems.push(`${i} has no width`);
+            if (box.left < toolbar.left - 0.5)
+              problems.push(`${i} sticks out left`);
+            if (box.right > toolbar.right + 0.5)
+              problems.push(`${i} sticks out right`);
+            if (i && box.left < buttons[i - 1].right - 0.5) {
+              problems.push(`${i} overlaps ${i - 1}`);
+            }
+          });
+          return problems;
+        })
+      )
+      .toEqual([]);
     for (const icon of ["undo", "redo", "content-save"]) {
-      const button = page.locator(`.highlighter .q-btn:has(.mdi-${icon})`);
-      await expect(button).toBeVisible();
-      const box = await button.boundingBox();
-      expect(box.x + box.width).toBeLessThanOrEqual(toolbar.x + toolbar.width);
+      await expect(
+        page.locator(`.highlighter .q-btn:has(.mdi-${icon})`)
+      ).toBeVisible();
+    }
+  });
+
+  test("a Custom Color from before is the first recent color", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      localStorage.removeItem("recentAnnotationColors");
+      localStorage.setItem("highlighterCustomColor", "__q_strn|#13579b");
+    });
+    try {
+      await page.reload();
+      await page.waitForFunction(
+        () => window.app && window.app.$store && window.app.$game
+      );
+      expect(
+        await page.evaluate(() => ({
+          recent: window.app.$store.state.ui.recentAnnotationColors,
+          old: localStorage.getItem("highlighterCustomColor"),
+        }))
+      ).toEqual({ recent: ["#13579b"], old: null });
+      await page.evaluate(() => document.activeElement?.blur());
+      await toggleMode(page, "h");
+      const first = await page
+        .locator(".highlighter > .q-btn--round")
+        .first()
+        .evaluate((b) => getComputedStyle(b).backgroundColor);
+      expect(first).toBe("rgb(19, 87, 155)");
+    } finally {
+      await page.evaluate(() =>
+        window.app.$store.dispatch("ui/SET_UI", ["recentAnnotationColors", []])
+      );
     }
   });
 
@@ -1106,25 +1378,6 @@ test.describe("touch", () => {
 });
 
 test.describe("toggles and settings", () => {
-  test("the board has a Highlighter and an Arrows button, one on at a time", async ({
-    page,
-  }) => {
-    await fresh(page);
-    const highlighter = page.locator(".mdi-format-color-highlight").first();
-    const arrows = page.locator(".board-toggles .mdi-arrow-top-right").first();
-    await expect(highlighter).toBeVisible();
-    await expect(arrows).toBeVisible();
-    await highlighter.click();
-    await expect.poll(async () => (await game(page)).mode).toBe("highlight");
-    await steady(page);
-    await arrows.click();
-    await expect.poll(async () => (await game(page)).mode).toBe("arrow");
-    await steady(page);
-    await arrows.click();
-    await expect.poll(async () => (await game(page)).annotating).toBe(false);
-    await steady(page);
-  });
-
   test("Arrow Annotation Opacity is in Settings, under Annotations", async ({
     page,
   }) => {

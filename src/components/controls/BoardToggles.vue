@@ -209,47 +209,27 @@
       <q-btn
         v-if="shown.includes('highlighter')"
         @contextmenu.prevent
-        @click="toggleHighlighter"
-        @shortkey="toggleHighlighter"
-        v-shortkey="hotkeys.HIGHLIGHTER.toggle"
+        @click="toggleAnnotating"
+        @shortkey="annotationHotkey"
+        v-shortkey="annotationHotkeys"
         icon="highlighter"
-        :class="{ 'dimmed-btn': !highlighterEnabled }"
+        :class="{ 'dimmed-btn': !isAnnotating }"
         v-ripple="false"
-        :color="highlighterEnabled ? '' : fg"
-        :style="{ color: highlighterEnabled ? highlighterColor : '' }"
+        :color="isAnnotating ? '' : fg"
+        :style="{ color: isAnnotating ? annotationColor : '' }"
         :size="size"
         flat
         round
       >
         <hint>
-          {{ $t("Toggle Highlighter") }}
-          <div v-if="hotkeys.HIGHLIGHTER.toggle">
-            {{ $t("Hotkey") }}:
-            {{ hotkeysFormatted.HIGHLIGHTER.toggle }}
+          {{ $t("Annotate") }}
+          <div v-if="hotkeys.ANNOTATIONS.highlighter">
+            {{ $t("Toggle Highlighter") }}:
+            {{ hotkeysFormatted.ANNOTATIONS.highlighter }}
           </div>
-        </hint>
-      </q-btn>
-
-      <q-btn
-        v-if="shown.includes('arrows')"
-        @contextmenu.prevent
-        @click="toggleArrows"
-        @shortkey="toggleArrows"
-        v-shortkey="hotkeys.ARROWS.toggle"
-        icon="arrows"
-        :class="{ 'dimmed-btn': !arrowsEnabled }"
-        v-ripple="false"
-        :color="arrowsEnabled ? '' : fg"
-        :style="{ color: arrowsEnabled ? arrowColor : '' }"
-        :size="size"
-        flat
-        round
-      >
-        <hint>
-          {{ $t("Toggle Arrows") }}
-          <div v-if="hotkeys.ARROWS.toggle">
-            {{ $t("Hotkey") }}:
-            {{ hotkeysFormatted.ARROWS.toggle }}
+          <div v-if="hotkeys.ANNOTATIONS.arrows">
+            {{ $t("Toggle Arrows") }}:
+            {{ hotkeysFormatted.ANNOTATIONS.arrows }}
           </div>
         </hint>
       </q-btn>
@@ -368,24 +348,22 @@ export default {
         this.$store.getters["game/disabledOptions"]
       );
     },
-    // The annotation modes, one on at a time
-    highlighterEnabled() {
-      return this.$store.state.game.highlighterEnabled;
+    // One button for annotating, in the color of the mode that's on; H and
+    // A open the Highlighter and Arrows
+    isAnnotating() {
+      return this.$store.getters["game/isAnnotating"];
     },
-    arrowsEnabled() {
-      return this.$store.state.game.arrowsEnabled;
-    },
-    arrowColor() {
+    annotationColor() {
+      const ui = this.$store.state.ui;
       return (
-        this.$store.state.ui.arrowColor ||
-        this.$store.state.ui.theme.colors.primary
+        (this.$store.state.game.arrowsEnabled
+          ? ui.arrowColor
+          : ui.highlighterColor) || ui.theme.colors.primary
       );
     },
-    highlighterColor() {
-      return (
-        this.$store.state.ui.highlighterColor ||
-        this.$store.state.ui.theme.colors.primary
-      );
+    annotationHotkeys() {
+      const { highlighter, arrows } = this.hotkeys.ANNOTATIONS;
+      return { highlighter, arrows };
     },
     boardMenuSections() {
       return this.$store.state.ui.boardMenuSections;
@@ -507,15 +485,21 @@ export default {
     toggleBoard3D() {
       this.$store.dispatch("ui/TOGGLE_UI", "board3D");
     },
-    // Turning one annotation mode on turns the other off
-    toggleArrows() {
-      this.$store.dispatch("game/SET_ARROWS_ENABLED", !this.arrowsEnabled);
+    // Opens the mode used last, or closes the one that's on
+    toggleAnnotating() {
+      this.$store.dispatch("game/TOGGLE_ANNOTATING");
     },
-    toggleHighlighter() {
-      this.$store.dispatch(
-        "game/SET_HIGHLIGHTER_ENABLED",
-        !this.highlighterEnabled
-      );
+    // H and A: the key of the mode that's on closes it, the other's switches
+    annotationHotkey({ srcKey }) {
+      const state = this.$store.state.game;
+      if (srcKey === "highlighter") {
+        this.$store.dispatch(
+          "game/SET_HIGHLIGHTER_ENABLED",
+          !state.highlighterEnabled
+        );
+      } else if (srcKey === "arrows") {
+        this.$store.dispatch("game/SET_ARROWS_ENABLED", !state.arrowsEnabled);
+      }
     },
   },
 };

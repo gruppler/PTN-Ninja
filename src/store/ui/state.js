@@ -8,6 +8,7 @@ import {
   storedUI,
 } from "../../utils/materials";
 import { migratePieceBorders } from "../../utils/pieceBorders";
+import { seedRecentAnnotationColors } from "../../utils/recentColors";
 import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
@@ -23,7 +24,6 @@ const defaultState = {
   // How many times as fast every board animation runs (utils/animationSpeed.js)
   animationSpeed: 1,
   arrowColor: "",
-  arrowCustomColor: "",
   arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
@@ -94,7 +94,6 @@ const defaultState = {
   gameTimer: true,
   hapticNavControls: true,
   highlighterColor: "",
-  highlighterCustomColor: "",
   highlightPieces: false,
   highlightSquares: true,
   inlineBranches: true,
@@ -103,6 +102,8 @@ const defaultState = {
   isVertical: false,
   toggleLayout: "row",
   komi: 0,
+  // The annotation mode the board's button opens: "highlight" or "arrow"
+  lastAnnotationMode: "highlight",
   moveNumber: true,
   nativeSharing:
     navigator.canShare && !Platform.is.desktop
@@ -120,6 +121,9 @@ const defaultState = {
   playtakGameTypeFilter: "",
   playtakPlayerFilter: "",
   playSpeed: 120, // Steps a minute
+  // The colors last chosen in the annotation toolbar's picker, newest first
+  // (utils/annotations.js recentAnnotationColors)
+  recentAnnotationColors: [],
   scrollNavigation: Platform.is.desktop,
   scrollThreshold: 0,
   selectedPiece: { color: 1, type: "F" },
@@ -409,6 +413,29 @@ if (!state.embed) {
       }
     }
   });
+}
+
+// The annotation modes' Custom Color was a setting of its own, and is now
+// the first of the recent colors: read in once, and the old keys go
+if (
+  !state.embed &&
+  (LocalStorage.has("highlighterCustomColor") ||
+    LocalStorage.has("arrowCustomColor"))
+) {
+  state.recentAnnotationColors = seedRecentAnnotationColors(
+    state.recentAnnotationColors,
+    [
+      LocalStorage.getItem("highlighterCustomColor"),
+      LocalStorage.getItem("arrowCustomColor"),
+    ]
+  );
+  try {
+    LocalStorage.set("recentAnnotationColors", state.recentAnnotationColors);
+    LocalStorage.remove("highlighterCustomColor");
+    LocalStorage.remove("arrowCustomColor");
+  } catch (error) {
+    // Kept for this visit; it's tried again on the next
+  }
 }
 
 // An embed is silent unless its URL asks for sound

@@ -1,6 +1,10 @@
 import { colors, Platform } from "quasar";
 import { coordToXY, xyToCoord } from "./boardTransform";
 import { isDark, isDarkDark } from "../themes";
+import {
+  RECENT_ANNOTATION_COLORS,
+  seedRecentAnnotationColors,
+} from "./recentColors";
 
 // How opaque drawn arrows are, in percent, where Arrow Annotation Opacity
 // is not set
@@ -52,6 +56,55 @@ export function toHexColor(color) {
   } catch (error) {
     return "#000000";
   }
+}
+
+// The annotation toolbar's swatches: the colors last chosen in its picker
+// (stored, newest first), then the theme's own (themeAnnotationColors), as
+// many of them as there are swatches. Picking a swatch reorders nothing, so
+// nothing moves under the pointer.
+export { RECENT_ANNOTATION_COLORS, seedRecentAnnotationColors };
+
+const sameColor = (a, b) => toHexColor(a) === toHexColor(b);
+
+const uniqueColors = (list) =>
+  list.reduce(
+    (kept, color) =>
+      color && !kept.some((other) => sameColor(other, color))
+        ? kept.concat(color)
+        : kept,
+    []
+  );
+
+// The theme colors the picker offers, and the swatches start with
+export function themeAnnotationColors(themeColors) {
+  return uniqueColors([
+    themeColors.player1,
+    themeColors.player2,
+    themeColors.primary,
+    colors.getBrand("positive"),
+    colors.getBrand("negative"),
+  ]);
+}
+
+export function recentAnnotationColors(stored, themeColors) {
+  return uniqueColors((stored || []).concat(themeColors)).slice(
+    0,
+    RECENT_ANNOTATION_COLORS
+  );
+}
+
+// The stored list once `color` is chosen in the picker: unchanged if it's
+// among the swatches already, otherwise with it first, and the oldest gone
+export function addRecentAnnotationColor(stored, themeColors, color) {
+  const shown = recentAnnotationColors(stored, themeColors);
+  if (!color || shown.some((other) => sameColor(other, color))) {
+    return stored || [];
+  }
+  return seedRecentAnnotationColors(stored, [color]);
+}
+
+export function isSameColor(a, b) {
+  return Boolean(a && b && sameColor(a, b));
 }
 
 // On macOS, Ctrl+click stands in for a right-click
