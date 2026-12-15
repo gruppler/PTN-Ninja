@@ -94,7 +94,7 @@ const defaultState = {
   gameTimer: true,
   hapticNavControls: true,
   highlighterColor: "",
-  highlightPieces: false,
+  highlightPieces: true,
   highlightSquares: true,
   inlineBranches: true,
   isPortrait: false,

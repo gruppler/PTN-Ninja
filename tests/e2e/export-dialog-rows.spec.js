@@ -129,12 +129,15 @@ test.describe("export results", () => {
   test.beforeEach(async ({ page }) => {
     await openGame(page);
     // The image and GIF from the same choices as then, when Partial Roads
-    // started on (an embed leaves a default out of its link, so it needs no
-    // such start)
+    // started on and Highlight Pieces off (an embed leaves a default out of
+    // its link, so it needs no such start)
     await page.evaluate(() => {
       const { state, dispatch } = window.app.$store;
       ["pngConfig", "gifConfig"].forEach((key) =>
-        dispatch("ui/SET_UI", [key, { ...state.ui[key], showRoads: true }])
+        dispatch("ui/SET_UI", [
+          key,
+          { ...state.ui[key], showRoads: true, highlightPieces: false },
+        ])
       );
     });
   });
@@ -199,12 +202,17 @@ test.describe("export results", () => {
     await toggle(page, "Move Number");
     await toggle(page, "Auto Layout");
     await toggle(page, "Board Transform Button");
-    // Pieces outlined in place of squares highlighted, as the choice was then
-    await toggle(page, "Highlight Pieces");
+    // Pieces outlined in place of squares highlighted, as the choice was
+    // then: Highlight Pieces is on from the start now
+    await expect(
+      row(page, "Highlight Pieces").locator(".q-toggle")
+    ).toHaveAttribute("aria-checked", "true");
     await toggle(page, "Highlight Squares");
     await expect
-      .poll(() => stored(page, "embedConfig").then((c) => c.ui.highlightPieces))
-      .toBe(true);
+      .poll(() =>
+        stored(page, "embedConfig").then((c) => c.ui.highlightSquares)
+      )
+      .toBe(false);
     const url = await withoutOrigin(
       page,
       await fromDialog(page, "EmbedConfig", "vm.url")
@@ -700,7 +708,9 @@ const PINNED = {
       },
       width: "100%",
     },
-    url: "dbd24510bb583e88213d23a31faa85eb2de270f2dcd1bb537bd8e9d24077c0e5",
-    code: "155aa9199f96ad6eb807a0534baa0dc5dcba42d7a85434488d6dba1c98cff3cd",
+    // As then, but for highlightPieces=true, which the link leaves out now
+    // that it's the default
+    url: "3150d40fc8e2def0d4a40cac6ae7cc442108911df4abc446755a0bcf6b7c83f6",
+    code: "5c442bc2882b0b01addfc1b2836a2fb7cb15d96262c13c90908af94613ecffc2",
   },
 };
