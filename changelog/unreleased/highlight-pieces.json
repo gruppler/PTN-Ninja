@@ -3,7 +3,7 @@
   "changes": [
     {
       "type": "added",
-      "description": "The last move's pieces can be outlined, with or without its squares highlighted."
+      "description": "The last move's pieces are outlined as well as its squares highlighted. Turn either off in Board Preferences."
     },
     {
       "type": "fixed",

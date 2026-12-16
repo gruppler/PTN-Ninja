@@ -3,7 +3,11 @@
   "changes": [
     {
       "type": "changed",
-      "description": "The highlighter is now Annotate (A): click to highlight a square, drag to draw an arrow."
+      "description": "The highlighter is now Annotate, with two modes: Highlighter (H) paints squares, Arrows (A) draws arrows."
+    },
+    {
+      "type": "changed",
+      "description": "Annotate's color swatches are the colors you used last."
     },
     {
       "type": "changed",
