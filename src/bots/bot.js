@@ -37,8 +37,6 @@ import {
   getPlyIDsToQueue,
   getSyncedMainlinePlyIDs,
   shouldAdvanceLiveLock,
-  getLinePlyIDs,
-  getLineTipsKey,
 } from "./liveFollow";
 import { normalizeWDL } from "./wdl";
 
@@ -249,7 +247,6 @@ export default class Bot {
       lockedPlyID: null,
       lockedPlyIsDone: false,
       lockedFollowsMainline: false,
-      lockedBranch: "",
       lockedQueue: [],
 
       gameID: null,
@@ -819,36 +816,39 @@ export default class Bot {
     return plies[ids[ids.length - 1]] || null;
   }
 
-  // The ply IDs of a line: the main line, or the named branch's own plies
-  getLinePlyIDs(branch) {
-    return getLinePlyIDs(
+  // The main line's ply IDs, as far as the players of a live game have
+  // played it
+  getLockedLinePlyIDs() {
+    return getSyncedMainlinePlyIDs(
       this.game.ptn && this.game.ptn.allPlies,
-      store.state.game && store.state.game.config,
-      branch
+      store.state.game && store.state.game.config
     );
   }
 
-  // The line the lock follows
-  getLockedLinePlyIDs() {
-    return this.getLinePlyIDs(this.state.lockedBranch || "");
-  }
-
-  // Whether the position is the end of its line: the last move played on
-  // the main line, or on the branch the ply belongs to
-  isLineEndPosition(plyID, plyIsDone) {
+  // Whether a lock here follows the game: only on a live game, at the last
+  // move its players have played on the main line. Anywhere else (a branch,
+  // or any game not live) a lock stays where it was put.
+  isLiveFollowPosition(plyID, plyIsDone) {
     if (plyID == null || !plyIsDone) return false;
-    const plies = this.game.ptn && this.game.ptn.allPlies;
-    const ply = plies && plies[plyID];
-    if (!ply) return false;
-    const ids = this.getLinePlyIDs(ply.branch || "");
-    return !!(ids && ids.length && ids[ids.length - 1] === plyID);
+    const config = store.state.game && store.state.game.config;
+    if (!config || !config.playtakLive) return false;
+    const last = this.getLastMainlinePly();
+    return !!(last && last.id === plyID);
   }
 
-  // A lock that follows the end of a line, in any game, treats the engine's
+  // A lock that follows the main line of a live game treats the engine's
   // limits as minimums: new moves queue until the current position has had
-  // its search, so no move goes without one.
+  // its search. Plies still queued when the game stops being live are
+  // worked through the same way, so the last moves of a game aren't skipped.
   get enforcesLiveMinimum() {
-    return !!(this.state.lockedTPS && this.state.lockedFollowsMainline);
+    if (!this.state.lockedTPS || !this.state.lockedFollowsMainline) {
+      return false;
+    }
+    const config = store.state.game && store.state.game.config;
+    return (
+      !!(config && config.playtakLive) ||
+      (this.state.lockedQueue || []).length > 0
+    );
   }
 
   // The ply a sweep on a live game hands off to: the last synced main-line
@@ -882,7 +882,6 @@ export default class Bot {
       lockedPlyID: plyID,
       lockedPlyIsDone: !!plyIsDone,
       lockedFollowsMainline: !!followsMainline,
-      lockedBranch: (ply && ply.branch) || "",
       analyzingPly: ply,
     });
   }
@@ -893,7 +892,6 @@ export default class Bot {
       this.state.lockedPlyID == null &&
       !this.state.lockedPlyIsDone &&
       !this.state.lockedFollowsMainline &&
-      !this.state.lockedBranch &&
       (this.state.lockedQueue || []).length === 0
     ) {
       return;
@@ -905,7 +903,6 @@ export default class Bot {
       lockedPlyID: null,
       lockedPlyIsDone: false,
       lockedFollowsMainline: false,
-      lockedBranch: "",
       lockedQueue: [],
     });
   }
@@ -924,7 +921,7 @@ export default class Bot {
         : null;
       const plyIsDone = !!this.game.position.plyIsDone;
       if (!tps || plyID == null) return;
-      const followsMainline = this.isLineEndPosition(plyID, plyIsDone);
+      const followsMainline = this.isLiveFollowPosition(plyID, plyIsDone);
       this.setInteractiveLock({ tps, plyID, plyIsDone, followsMainline });
     } else {
       this.clearInteractiveLock();
@@ -942,21 +939,6 @@ export default class Bot {
     if (!ply || ply.tpsAfter !== this.state.lockedTPS) return true;
     const ids = this.getLockedLinePlyIDs();
     return !ids || !ids.includes(plyID);
-  }
-
-  // A branch can be renamed under the lock: its ply is the same, so the
-  // lock goes on following it under its new name
-  adoptLockedBranch() {
-    const plies = this.game.ptn && this.game.ptn.allPlies;
-    const plyID = this.state.lockedPlyID;
-    const ply = plies && plyID != null ? plies[plyID] : null;
-    if (
-      ply &&
-      ply.tpsAfter === this.state.lockedTPS &&
-      (ply.branch || "") !== (this.state.lockedBranch || "")
-    ) {
-      this.setState({ lockedBranch: ply.branch || "" });
-    }
   }
 
   // Queue every ply of the lock's line after the last one already queued
@@ -1255,7 +1237,6 @@ export default class Bot {
       lockedPlyID: null,
       lockedPlyIsDone: false,
       lockedFollowsMainline: false,
-      lockedBranch: "",
       lockedQueue: [],
     });
   }
@@ -1525,7 +1506,6 @@ export default class Bot {
         lockedPlyID: null,
         lockedPlyIsDone: false,
         lockedFollowsMainline: false,
-        lockedBranch: "",
         lockedQueue: [],
       });
       if (lock) {
@@ -1570,26 +1550,26 @@ export default class Bot {
           // Position watcher will trigger analysis on the new game
         }
       );
-      // Advance the lock when the line it follows is extended: the main
-      // line or a branch, in any game. On a live PlayTak game the main line
-      // ends at the server-synced count: spectator/speculative plies past it
-      // must not advance the lock, as they'll be demoted to a branch once
-      // the actual player moves.
+      // Advance the lock when the main line of a live game is extended by
+      // its players. The main line ends at the server-synced count:
+      // spectator/speculative plies past it must not advance the lock, as
+      // they'll be demoted to a branch once the actual player moves. Once
+      // the game is no longer live, only moves already queued are visited.
       //
-      // Keyed on each line's last ply's ID and position: a takeback followed
-      // by a different move can reuse the same ply ID.
+      // Keyed on the last synced ply's ID and position: a PlayTak takeback
+      // followed by a different move can reuse the same ply ID.
       this.unwatchMainline = store.watch(
-        (state) =>
-          getLineTipsKey(
-            state.game.ptn && state.game.ptn.allPlies,
-            state.game.config
-          ),
+        (state) => {
+          const plies = state.game.ptn && state.game.ptn.allPlies;
+          const ids = getSyncedMainlinePlyIDs(plies, state.game.config);
+          if (!ids || !ids.length) return null;
+          const id = ids[ids.length - 1];
+          const ply = plies[id];
+          return `${id}:${ply ? ply.tpsAfter : ""}`;
+        },
         (newKey, oldKey) => {
           if (newKey === oldKey || newKey == null) return;
-          if (!this.state.lockedTPS || !this.state.lockedFollowsMainline) {
-            return;
-          }
-          this.adoptLockedBranch();
+          if (!this.enforcesLiveMinimum) return;
           const ids = this.getLockedLinePlyIDs();
           // Its line is gone: nothing left to follow
           if (!ids || !ids.length) return;
