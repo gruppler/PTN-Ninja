@@ -497,17 +497,37 @@ test.describe("the toolbar", () => {
       .toEqual([true, false, false, false, false]);
   });
 
-  test("the picker offers the theme's five colors", async ({ page }) => {
+  test("the picker offers the theme's distinct colors, then green and red", async ({
+    page,
+  }) => {
     await toggleMode(page, "h");
     await page.locator(".highlighter .q-btn:has(.mdi-pencil)").click();
     const offered = page.locator(".color-picker .oklch-palette button");
-    await expect(offered).toHaveCount(5);
+    // Classic's players, primary, secondary, accent and a piece detail;
+    // the rest look like one of those
+    await expect(offered).toHaveCount(8);
     const labels = await offered.evaluateAll((buttons) =>
       buttons.map((b) => b.getAttribute("aria-label").toLowerCase())
     );
-    expect(await rgb(page, labels)).toEqual(
-      await rgb(page, await themeColors(page))
+    const shownColors = await rgb(page, labels);
+    const [player1, player2, primary, positive, negative] = await rgb(
+      page,
+      await themeColors(page)
     );
+    const [secondary] = await rgb(
+      page,
+      await page.evaluate(() => [
+        window.app.$store.state.ui.theme.colors.secondary,
+      ])
+    );
+    expect(shownColors.slice(0, 4)).toEqual([
+      player1,
+      player2,
+      primary,
+      secondary,
+    ]);
+    expect(shownColors.slice(-2)).toEqual([positive, negative]);
+    expect(new Set(shownColors).size).toBe(shownColors.length);
   });
 
   test("a color chosen in the picker goes first, and the oldest goes", async ({

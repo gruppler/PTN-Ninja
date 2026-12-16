@@ -20,7 +20,7 @@
 
     <ColorPicker
       v-model="pickerColor"
-      :palette="themeColors"
+      :palette="pickerColors"
       icon="edit"
       stretch
       @before-hide="pickerClosed"
@@ -94,6 +94,7 @@ import { isModalRoute } from "../../utils/seamlessDialogs";
 import {
   addRecentAnnotationColor,
   isSameColor,
+  pickerAnnotationColors,
   recentAnnotationColors,
   themeAnnotationColors,
 } from "../../utils/annotations";
@@ -169,9 +170,13 @@ export default {
         this.selectedColor = color;
       },
     },
-    // The theme colors the picker offers, and the swatches start with
+    // The theme colors the swatches start with
     themeColors() {
       return themeAnnotationColors(this.$store.state.ui.theme.colors);
+    },
+    // The distinct theme colors the picker offers
+    pickerColors() {
+      return pickerAnnotationColors(this.$store.state.ui.theme.colors);
     },
     recentColors() {
       return recentAnnotationColors(

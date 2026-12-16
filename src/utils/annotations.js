@@ -1,6 +1,7 @@
 import { colors, Platform } from "quasar";
 import { coordToXY, xyToCoord } from "./boardTransform";
 import { isDark, isDarkDark } from "../themes";
+import { opaque, toOklch } from "./oklch";
 import {
   RECENT_ANNOTATION_COLORS,
   seedRecentAnnotationColors,
@@ -84,6 +85,67 @@ export function themeAnnotationColors(themeColors) {
     colors.getBrand("positive"),
     colors.getBrand("negative"),
   ]);
+}
+
+// The theme colors worth drawing with, in the order the picker offers them:
+// the players' and the interface's own, then the pieces' details and the
+// rings. Backgrounds, text and the board are left out: they're what an
+// annotation is drawn over.
+const PICKER_COLOR_KEYS = [
+  "player1",
+  "player2",
+  "primary",
+  "secondary",
+  "accent",
+  "player1border",
+  "player2border",
+  "player1capborder",
+  "player2capborder",
+  "player1special",
+  "player2special",
+  "ring1",
+  "ring2",
+  "ring3",
+  "ring4",
+];
+// How many the picker's row holds
+export const PICKER_ANNOTATION_COLORS = 12;
+// Two colors closer than this in OKLab look alike, and only the first is
+// offered
+const DISTINCT_OKLAB = 0.06;
+
+const toOklab = (color) => {
+  const { l, c, h } = toOklch(opaque(toHexColor(color)));
+  const rad = (h * Math.PI) / 180;
+  return [l, c * Math.cos(rad), c * Math.sin(rad)];
+};
+
+const looksAlike = (a, b) => {
+  const [l1, a1, b1] = toOklab(a);
+  const [l2, a2, b2] = toOklab(b);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2) < DISTINCT_OKLAB;
+};
+
+const distinctColors = (list, kept = []) =>
+  list
+    .filter(Boolean)
+    .map((color) => opaque(toHexColor(color)))
+    .reduce(
+      (kept, color) =>
+        kept.some((other) => looksAlike(other, color))
+          ? kept
+          : kept.concat(color),
+      kept
+    );
+
+// The theme colors the picker offers: each one that doesn't look like one
+// before it, then the app's green and red unless one of those looks the same
+export function pickerAnnotationColors(themeColors) {
+  const brand = [colors.getBrand("positive"), colors.getBrand("negative")];
+  const theme = distinctColors(
+    PICKER_COLOR_KEYS.map((key) => themeColors[key])
+  ).slice(0, PICKER_ANNOTATION_COLORS - brand.length);
+  return distinctColors(brand, theme);
 }
 
 export function recentAnnotationColors(stored, themeColors) {
