@@ -34,7 +34,9 @@ Name the file after the change or its branch, e.g. `engine-drag-reorder.json`:
   work needs, with the same fields as `src/changelog.json`.
   - `type`: `added`, `changed`, `fixed` or `removed`.
   - `description`: the change in plain language, not code. No raw double
-    quotes: use 'single' or “curly” quotes.
+    quotes: use 'single' or “curly” quotes. What's New shows inline
+    Markdown: `code` for an option or message name, `**bold**`, `*italic*`.
+    No links, headings or lists.
   - **Keep it short**: one sentence, about 20 words, saying what people will
     notice. Leave out how it works and why it changed, name an area only when
     the sentence needs it ('Opening Explorer: …'), and give one example at
