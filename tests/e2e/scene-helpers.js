@@ -114,6 +114,7 @@ async function resetView3D(page) {
       "board3DZoom",
       "board3DRotation",
       "board3DTurntable",
+      "board3DGrabFarSide",
       "boardTransform",
       "perspective",
       "animateBoard",

@@ -351,6 +351,17 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "always",
   }),
+  // Whether a drag on the far side of the tilted board (above its axis on
+  // screen) turns it the other way, the side grabbed following the pointer
+  ui("board3DGrabFarSide", {
+    label: "Grab Far Side",
+    keywords: ["drag", "invert", "reverse", "rotate", "turn", "turntable"],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
+    disabledHint: "settings.requiresTiltedView",
+    sync: "always",
+  }),
   ui("board3DZoom", {
     label: "Zoom",
     control: "slider",

@@ -3399,9 +3399,12 @@ export default {
     // the near edge's way from above the axis, where the board has a far
     // side, a turntable always, a tilt once tilted at all (from straight
     // above a tilt's sideways drag tilts the board to the side, and turns
-    // it not at all)
+    // it not at all). Only with Grab Far Side on: off, every drag turns the
+    // board as one below the axis does.
     turnSignAt(start) {
-      const farSide = this.dragTurntable || this.shownTilt()[1] > 0;
+      const farSide =
+        this.$store.state.ui.board3DGrabFarSide &&
+        (this.dragTurntable || this.shownTilt()[1] > 0);
       return farSide && start ? turnSign(start, this.turnAxis(), true) : 1;
     },
     // The tilt as shown: in 2.5D, no more than its limit

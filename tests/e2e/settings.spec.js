@@ -213,6 +213,7 @@ test.describe("settings registry", () => {
     expect(result.ids).toEqual([
       "ui:board3D",
       "ui:board3DRotation",
+      "ui:board3DGrabFarSide",
       "ui:board3DZoom",
       "ui:perspective",
       "ui:board3DBuried",

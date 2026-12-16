@@ -478,6 +478,31 @@ test("a drag on the far side turns the board the other way, and never reverses m
   }
 });
 
+test("with Grab Far Side off, a drag on the far side turns the board as one on the near side does", async ({
+  page,
+}) => {
+  await setUI(page, "board3DGrabFarSide", false);
+  for (const view of VIEWS) {
+    await enter(page, view);
+    const sideways = async (coord) => {
+      await home(page);
+      const before = turnOf(view, await state(page));
+      const at = await squareAt(page, coord);
+      await mouseDrag(page, at, [
+        [12, 0],
+        [42, 0],
+      ]);
+      await atRest(page);
+      return sidewaysBy(view, before[0], turnOf(view, await state(page))[0]);
+    };
+    const nearTurn = await sideways("c2");
+    const farTurn = await sideways("d5");
+    expect(Math.abs(nearTurn), view).toBeGreaterThan(0);
+    expect(farTurn, view).toBeCloseTo(nearTurn, 9);
+    await home(page);
+  }
+});
+
 test("low over the table, a small drag on the far side turns the board no faster than anywhere", async ({
   page,
 }) => {

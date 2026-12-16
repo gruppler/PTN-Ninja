@@ -57,6 +57,9 @@ const defaultState = {
   // The turntable's view: [azimuth, elevation] in degrees, the elevation
   // from straight above (the default tilt's)
   board3DTurntable: [0, 19.5],
+  // Whether a drag begun above the tilted board's axis turns it the other
+  // way, as the far edge of a turntable turned by hand would go
+  board3DGrabFarSide: true,
   board3DZoom: 1,
   board25D: false,
   boardEvalBar: true,

@@ -8,6 +8,10 @@
     {
       "type": "changed",
       "description": "The 3D board is now called 2.5D, and is chosen with a new Board View setting."
+    },
+    {
+      "type": "added",
+      "description": "Drag the 2.5D or 3D board to turn it; a drag on its far side turns it the other way, unless Grab Far Side is off."
     }
   ]
 }

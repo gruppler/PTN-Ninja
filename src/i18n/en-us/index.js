@@ -156,6 +156,7 @@ export default {
   "Game Notifications": "Game Notifications",
   "Game x closed": 'Closed "{game}"',
   Generate: "Generate",
+  "Grab Far Side": "Grab Far Side",
   "Haptic Nav Controls": "Haptic Navigation Controls",
   Harmony: "Harmony",
   Height: "Height",
