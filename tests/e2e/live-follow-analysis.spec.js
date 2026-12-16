@@ -360,9 +360,7 @@ test.describe("Live-follow analysis", () => {
     expect(s.lockedPlyID).toBe(s.lastID);
   });
 
-  test("lock on a finished game queues new moves the same way", async ({
-    page,
-  }) => {
+  test("lock on a finished game stays where it is", async ({ page }) => {
     await page.evaluate(() =>
       window.app.$store.commit("game/MARK_PLAYTAK_ENDED")
     );
@@ -371,32 +369,65 @@ test.describe("Live-follow analysis", () => {
     await page.evaluate(() =>
       window.app.$store.dispatch("game/APPEND_PLY", "e1")
     );
-    let s = await lockState(page);
+    const s = await page.evaluate(() => ({
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      follows: window.__bot.state.lockedFollowsMainline,
+      queue: [...window.__bot.state.lockedQueue],
+      ids: window.app.$game.plies.map((p) => p.id),
+    }));
+    expect(s.follows).toBe(false);
     expect(s.lockedPlyID).toBe(s.ids[7]);
-    expect(s.queue).toEqual([s.lastID]);
-    await reportNodes(page, 1000);
-    s = await lockState(page);
-    expect(s.lockedPlyID).toBe(s.lastID);
     expect(s.queue).toEqual([]);
+  });
+
+  test("lock at the end of a game that isn't live stays where it is", async ({
+    page,
+  }) => {
+    await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn: `[Size "6"]
+[Opening "swap"]
+
+1. a1 f6
+2. b1 f5
+`,
+        name: "Offline Lock Test",
+      });
+    });
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name === "Offline Lock Test"
+    );
+    await setUpBot(page);
+    await lockFrontier(page);
+    await reportNodes(page, 1000);
+    const lockedID = await page.evaluate(() => window.__bot.state.lockedPlyID);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/APPEND_PLY", "c1")
+    );
+    await reportNodes(page, 1000);
+    const s = await page.evaluate(() => ({
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      follows: window.__bot.state.lockedFollowsMainline,
+      queue: [...window.__bot.state.lockedQueue],
+      plies: window.app.$game.plies.length,
+    }));
+    expect(s).toEqual({
+      lockedPlyID: lockedID,
+      follows: false,
+      queue: [],
+      plies: 5,
+    });
   });
 
   test("a lock lets go once its line ends the game", async ({ page }) => {
     // Black holds d5, e5 and f5: three more make a road along rank 5
-    await page.evaluate(() =>
-      window.app.$store.commit("game/MARK_PLAYTAK_ENDED")
-    );
     for (const ply of ["a2", "c5", "b2", "b5", "e1"]) {
-      await page.evaluate(
-        (ply) => window.app.$store.dispatch("game/APPEND_PLY", ply),
-        ply
-      );
+      await appendLive(page, ply);
     }
     await lockFrontier(page);
     await reportNodes(page, 100);
     // The move that completes the road
-    await page.evaluate(() =>
-      window.app.$store.dispatch("game/APPEND_PLY", "a5")
-    );
+    await appendLive(page, "a5");
     const result = await page.evaluate(() => {
       const plies = window.app.$game.plies;
       const last = plies[plies.length - 1];
@@ -424,9 +455,7 @@ test.describe("Live-follow analysis", () => {
     expect(after.started).toBe(started + 1);
   });
 
-  test("lock on the end of a branch follows that branch, and only it", async ({
-    page,
-  }) => {
+  test("lock on the end of a branch stays where it is", async ({ page }) => {
     await page.evaluate(async () => {
       await window.app.$store.dispatch("game/ADD_GAME", {
         ptn: `[Size "6"]
@@ -456,7 +485,6 @@ test.describe("Live-follow analysis", () => {
           follows: s.lockedFollowsMainline,
           queue: [...s.lockedQueue],
           branchIDs: own.map((p) => p.id),
-          mainIDs: plies.filter((p) => !p.branch).map((p) => p.id),
         };
       });
     // Lock on the last move of the branch
@@ -471,36 +499,18 @@ test.describe("Live-follow analysis", () => {
       bot.toggleInteractiveLock(true);
     });
     let s = await branch();
-    expect(s.follows).toBe(true);
+    expect(s.follows).toBe(false);
     expect(s.lockedPlyID).toBe(s.branchIDs[1]);
-    await reportNodes(page, 100);
+    await reportNodes(page, 1000);
 
-    // A move on the branch waits for the minimum, then is followed
+    // A move on the branch leaves the lock where it is
     await page.evaluate(() =>
       window.app.$store.dispatch("game/INSERT_PLY", "c3")
     );
+    await reportNodes(page, 1000);
     s = await branch();
     expect(s.branchIDs.length).toBe(3);
     expect(s.lockedPlyID).toBe(s.branchIDs[1]);
-    expect(s.queue).toEqual([s.branchIDs[2]]);
-    await reportNodes(page, 1000);
-    s = await branch();
-    expect(s.lockedPlyID).toBe(s.branchIDs[2]);
-    expect(s.queue).toEqual([]);
-
-    // A move on the main line is not this lock's to follow
-    await page.evaluate(async () => {
-      const store = window.app.$store;
-      const main = window.app.$game.plies.filter((p) => !p.branch);
-      await store.dispatch("game/GO_TO_PLY", {
-        plyID: main[main.length - 1].id,
-        isDone: true,
-      });
-      await store.dispatch("game/INSERT_PLY", "d1");
-    });
-    s = await branch();
-    expect(s.mainIDs.length).toBe(7);
-    expect(s.lockedPlyID).toBe(s.branchIDs[2]);
     expect(s.queue).toEqual([]);
   });
 
