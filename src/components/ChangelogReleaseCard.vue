@@ -24,16 +24,18 @@
       </q-item-section>
     </q-item>
 
-    <q-item v-for="(change, index) in release.changes" :key="index">
+    <q-item
+      v-for="(change, index) in release.changes"
+      :key="index"
+      class="changelog-change"
+    >
       <q-item-section avatar style="min-width: 36px">
         <q-icon :name="typeMeta(change).icon" size="20px">
           <tooltip>{{ $t(typeMeta(change).label) }}</tooltip>
         </q-icon>
       </q-item-section>
       <q-item-section>
-        <q-item-label class="changelog-change-text">
-          {{ change.description }}
-        </q-item-label>
+        <q-item-label class="changelog-change-text" v-html="describe(change)" />
       </q-item-section>
     </q-item>
   </q-list>
@@ -42,6 +44,7 @@
 <script>
 import { CHANGE_TYPES } from "../utils/changelog";
 import { format } from "date-fns";
+import inlineMarkdown from "../utils/inlineMarkdown";
 
 const FALLBACK_TYPE = { label: "Changed", icon: "edit", color: "grey" };
 
@@ -62,6 +65,11 @@ export default {
     },
   },
   methods: {
+    // Its description, with inline Markdown: code, bold, italic and the
+    // like, but no links
+    describe(change) {
+      return inlineMarkdown(change.description, { links: false });
+    },
     typeMeta(change) {
       return CHANGE_TYPES[change.type] || FALLBACK_TYPE;
     },
@@ -79,5 +87,18 @@ export default {
 }
 .changelog-change-text {
   user-select: text;
+  // (its HTML is v-html's, which scoped styles reach only through v-deep)
+  ::v-deep code {
+    background: rgba(127, 127, 127, 0.2);
+    border-radius: 3px;
+    padding: 0.1em 0.3em;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+  }
+}
+// A change that wraps stands apart from the next
+.changelog-change {
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 </style>

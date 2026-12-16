@@ -1,5 +1,6 @@
 // Lightweight inline markdown renderer for user notes.
 // Supports: **bold**, *italic*, __underline__, ~~strikethrough~~, `code`, [links](url)
+// With { links: false } (the changelog's), a link stays as written.
 
 function escapeHtml(str) {
   return str
@@ -9,7 +10,7 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-export default function inlineMarkdown(text) {
+export default function inlineMarkdown(text, { links = true } = {}) {
   if (!text) return "";
 
   let html = escapeHtml(text);
@@ -30,10 +31,12 @@ export default function inlineMarkdown(text) {
   html = html.replace(/~~(.+?)~~/g, "<del>$1</del>");
 
   // [text](url)
-  html = html.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener">$1</a>'
-  );
+  if (links) {
+    html = html.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener">$1</a>'
+    );
+  }
 
   // Newlines
   html = html.replace(/\n/g, "<br>");
