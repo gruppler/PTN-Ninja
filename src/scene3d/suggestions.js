@@ -119,6 +119,8 @@ const TUBE_STEPS = 16;
 const TUBE_SIDES = 10;
 // How many of its first steps are cut at the base of the head it leaves
 const CUT_STEPS = 4;
+// The rings, pole to pole, of the ball where two arcs meet
+const BALL_STEPS = 6;
 // How far behind the head it leaves its hull lies along those steps, as a
 // share of the hull's radius, so that the head hides it there by a margin:
 // the head lies through the line's middle, and a hull of TUBE_SIDES sides
@@ -946,6 +948,44 @@ export function createSuggestions(parent, invalidate = () => {}) {
           z: arrow.head.tip.z - arrow.head.base.z,
         },
       };
+      // A ball about `centre`, its rings across `axis` as the tube's are
+      const ball = (data, centre, axis, radius, point) => {
+        const up = {
+          x: axis.y * side.z - axis.z * side.y,
+          y: axis.z * side.x - axis.x * side.z,
+          z: axis.x * side.y - axis.y * side.x,
+        };
+        const rings = [];
+        for (let i = 0; i <= BALL_STEPS; i++) {
+          const angle = (i / BALL_STEPS) * Math.PI;
+          const out = -Math.cos(angle) * radius;
+          const wide = Math.sin(angle) * radius;
+          const ring = [];
+          for (let j = 0; j <= TUBE_SIDES; j++) {
+            const turn = (j / TUBE_SIDES) * Math.PI * 2;
+            const c = Math.cos(turn) * wide;
+            const u = Math.sin(turn) * wide;
+            ring.push({
+              x: centre.x + axis.x * out + side.x * c + up.x * u,
+              y: centre.y + axis.y * out + side.y * c + up.y * u,
+              z: centre.z + axis.z * out + side.z * c + up.z * u,
+            });
+          }
+          rings.push(ring);
+        }
+        for (let i = 0; i < BALL_STEPS; i++) {
+          const here = rings[i];
+          const next = rings[i + 1];
+          for (let j = 0; j < TUBE_SIDES; j++) {
+            point(here[j]);
+            point(here[j + 1]);
+            point(next[j]);
+            point(here[j + 1]);
+            point(next[j + 1]);
+            point(next[j]);
+          }
+        }
+      };
       const tube = (data, radius, beyond, color, border = false) => {
         const stop = (p) =>
           vertex(
@@ -989,8 +1029,14 @@ export function createSuggestions(parent, invalidate = () => {}) {
             const t = i / TUBE_STEPS;
             const along = arcTangent(arc, t);
             const middle = arcAt(arc, t);
-            // (its ends `beyond` where the arc's are)
-            const out = i === 0 ? -beyond : i === TUBE_STEPS ? beyond : 0;
+            // (its two ends `beyond` where the arcs' are; where two arcs
+            // meet, a ball joins them instead)
+            const out =
+              i === 0 && n === 0
+                ? -beyond
+                : i === TUBE_STEPS && n === final
+                ? beyond
+                : 0;
             const centre = {
               x: middle.x + along.x * out,
               y: middle.y + along.y * out,
@@ -1037,14 +1083,24 @@ export function createSuggestions(parent, invalidate = () => {}) {
           const first = rings[0];
           const last = rings[TUBE_STEPS];
           for (let j = 0; j < TUBE_SIDES; j++) {
-            point = leaves && n === 0 ? cut : free;
-            point(first.centre);
-            point(first.ring[j + 1]);
-            point(first.ring[j]);
-            point = border && n === final ? stop : free;
-            point(last.centre);
-            point(last.ring[j]);
-            point(last.ring[j + 1]);
+            if (n === 0) {
+              point = leaves ? cut : free;
+              point(first.centre);
+              point(first.ring[j + 1]);
+              point(first.ring[j]);
+            }
+            if (n === final) {
+              point = border ? stop : free;
+              point(last.centre);
+              point(last.ring[j]);
+              point(last.ring[j + 1]);
+            }
+          }
+          // Where it meets the next arc, a ball as wide as the tube, so that
+          // the two turn as one line: their ends would else cross there,
+          // and the hull's show through the line
+          if (n < final) {
+            ball(data, arcAt(arc, 1), arcTangent(arc, 1), radius, free);
           }
         });
       };
