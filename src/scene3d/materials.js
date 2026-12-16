@@ -213,8 +213,8 @@ const RIM_FRAGMENT = /* glsl */ `
     float rimInTop = rimUnder(rimTop, uRimSize.z);
     // On the side, up from its base (a capstone has no Edge: Ring alone)
     rimBand = mix(
-      rimUnder(min(vRimPos.y, rimTop), uRimWidth),
-      rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
+      rimThin(min(vRimPos.y, rimTop), uRimWidth),
+      rimThin(uRimSize.x - length(vRimPos.xz), uRimWidth),
       rimInTop
     );
     // 1 on the top's disc and the base, the faces, 0 on the round wall
@@ -236,7 +236,7 @@ const RIM_FRAGMENT = /* glsl */ `
     // outline in that plane
     float rimE = uRimSize.y - rimA.y;
     float rimD = rimInset(rimA.xz, uRimSize.xx, rimRadius);
-    rimBand = rimUnder(rimE, rimRadius) * rimUnder(rimD, uRimWidth);
+    rimBand = rimUnder(rimE, rimRadius) * rimThin(rimD, uRimWidth);
     // With Edge, the thinner band, no more than a third of a flat's narrow
     // face (between its roundings); and how far the ring's part of the
     // broad faces' rounding reaches down a narrow face, seen face on
@@ -259,7 +259,7 @@ const RIM_FRAGMENT = /* glsl */ `
     // from straight above, it is the ring): it fills the ring's own
     // softening there, where the narrow face shows edge on, and the two
     // meet with no seam
-    rimSide *= mix(rimUnder(rimD, uRimWidth), 1.0, step(rimRadius, rimE));
+    rimSide *= mix(rimThin(rimD, uRimWidth), 1.0, step(rimRadius, rimE));
     rimBand = max(rimBand, rimEdge * rimSide);
     // 1 where the broad faces' color is, 0 where the edge's
     float rimFace = 1.0 - smoothstep(0.5 * rimRadius, rimRadius, rimE);
@@ -773,6 +773,23 @@ export function pieceMaterial({
       // texture lies in its own frame, before the instance's matrix, so it
       // moves and turns with it
       #define MAT_SLOT (rimAmount > 0.5 ? 2 : rimFace > 0.5 ? 0 : 1)
+      // Its numbers (roughness, metalness, sheen, clearcoat) blended as its
+      // colours are, so that a border of another material (a metal one on
+      // wood) has no stepped edge where the slot changes, a pixel at a
+      // time, but only over the middle of that edge: light answers these
+      // far more than it does a colour, and a border's faint tail would
+      // tint the face beside it; and where the border's look differs from
+      // the slot beside it, its pattern and relief faded out at the edge
+      // between them, where the slot changes (1 inside either, 0 at their
+      // edge)
+      #define MAT_B_OF mix( \
+        mix(uMatB[1], uMatB[0], smoothstep(0.3, 0.7, rimFace)), \
+        uMatB[2], smoothstep(0.3, 0.7, rimAmount))
+      #define MAT_SLOT_BESIDE (rimFace > 0.5 ? 0 : 1)
+      #define MAT_TEX_WEIGHT ( \
+        all(equal(uMatA[MAT_SLOT_BESIDE], uMatA[2])) \
+          && all(equal(uMatC[MAT_SLOT_BESIDE], uMatC[2])) \
+          ? 1.0 : abs(2.0 * rimAmount - 1.0))
       #define MAT_POS vRimPos
       #define MAT_NORMAL vMatNormal`
     );

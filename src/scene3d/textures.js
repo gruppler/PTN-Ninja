@@ -1298,6 +1298,16 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   #ifdef MAT_SLOT_BLEND
     matB = mix(matB, uMatB[MAT_SLOT_BLEND], uMatBlend);
   #endif
+  // (a piece's numbers blended between its slots, and its pattern faded
+  // where its slot changes to one of another look: MAT_B_OF and
+  // MAT_TEX_WEIGHT, pieceMaterial's)
+  #ifdef MAT_B_OF
+    matB = MAT_B_OF;
+  #endif
+  float texFade = uMatFade;
+  #ifdef MAT_TEX_WEIGHT
+    texFade *= MAT_TEX_WEIGHT;
+  #endif
   int texKind = int(matA.x + 0.5);
   // (wood's Contrast v to its colour variation and its light and dark:
   // woodAmounts)
@@ -1390,7 +1400,22 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     matC.y, \
     texRail.w > 0.0 \
   )
-  Surface tex = TEX_SURFACE(texP);
+  // The surface at the pixel, and with TEX_FINE_BUMP (below), where the
+  // part has a bump, again TEX_BUMP_STEP of a pixel across and down: all
+  // from one call of surfaceAt in a loop, as it is the biggest part of the
+  // shader by far, and each call of it written out again more than doubled
+  // the time the GPU takes to compile it (not where the part is faded to
+  // plain)
+  Surface texS[3];
+  int texN = TEX_FINE_BUMP != 0
+    && matA.w > 0.0 && texKind >= 1 && texKind <= 3 && texFade > 0.0
+    ? 3 : 1;
+  for (int k = 0; k < texN; k++) {
+    texS[k] = TEX_SURFACE(
+      texP + (k == 0 ? vec3(0.0) : TEX_BUMP_STEP * (k == 1 ? texDpx : texDpy))
+    );
+  }
+  Surface tex = texS[0];
   // (how much of stone's veins a pixel spans: from the screen's
   // derivatives, or, with the fine bump, from the heights taken again)
   float texVeinSpan = fwidth(tex.vein);
@@ -1402,12 +1427,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // each way, in each pixel, where the part has a bump
   vec2 texDh = vec2(0.0);
   #if TEX_FINE_BUMP
-    // (not where the part is faded to plain)
-    if (
-      matA.w > 0.0 && texKind >= 1 && texKind <= 3 && uMatFade > 0.0
-    ) {
-      Surface texX = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpx);
-      Surface texY = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpy);
+    if (texN == 3) {
+      Surface texX = texS[1];
+      Surface texY = texS[2];
       texVeinSpan = (abs(texX.vein - tex.vein) + abs(texY.vein - tex.vein))
         / TEX_BUMP_STEP;
       texDh = (vec2(
@@ -1420,10 +1442,10 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   #undef TEX_SURFACE
   // (faded out by uMatFade, to plain at 0; the grain d after wood's
   // sharpening, below, so that it fades in step with the bands)
-  tex.h *= uMatFade;
-  texDh *= uMatFade;
-  tex.r *= uMatFade;
-  tex.v *= uMatFade;
+  tex.h *= texFade;
+  texDh *= texFade;
+  tex.r *= texFade;
+  tex.v *= texFade;
   float texTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
   float texAmount = clamp(min(
     2.0 * matA.y * TEX_CONTRAST[texKind],
@@ -1440,7 +1462,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       tex.d = tanh(woodSharp * tex.d) / tanh(woodSharp);
     }
   }
-  tex.d *= uMatFade;
+  tex.d *= texFade;
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
   // Wood's colour variation (matC.y, its Contrast): the colour moved about
   // itself as well (texVary); at 0, as it was
@@ -1468,7 +1490,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // never applied.
   float texCavity = uCavity + matD.x;
   if (texCavity > 0.0 && texKind >= 1 && texKind <= 3) {
-    float texHMean = uMatFade * (
+    float texHMean = texFade * (
       TEX_CAVITY_MEAN[texKind] + (texKind == 1 ? -0.3 * PROC_VEINS : 0.0)
     );
     diffuseColor.rgb = clamp(
