@@ -3270,8 +3270,10 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
 // without the materials (within PANEL_NEAR of its spot, so not a pile of
 // the reserve), the same pixels with them. (One spot, 0.1 squares across,
 // reads a pattern's local light or dark: Stone at Pattern 1 moves it by up
-// to 9 levels, either way.)
-const PANEL_NEAR = 16;
+// to 9 levels, either way.) PANEL_NEAR is tight enough to leave out the
+// reserve piles' soft shade on the panel too, which reads up to 9 levels
+// darker than the open panel and once pulled the mean off 2D by as much.
+const PANEL_NEAR = 4;
 // Every built-in theme with materials of its own
 const THEMES_WITH_MATERIALS = [
   "aaron",
