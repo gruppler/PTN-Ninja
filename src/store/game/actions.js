@@ -1126,6 +1126,7 @@ export const ADD_PLAYTAK_GAMES = async function (
 
   const results = await Promise.all(
     targetIDs.map(async (id) => {
+      if (ongoing && metaForID(id)) return { id };
       try {
         const game = await dispatch("FETCH_PLAYTAK_GAME", {
           id,

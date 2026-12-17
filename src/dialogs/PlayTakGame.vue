@@ -4,7 +4,7 @@
     :value="model"
     width="800px"
     content-class="non-selectable playtak-game-dialog"
-    @show="init"
+    @before-show="init"
     @hide="hide"
     no-backdrop-dismiss
     no-route-dismiss
@@ -781,9 +781,12 @@ export default {
       this.gameID = "";
       this.selectedGameIDs = [];
       this.pendingPastGamesReload = false;
+      this.fetchOngoingGames();
+      this.startAutoRefresh();
+
       try {
         const text = await this.$store.dispatch("ui/PASTE");
-        if (this.validateGameID(text)) {
+        if (!this.gameID && this.validateGameID(text)) {
           const parsedIDs = this.parseGameIDs(text);
           this.selectedGameIDs = parsedIDs;
           this.gameID = this.formatGameIDs(parsedIDs);
@@ -791,9 +794,6 @@ export default {
       } catch (error) {
         console.error(error);
       }
-
-      this.fetchOngoingGames();
-      this.startAutoRefresh();
     },
   },
 };
