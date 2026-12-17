@@ -1055,7 +1055,38 @@ export function createScene(
     if (now > given) given = now;
     return now;
   };
-  const holdClock = () => {
+  // The latest landing on the clock after `from` that the clock, at `at`,
+  // may not be set back past, or null: one no later than SOUNDED_MARGIN on
+  // from `at`, its sound, timed on the audio thread, heard as it came or too
+  // near to move, the piece seen landed with it; but not a waiting move's,
+  // its sounds waiting with it, unheard
+  const landingSince = (from, at) => {
+    const sounded = at + SOUNDED_MARGIN * timeScale;
+    const waiting = new Set(waitingMove ? waitingMove.motions : []);
+    let latest = null;
+    motions.forEach((motion) => {
+      if (
+        (motion.kind !== "arc" && motion.kind !== "drop") ||
+        !(motion.to && motion.to.square) ||
+        waiting.has(motion)
+      ) {
+        return;
+      }
+      const lands = motion.start + motion.delay + motion.duration;
+      if (
+        lands <= sounded &&
+        lands > from &&
+        (latest === null || lands > latest)
+      ) {
+        latest = lands;
+      }
+    });
+    return latest;
+  };
+  // The clock stands still; with `landed`, as a move begins, never back past
+  // a landing since the picture (landingSince): a piece that landed unseen
+  // sets off from its landing, not from where it was last drawn
+  const holdClock = (landed = false) => {
     if (clockHeldAt !== null) return;
     const at = clockNow();
     // (a frame on from the picture, as the frames are drawn now, though
@@ -1066,6 +1097,8 @@ export function createScene(
       drawnClock === null
         ? at
         : Math.max(Math.min(given, at), drawnClock + frameStep() * timeScale);
+    const landing = landed ? landingSince(clockBase, at) : null;
+    if (landing !== null) clockBase = Math.min(landing, at);
     clockBack = timeScale > 0 ? (at - clockBase) / timeScale : 0;
     counts.clockSetBack += Math.max(0, clockBack) * 1000;
     clockHeldAt = performance.now();
@@ -1134,25 +1167,9 @@ export function createScene(
       // (never back past what was read)
       (at - given) / timeScale
     );
-    // (nor past a landing in the stall: its sound, timed on the audio
-    // thread, was heard as it came, or is too near to move; the piece is
-    // seen landed with it)
-    const sounded = at + SOUNDED_MARGIN * timeScale;
-    // (but a waiting move's: its sounds wait with it, unheard)
-    const waiting = new Set(waitingMove ? waitingMove.motions : []);
-    motions.forEach((motion) => {
-      if (
-        (motion.kind !== "arc" && motion.kind !== "drop") ||
-        !(motion.to && motion.to.square) ||
-        waiting.has(motion)
-      ) {
-        return;
-      }
-      const lands = motion.start + motion.delay + motion.duration;
-      if (lands <= sounded && lands > at - late * timeScale) {
-        late = (at - lands) / timeScale;
-      }
-    });
+    // (nor past a landing in the stall)
+    const landing = landingSince(at - late * timeScale, at);
+    if (landing !== null) late = (at - landing) / timeScale;
     if (!(late > 0)) return;
     clockStart += late * 1000;
     counts.clockHeld += late * 1000;
@@ -5232,12 +5249,14 @@ export function createScene(
     // frozen with it). While a piece is in flight, the clock stands still
     // from here until a frame is drawn, and the landings ahead with it, as
     // for an edit: what flies steps on from where it was drawn, and the
-    // move given starts from there.
+    // move given starts from there; but never back past a landing since the
+    // picture, as a stall's catchUp: a piece that landed unseen in the
+    // meantime stays landed, and the move given starts it from its landing.
     givingPieces() {
       if (disposed || lost || paused || moving === 0) {
         return;
       }
-      holdClock();
+      holdClock(true);
       invalidate();
     },
 
