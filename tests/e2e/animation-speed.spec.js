@@ -223,12 +223,14 @@ test.describe("on the 2D board", () => {
   });
 
   // A spread: its first drop lands with the piece's slide, the next a gap
-  // later; both as long again at half the speed, half as long at twice it
+  // later; both half as long at twice the speed, and slowed, each sound as
+  // long after its piece looks landed as at 1× (boot/sound.js
+  // landingStretch)
   for (const [speed, duration, sounds] of [
     [1, "0.3s", [0.3, 0.39]],
     [2, "0.15s", [0.15, 0.195]],
-    [0.5, "0.6s", [0.6, 0.78]],
-    [0.25, "1.2s", [1.2, 1.56]],
+    [0.5, "0.6s", [0.579, 0.753]],
+    [0.25, "1.2s", [1.137, 1.478]],
   ]) {
     test(`at ${speed}× a piece slides in ${duration} and lands with its sound`, async ({
       page,

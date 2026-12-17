@@ -5133,15 +5133,17 @@ test("slow motion doubles a move's landings and its sounds' delays", async ({
       heard: ["0.30", "0.39"],
       landings: ["0.30", "0.39"],
     });
+    // (slowed, each sound comes as long after its piece looks landed as at
+    // 1×: boot/sound.js landingStretch)
     await slow(true);
     expect(await spread()).toEqual({
-      heard: ["0.60", "0.78"],
+      heard: ["0.58", "0.76"],
       landings: ["0.60", "0.78"],
     });
     // A test's time scale, set back to 1, leaves it on
     await timeScale(page, 1);
     expect(await spread()).toEqual({
-      heard: ["0.60", "0.78"],
+      heard: ["0.58", "0.76"],
       landings: ["0.60", "0.78"],
     });
     // Not in 2.5D, where no scene shows: its CSS transitions are as ever
@@ -5225,11 +5227,13 @@ test.describe("Animation Speed", () => {
     await atRest(page);
     return result;
   };
-  const expectTimes = (times, expected) => {
+  // (`heard`, where slowed, each sound as long after its piece looks landed
+  // as at 1×, not at the landing's end: boot/sound.js landingStretch)
+  const expectTimes = (times, expected, heard = expected) => {
     expect(times.heard).toHaveLength(expected.length);
     expect(times.landings).toHaveLength(expected.length);
     expected.forEach((t, i) => {
-      expect(times.heard[i]).toBeCloseTo(t, 9);
+      expect(times.heard[i]).toBeCloseTo(heard[i], 9);
       expect(times.landings[i]).toBeCloseTo(t, 9);
     });
   };
@@ -5242,10 +5246,10 @@ test.describe("Animation Speed", () => {
     await setUI(page, "animationSpeed", 2);
     expectTimes(await spread(page), [0.15, 0.195]);
     await setUI(page, "animationSpeed", 0.5);
-    expectTimes(await spread(page), [0.6, 0.78]);
+    expectTimes(await spread(page), [0.6, 0.78], [0.585, 0.7605]);
     // Times the developer's slow motion
     await slow(page, true);
-    expectTimes(await spread(page), [1.2, 1.56]);
+    expectTimes(await spread(page), [1.2, 1.56], [1.155, 1.5015]);
     await setUI(page, "animationSpeed", 2);
     expectTimes(await spread(page), [0.3, 0.39]);
     await slow(page, false);

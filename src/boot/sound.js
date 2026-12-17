@@ -30,9 +30,27 @@ export const PIECE_TRANSITION = 0.3;
 // Seconds between the landings of one move's pieces
 export const DROP_GAP = 0.09;
 
+// How far through its motion a piece looks landed. Every view moves pieces
+// on $transition-easing, which comes to rest gently, and a piece's sound
+// plays at its motion's end. A 3D piece is down (within 0.01 of its resting
+// height) 0.94 to 0.96 of the way through, as measured at 1× and 0.25×; a
+// 2D or 2.5D one within 2 pixels of its square 0.93 of the way through,
+// measured alike. At 1× its sound is that little after;
+// slowed, the creep between stretches with it.
+const LOOKS_LANDED_3D = 0.95;
+const LOOKS_LANDED_2D = 0.93;
+
 // How many times as long the pieces' sounds wait for their landings, on
-// every view: the 3D board's slow motion over Animation Speed
-const stretchOf = (state) => soundFactor() / animationSpeedOf(state.ui);
+// every view: the 3D board's slow motion over Animation Speed. Slowed, a
+// sound comes as long after the piece looks landed as it does at 1×, not
+// that many times as long; sped up, at the motion's end, as at 1×.
+const landingStretch = (rate, inScene) => {
+  if (!(rate < 1)) return 1 / rate;
+  const landed = inScene ? LOOKS_LANDED_3D : LOOKS_LANDED_2D;
+  return (landed + (1 - landed) * rate) / rate;
+};
+const stretchOf = (state) =>
+  landingStretch(animationSpeedOf(state.ui) / soundFactor(), sceneShown());
 
 // The alpha of a theme colour, 1 if it has none
 const alphaOf = (color) => {
