@@ -163,19 +163,43 @@ export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 // A box-shaped piece is two-toned: its broad faces are `color`, its narrow
 // faces `edge`, blended across the outer half of the rounding between them,
 // where the border lies when it is drawn; the border is `rim`.
+//
+// The shader draws these edges itself, once a pixel, so multisampling,
+// which smooths only outlines, never reaches them. On an opaque piece the
+// border fades straight across RIM_SOFT pixels up to its edge: over one
+// pixel, and eased (smoothstep), a long, nearly level edge of a metal
+// border (Atelune's gold) showed as stairs, its one blended pixel a row
+// lighter or darker than both sides as it hopped from row to row. A
+// see-through piece's border keeps the one eased pixel: wider, it hides
+// more of the far side seen through the piece, and changes more at once
+// as the piece moves.
+const RIM_SOFT = 1.5;
 const RIM_HEAD = /* glsl */ `
-  // 1 below edge, 0 past it, over a pixel
+  // 1 on an opaque piece, 0 on a see-through one (setPieceColors)
+  float rimWide() {
+    return step(1.0, min(min(uFaceAlpha, uEdgeAlpha), uRimAlpha));
+  }
+  // A fade at t, 0 at its far end and 1 at its near one: straight on an
+  // opaque piece, eased on a see-through one
+  float rimFade(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return mix(t * t * (3.0 - 2.0 * t), t, rimWide());
+  }
+  // How many units of d a fade spans: RIM_SOFT pixels, or one
+  float rimSoft(float d) {
+    return max(mix(1.0, ${RIM_SOFT.toFixed(2)}, rimWide()) * fwidth(d), 1e-5);
+  }
+  // 1 below edge, 0 past it, fading across the rimSoft before it
   float rimUnder(float d, float edge) {
-    float soft = max(fwidth(d), 1e-5);
-    return 1.0 - smoothstep(edge - soft, edge, d);
+    return rimFade((edge - d) / rimSoft(d));
   }
   // 1 below 0, and a band from 0 to width: as rimUnder, but no thinner
-  // than a pixel, and as much fainter as it is thinner than one
+  // than its fade, and as much fainter as it is thinner than that
   float rimThin(float d, float width) {
-    float soft = max(fwidth(d), 1e-5);
+    float soft = rimSoft(d);
     float wide = max(width, soft);
     float cover = min(width / soft, 1.0);
-    return (1.0 - smoothstep(wide - soft, wide, d))
+    return rimFade((wide - d) / soft)
       * mix(1.0, cover, smoothstep(-soft, 0.0, d));
   }
   // How far p (made positive) is inward from the outline of a rounded
