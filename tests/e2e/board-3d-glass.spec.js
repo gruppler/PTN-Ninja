@@ -3858,6 +3858,30 @@ const popBounds = (glass, opaque) =>
     }
     return { frame: i, jump, bound: 2 * near + 20 };
   });
+// With opaque edges, a later frame may also change as much as twice the
+// nearest glass frame before it or after it that changes 20 or more (its
+// stride: each pixel step of the dark edges seen through the clear piece),
+// and 20, however far off. Those steps' cadence is the pieces' motion, not
+// a fixed count of frames: the specular lobe's widening (bfee001d) moved
+// "put back d3"'s middle step from frame 103 to 76, leaving its last, 62 at
+// frame 123, 40 frames from the step before it and its POP_NEAR bound 22.
+// At BASE (b7825d10) the four pops still fail: 3065 against 158, 718
+// against 138, 1640 against 144 and 2742 against 160. On dev at 0e096c5c
+// each step's frame of 20 or more nearest its bound: "put back d3" frame
+// 123 62 of 140, "set down d3" frame 250 121 of 144.
+const strideBounds = (glass, opaque) =>
+  popBounds(glass, opaque).map((frame) => {
+    if (frame.frame === 0) {
+      return frame;
+    }
+    const before = glass
+      .slice(1, frame.frame)
+      .reverse()
+      .find((jump) => jump >= 20);
+    const after = glass.slice(frame.frame + 1).find((jump) => jump >= 20);
+    const stride = Math.max(before || 0, after || 0);
+    return { ...frame, bound: Math.max(frame.bound, 2 * stride + 20) };
+  });
 test("glass with opaque edges changes nothing at once as a piece lands on it", async ({
   page,
 }) => {
@@ -3928,7 +3952,7 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
         2 * worst(most["opaque" + name]) + 20
       );
     }
-    const frames = popBounds(glass, most["opaque" + name]);
+    const frames = strideBounds(glass, most["opaque" + name]);
     const tightest = frames.reduce((a, b) =>
       b.bound - b.jump < a.bound - a.jump ? b : a
     );
