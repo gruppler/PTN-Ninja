@@ -745,7 +745,13 @@ const getPlaytakPlayerRating = async (playerName) => {
     `${PLAYTAK_API_BASE_URL}/ratings/${encodeURIComponent(name)}`
   )
     .then(async (response) => {
-      if (!response || !response.ok) {
+      // PlayTak's API allows each address so many requests a minute, shared
+      // with the games history. A player asked about over that limit has a
+      // rating all the same, so it's asked for again next time.
+      if (!response || response.status === 429) {
+        return null;
+      }
+      if (!response.ok) {
         return 0;
       }
 
@@ -753,8 +759,11 @@ const getPlaytakPlayerRating = async (playerName) => {
       const rating = parseInteger(data && data.rating, 0);
       return rating > 0 ? rating : 0;
     })
-    .catch(() => 0)
+    .catch(() => null)
     .then((rating) => {
+      if (rating === null) {
+        return 0;
+      }
       playtakRatingsCache.set(name, rating);
       return rating;
     })
@@ -764,6 +773,43 @@ const getPlaytakPlayerRating = async (playerName) => {
 
   playtakRatingsInFlight.set(name, request);
   return request;
+};
+
+const toSortedPlaytakGames = (session) =>
+  Array.from(session.games.values()).sort((a, b) => b.id - a.id);
+
+const resolvePlaytakGameListWaiters = (session) => {
+  const waiters = session.listWaiters;
+  session.listWaiters = [];
+  waiters.forEach((waiter) => waiter());
+};
+
+// Keep a follow connection's copy of the game list. Returns whether `line`
+// was about the list.
+const trackPlaytakGameList = (session, line) => {
+  if (line.startsWith("GameList Add ")) {
+    const game = parsePlaytakGameListAddLine(line);
+    if (game && game.id) {
+      session.games.set(game.id, game);
+    }
+    return true;
+  }
+  if (line.startsWith("GameList Remove ")) {
+    const id = parsePlaytakGameListRemoveLine(line);
+    if (id) {
+      session.games.delete(id);
+    }
+    return true;
+  }
+  // The whole list comes after the welcome, then the count online
+  if (line.startsWith("Online ")) {
+    if (session.loggedIn && !session.hasReceivedGameList) {
+      session.hasReceivedGameList = true;
+      resolvePlaytakGameListWaiters(session);
+    }
+    return true;
+  }
+  return false;
 };
 
 const enrichOngoingGamesWithRatings = async (games) => {
@@ -1346,6 +1392,12 @@ export const followPlaytakGame = ({
       lastClockedPlyID: null,
       lastClockedMs: 0,
       pendingClock: null,
+      // PlayTak sends the game list to every connection it has logged in,
+      // this one included; the list of ongoing games is read from it while
+      // this game is followed (see fetchPlaytakOngoingGames).
+      games: new Map(),
+      hasReceivedGameList: false,
+      listWaiters: [],
     };
 
     playtakFollowSession = session;
@@ -1759,6 +1811,10 @@ export const followPlaytakGame = ({
         return;
       }
 
+      if (trackPlaytakGameList(session, line)) {
+        return;
+      }
+
       const gameMsg = line.match(/^Game#(\d+)\s+(.*)$/);
       if (!gameMsg || parseInteger(gameMsg[1], 0) !== session.id) {
         return;
@@ -1952,6 +2008,8 @@ export const followPlaytakGame = ({
       if (socket?.readyState === WebSocket.OPEN) {
         session.socket = socket;
         session.loggedIn = true;
+        session.games = new Map(ongoing.games);
+        session.hasReceivedGameList = true;
         ongoing.socket = null;
         stopPlaytakOngoingGamesSession();
       } else {
@@ -2019,6 +2077,7 @@ export const followPlaytakGame = ({
         playtakFollowSession = null;
         setPlaytakConnectionState("follow", false);
       }
+      resolvePlaytakGameListWaiters(session);
 
       if (session.isStopping) {
         return;
@@ -2047,8 +2106,33 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     return Promise.resolve([]);
   }
 
-  const toSortedGames = (session) =>
-    Array.from(session.games.values()).sort((a, b) => b.id - a.id);
+  // PlayTak lets a guest be logged in on one connection at a time: logging
+  // in again disconnects the other. While a game is followed, its connection
+  // already gets the game list, so the list is read from there.
+  const follow = playtakFollowSession;
+  if (
+    follow &&
+    !follow.isStopping &&
+    follow.socket &&
+    follow.socket.readyState <= WebSocket.OPEN
+  ) {
+    if (follow.hasReceivedGameList) {
+      return enrichOngoingGamesWithRatings(toSortedPlaytakGames(follow));
+    }
+    return new Promise((resolve) => {
+      const waiter = () => {
+        clearTimeout(timeout);
+        resolve(enrichOngoingGamesWithRatings(toSortedPlaytakGames(follow)));
+      };
+      const timeout = setTimeout(() => {
+        follow.listWaiters = follow.listWaiters.filter((w) => w !== waiter);
+        waiter();
+      }, timeoutMs);
+      follow.listWaiters.push(waiter);
+    });
+  }
+
+  const toSortedGames = toSortedPlaytakGames;
 
   const createOngoingSession = () => ({
     socket: null,
@@ -2132,6 +2216,7 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     session.isStopping = false;
     session.retriedGuestToken = false;
     session.greeted = false;
+    session.loggedIn = false;
     session.hasReceivedGameList = false;
     session.games.clear();
 
@@ -2196,9 +2281,18 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
               return;
             }
 
+            if (line.startsWith("Welcome ")) {
+              session.loggedIn = true;
+              return;
+            }
+
             // PlayTak sends the whole game list on login, then the count
-            // of players online: the list is all here once that comes
-            if (line.startsWith("Online ")) session.hasReceivedGameList = true;
+            // of players online: the list is all here once that comes. A
+            // count can come before the welcome too, when logging in has
+            // just logged this guest out of another connection.
+            if (line.startsWith("Online ") && session.loggedIn) {
+              session.hasReceivedGameList = true;
+            }
 
             if (line.startsWith("GameList Add ")) {
               const game = parsePlaytakGameListAddLine(line);
