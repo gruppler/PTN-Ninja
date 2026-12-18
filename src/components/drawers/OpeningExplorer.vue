@@ -30,6 +30,9 @@
         <q-item-section class="fg-inherit" side>
           <q-btn
             @click.stop="toggleDBSettings"
+            @contextmenu.stop.prevent="
+              $openSettings('analysis', 'openingDatabase')
+            "
             icon="settings"
             :color="showDBSettings ? 'primary' : ''"
             dense
@@ -69,6 +72,7 @@
           <!-- Messages with placeholders behind them -->
           <template
             v-if="
+              dbError ||
               !databases ||
               !databases.length ||
               noMatchingDatabase ||
@@ -83,11 +87,25 @@
               static
             />
             <q-item
-              v-if="!databases"
-              class="flex-center text-center text-grey-1 bg-negative absolute-center full-width"
+              v-if="dbError || !databases"
+              class="opening-db-error text-grey-1 bg-negative absolute-center full-width"
               dark
             >
-              {{ $t("analysis.database.error") }}
+              <q-item-section avatar>
+                <q-icon name="error" />
+              </q-item-section>
+              <q-item-section>{{ dbError }}</q-item-section>
+              <q-item-section side>
+                <q-btn
+                  @click="retry"
+                  :label="$t('Retry')"
+                  :loading="loadingDBMoves"
+                  text-color="grey-1"
+                  flat
+                  dense
+                  no-caps
+                />
+              </q-item-section>
             </q-item>
             <q-item
               v-else-if="!databases.length"
@@ -175,6 +193,9 @@
         <q-item-section class="fg-inherit" side>
           <q-btn
             @click.stop="toggleTopGamesSettings"
+            @contextmenu.stop.prevent="
+              $openSettings('analysis', 'openingDatabase')
+            "
             icon="settings"
             :color="showTopGamesSettings ? 'primary' : ''"
             dense
@@ -240,6 +261,7 @@
           <!-- Messages with placeholders behind them -->
           <template
             v-if="
+              dbError ||
               !databases ||
               !databases.length ||
               noMatchingDatabase ||
@@ -253,11 +275,25 @@
               static
             />
             <q-item
-              v-if="!databases"
-              class="flex-center text-center text-grey-1 bg-negative absolute-center full-width"
+              v-if="dbError || !databases"
+              class="opening-db-error text-grey-1 bg-negative absolute-center full-width"
               dark
             >
-              {{ $t("analysis.database.error") }}
+              <q-item-section avatar>
+                <q-icon name="error" />
+              </q-item-section>
+              <q-item-section>{{ dbError }}</q-item-section>
+              <q-item-section side>
+                <q-btn
+                  @click="retry"
+                  :label="$t('Retry')"
+                  :loading="loadingDBMoves"
+                  text-color="grey-1"
+                  flat
+                  dense
+                  no-caps
+                />
+              </q-item-section>
             </q-item>
             <q-item
               v-else-if="!databases.length"
@@ -327,14 +363,16 @@ import AnalysisItem from "../analysis/AnalysisItem";
 import AnalysisItemPlaceholder from "../analysis/AnalysisItemPlaceholder";
 import DatabaseGame from "../analysis/DatabaseGame";
 import DatabaseGamePlaceholder from "../analysis/DatabaseGamePlaceholder";
-import Ply, { pliesEqual } from "../../Game/PTN/Ply";
+import Ply, { pliesEqual, setOriginHeights } from "../../Game/PTN/Ply";
 import { deepFreeze, timestampToDate } from "../../utilities";
 import { isArray, omit } from "lodash";
 import hashObject from "object-hash";
 
 import { OPENING_DB_API } from "../../constants";
+import { checkResponse, describeFetchError } from "../../utils/fetchError";
 const openingsEndpoint = `${OPENING_DB_API}/opening`;
-const databasesEndpoint = `${OPENING_DB_API}/databases`;
+// Without `openings=all` the server lists the standard-opening databases only
+const databasesEndpoint = `${OPENING_DB_API}/databases?openings=all`;
 
 export default {
   name: "OpeningExplorer",
@@ -357,9 +395,11 @@ export default {
       dbGames: [],
       /**
        * List of available databases that can be queried by their index
-       * @type { {include_bot_games: bool, min_rating: number, size: number}[]? }
+       * @type { {include_bot_games: bool, min_rating: number, size: number, opening?: string}[]? }
        */
       databases: [],
+      // What went wrong reaching the database, shown in place of results
+      dbError: null,
       dbSettings: { ...this.$store.state.analysis.dbSettings },
       dbSettingsHash: this.hashDBSettings(
         this.$store.state.analysis.dbSettings
@@ -411,9 +451,19 @@ export default {
       return this.dbPositions[this.tps] || null;
     },
     /**
-     * Select the ID of the database to use for the current board size and search filters
+     * The opening whose databases hold games like the current one. Each
+     * opening the server knows has databases of its own, because its games
+     * begin differently; every other opening starts like a standard game.
+     */
+    dbOpening() {
+      return this.game.config.openingDoubleBlackStack
+        ? "double black stack"
+        : "swap";
+    },
+    /**
+     * Select the ID of the database to use for the current board size, opening and search filters
      * @returns The ID of the best matching DB, `null` if there isn't any.
-     * board-size and include-bot-games are hard filters, min-rating is soft.
+     * board-size, opening and include-bot-games are hard filters, min-rating is soft.
      */
     databaseIdToQuery() {
       if (!this.databases || !this.databases.length) {
@@ -421,7 +471,9 @@ export default {
       }
 
       const dbsOfCorrectSize = this.databases.filter(
-        ({ size }) => size == this.game.config.size
+        ({ size, opening }) =>
+          size == this.game.config.size &&
+          (opening || "swap") === this.dbOpening
       );
       const dbsMatchingBotFilter = dbsOfCorrectSize.filter(
         ({ include_bot_games }) =>
@@ -506,8 +558,15 @@ export default {
         this.dbGamesExpanded = true;
       }
     },
+    // The opening is part of the hash: positions are cached by TPS, and the
+    // empty board is the same TPS in every opening. Read from the store
+    // because data() calls this before the computed properties exist.
     hashDBSettings(settings) {
-      return hashObject(omit(settings, "maxSuggestedMoves"));
+      const hashed = omit(settings, "maxSuggestedMoves");
+      if (this.$store.state.game.config.openingDoubleBlackStack) {
+        hashed.opening = "double black stack";
+      }
+      return hashObject(hashed);
     },
 
     // Rebuild the store's openingPositions map from the component's local
@@ -561,11 +620,12 @@ export default {
         // Load databases
         if (!this.databases.length) {
           try {
-            const response = await fetch(databasesEndpoint);
+            const response = checkResponse(await fetch(databasesEndpoint));
             this.databases = await response.json();
+            this.dbError = null;
           } catch (error) {
             this.databases = null;
-            this.notifyError(error);
+            this.setDBError(error);
           }
         }
       }
@@ -664,14 +724,13 @@ export default {
             body: JSON.stringify(settings),
           }
         );
-        if (!response.ok) {
-          return this.notifyError("HTTP-Error: " + response.status);
-        }
+        checkResponse(response);
         const data = await response.json();
 
         const dbMoves = deepFreeze(
           data.moves.map((move, id) => {
             let ply = new Ply(move.ptn, { id: null, player, color });
+            setOriginHeights([ply], tps);
             let wins1 = move.white;
             let wins2 = move.black;
             let draws = move.draw;
@@ -716,10 +775,30 @@ export default {
           ...(this.dbPositions[tps] || {}),
           [this.dbSettingsHash]: { dbMoves, dbGames, settings: data.settings },
         });
+        this.dbError = null;
       } catch (error) {
-        this.notifyError(error);
+        this.setDBError(error);
       } finally {
         this.loadingDBMoves = false;
+      }
+    },
+    setDBError(error) {
+      console.error("Opening database:", error);
+      this.dbError = describeFetchError(
+        this.$i18n,
+        this.$t("analysis.database.source"),
+        error
+      );
+    },
+    // Try again: the database list if it never loaded, then the position
+    async retry() {
+      this.dbError = null;
+      if (!this.databases) {
+        this.databases = [];
+      }
+      await this.init();
+      if (!this.dbError && this.shouldLoadData) {
+        this.queryDBPosition();
       }
     },
   },
@@ -874,6 +953,12 @@ export default {
     "$store.state.ui.analysisSections.dbGames"(value) {
       if (this.dbGamesExpanded !== value) {
         this.dbGamesExpanded = value;
+      }
+    },
+    dbOpening() {
+      this.dbSettingsHash = this.hashDBSettings(this.dbSettings);
+      if (!this.isOffline) {
+        this.queryDBPosition();
       }
     },
     dbSettings: {

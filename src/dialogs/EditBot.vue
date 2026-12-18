@@ -1,5 +1,10 @@
 <template>
-  <large-dialog ref="dialog" :value="Boolean(bot)" v-bind="$attrs">
+  <large-dialog
+    ref="dialog"
+    :value="Boolean(bot)"
+    :no-backdrop-dismiss="hasChanges"
+    v-bind="$attrs"
+  >
     <template v-slot:header>
       <dialog-header
         icon="engine"
@@ -185,9 +190,9 @@
 
         <q-separator />
         <!-- Formatting -->
-        <!-- Engines that report WDL already give a win share, so there is
-             nothing to normalize -->
-        <template v-if="!botMeta.reportsWdl">
+        <!-- Engines that report WDL already give a win share, and the Tinuë
+             Solver gives a verdict, so there is nothing to normalize -->
+        <template v-if="!botMeta.reportsWdl && !botMeta.hideNormalization">
           <q-item tag="label" clickable v-ripple>
             <q-item-section side>
               <q-toggle v-model="buffer.meta.normalizeEvaluation" />
@@ -302,6 +307,8 @@ export default {
   data() {
     return {
       buffer: null,
+      // The form as reset() filled it, to tell whether it has been changed
+      pristine: null,
       error: "",
       allSizes: [3, 4, 5, 6, 7, 8],
       limitTypes: [],
@@ -351,6 +358,11 @@ export default {
         this.botID !== "tei"
       );
     },
+    hasChanges() {
+      return (
+        Boolean(this.pristine) && !isEqual(this.formState(), this.pristine)
+      );
+    },
     allLimitTypes() {
       return [
         { label: this.$t("analysis.Depth"), value: "depth" },
@@ -366,6 +378,14 @@ export default {
     },
     close() {
       this.$refs.dialog.hide();
+    },
+    formState() {
+      return {
+        buffer: this.buffer,
+        limitTypes: this.limitTypes,
+        sizes: this.sizes,
+        options: this.options,
+      };
     },
     copyKomi(size) {
       size = size.toString();
@@ -514,6 +534,7 @@ export default {
       });
 
       this.buffer = buffer;
+      this.pristine = cloneDeep(this.formState());
     },
     async submit() {
       // Validate

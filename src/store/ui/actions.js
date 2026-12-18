@@ -17,7 +17,8 @@ import {
   notifyWarning,
   notifyHint,
 } from "../../utilities";
-import { THEMES } from "../../themes";
+import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
+import { storedUI } from "../../utils/materials";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
@@ -119,7 +120,7 @@ function processThumbnailQueue() {
   });
 }
 
-export const SET_THEME = ({ state, getters, commit }, theme) => {
+export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
   if (isString(theme)) {
     theme = getters.theme(theme);
   }
@@ -128,7 +129,10 @@ export const SET_THEME = ({ state, getters, commit }, theme) => {
   }
   if (!state.embed) {
     try {
-      LocalStorage.set("theme", theme);
+      LocalStorage.set("theme", storedUI("theme", theme));
+      if (theme.id) {
+        LocalStorage.set("themeID", theme.id);
+      }
     } catch (error) {
       if (error.code === 22) {
         error = "localstorageFull";
@@ -137,6 +141,32 @@ export const SET_THEME = ({ state, getters, commit }, theme) => {
     }
   }
   commit("SET_THEME", theme);
+  // Keep themeID naming the theme on the board, however it was set (the
+  // themeID setting, SET_UI theme, or an embed's &theme= URL param)
+  if (theme.id && theme.id !== state.themeID) {
+    commit("SET_UI", ["themeID", theme.id]);
+  }
+  // A theme chosen with the theme or materials editor open (the board's
+  // menu, Import Theme, the editors' own choice or Save): what closing them
+  // puts back from now on, and what they change from here. (Their previews
+  // commit the mutation, not this.)
+  if (rootState.themeEditor && rootState.themeEditor.editors.length) {
+    commit("themeEditor/SET_INITIAL_THEME", state.theme, { root: true });
+    commit("themeEditor/RESTART_SESSIONS", state.theme, { root: true });
+  }
+};
+
+// Adds theme code to the saved themes, under a name that isn't taken, and
+// returns the new theme. Throws an Error if the code isn't a theme.
+export const IMPORT_THEME = ({ state, getters, dispatch }, json) => {
+  const theme = parseImportedTheme(json, getters.themes);
+  // Saved without the PTN colours left to be picked, so they keep up with
+  // how they're picked, as the theme editor saves them
+  dispatch("SET_UI", [
+    "themes",
+    [stripAutoPtnColors(theme), ...cloneDeep(state.themes)],
+  ]);
+  return theme;
 };
 
 export const SET_UI = (
@@ -146,7 +176,7 @@ export const SET_UI = (
   if (key in state.defaults) {
     if (!state.embed) {
       try {
-        LocalStorage.set(key, value);
+        LocalStorage.set(key, storedUI(key, value));
       } catch (error) {
         if (error.code === 22) {
           error = "localstorageFull";
@@ -193,11 +223,15 @@ export const TOGGLE_ANALYSIS_VISUALIZATIONS = ({
     rootState.analysis && rootState.analysis.showEvalMarks;
   const isOn =
     state.showAnalysisBoard || state.showEval || analysisShowEvalMarks;
-  const newValue = !isOn;
-  dispatch("SET_UI", ["showAnalysisBoard", newValue]);
-  dispatch("SET_UI", ["showEval", newValue]);
+  dispatch("SET_ANALYSIS_VISUALIZATIONS", !isOn);
+};
+
+// Turn all of the analysis overlays on or off together
+export const SET_ANALYSIS_VISUALIZATIONS = ({ dispatch, rootState }, value) => {
+  dispatch("SET_UI", ["showAnalysisBoard", value]);
+  dispatch("SET_UI", ["showEval", value]);
   if (rootState.analysis) {
-    dispatch("analysis/SET", ["showEvalMarks", newValue], { root: true });
+    dispatch("analysis/SET", ["showEvalMarks", value], { root: true });
   }
 };
 
@@ -454,7 +488,6 @@ const THUMBNAIL_CONFIG = Object.freeze({
   imageSize: "xs",
   axisLabels: false,
   turnIndicator: false,
-  highlightSquares: true,
   unplayedPieces: false,
   padding: false,
   bgAlpha: 0,
@@ -470,6 +503,10 @@ export const GET_THUMBNAIL = ({ commit, state }, rawOptions) => {
       theme: state.theme,
       showRoads: state.showRoads,
       stackCounts: state.stackCounts,
+      // The last move highlighted as on the board: its squares, its
+      // pieces, both or neither
+      hlSquares: Boolean(state.highlightSquares),
+      hlPieces: Boolean(state.highlightPieces),
       hideFlatWinHighlights: !state.flatWinHighlights,
       transform: state.boardTransform,
       ...THUMBNAIL_CONFIG,

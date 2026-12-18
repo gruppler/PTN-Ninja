@@ -3,6 +3,7 @@ import { Loading } from "quasar";
 import Game from "../../Game";
 import { pliesEqual } from "../../Game/PTN/Ply";
 import Tag from "../../Game/PTN/Tag";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 
 const PLAYTAK_WS_HOST = process.env.PLAYTAK_BETA
   ? "beta.playtak.com"
@@ -848,7 +849,7 @@ const getPlaytakMainlinePlies = (game) => {
     return [];
   }
 
-  return game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+  return getMainlinePlies(game.plies);
 };
 
 const isPlaytakMainlineEnded = (game) => {
@@ -996,16 +997,16 @@ export const mergeEndedPlaytakGame = async (dispatch, id, finalGame) => {
 // Record the remaining clock for the player who just moved.
 // After a move it's the opponent's turn, so the mover's clock is frozen; its
 // post-increment value is therefore the high-water mark across the Time
-// messages received while their ply is the last mainline ply. Tracking the max
-// (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier pre-increment
-// reading and ignores a coarser Time value arriving after a finer Timems one,
-// without depending on message ordering. removePlyComments drops the note on
-// undo, and the ply-id change handles re-recording the next move cleanly.
+// messages received while their ply is the last synced mainline ply. Tracking
+// the max (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier
+// pre-increment reading and ignores a coarser Time value arriving after a
+// finer Timems one, without depending on message ordering. removePlyComments
+// drops the note on undo, and the ply-id change handles re-recording the next
+// move cleanly.
 //
 // Callers must only invoke this when no move is mid-flight — see
-// recordOrDeferPlaytakClock. The ply this attributes to is whichever one is
-// currently last in the mainline, which is only the mover's ply once
-// APPEND_PLY has resolved.
+// recordOrDeferPlaytakClock. The ply this attributes to is the last synced
+// mainline ply, which is only the mover's ply once APPEND_PLY has resolved.
 const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!session.gameReady || !isCurrentGamePlaytakID(session.id)) {
     return;
@@ -1014,8 +1015,10 @@ const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!game) {
     return;
   }
-  const mainline = getPlaytakMainlinePlies(game);
-  const lastPly = mainline.length ? mainline[mainline.length - 1] : null;
+  // The move just played: the last synced one, which a spectator's own moves
+  // past the live position may follow on the main line
+  const synced = getPlaytakSyncedMainlineCount(game);
+  const lastPly = synced ? getPlaytakMainlinePlies(game)[synced - 1] : null;
   if (!lastPly) {
     return;
   }
@@ -1875,9 +1878,10 @@ export const followPlaytakGame = ({
       ) {
         session.lastTimerTurn = session.lastTimerTurn === 1 ? 2 : 1;
         dispatch("SET_GAME_TIMER_TURN", session.lastTimerTurn);
-        // The undone ply (and its clock note) is removed; reset clock tracking
-        // so the next move records cleanly against the new last ply. Any
-        // deferred reading described the ply being removed, so drop it too.
+        // The undone ply is removed, or, with the spectator's moves after it,
+        // kept unplayed; either way its clock note goes. Reset clock tracking
+        // so the next move records cleanly against the new last synced ply.
+        // Any deferred reading described the undone ply, so drop it too.
         session.lastClockedPlyID = null;
         session.lastClockedMs = 0;
         session.pendingClock = null;
@@ -1889,9 +1893,7 @@ export const followPlaytakGame = ({
           // The undone ply is the last *synced* main-line ply, which is not
           // the last main-line ply when the user has scratch moves after the
           // live position.
-          const mainline = game.plies.filter(
-            (ply) => ply && !ply.branch && ply.text !== "--"
-          );
+          const mainline = getPlaytakMainlinePlies(game);
           const synced = Math.min(
             Math.max(0, parseInteger(session.syncedMainlineCount, 0)),
             mainline.length
@@ -1910,11 +1912,24 @@ export const followPlaytakGame = ({
               });
             } else {
               // Keep the scratch moves: the undone ply becomes unsynced, and
-              // the next live move displaces it into a branch.
+              // the next live move displaces it into a branch. A board at
+              // the live position stays there: on the undone ply, undone.
+              const board = game.board;
+              const wasAtLive =
+                getLiveFrontierPlace(
+                  mainline,
+                  synced,
+                  board.ply && board.ply.id,
+                  board.plyIsDone
+                ) === "at";
               dispatch("SET_PLAYTAK_LIVE_CONFIG", {
                 playtakID: session.id,
                 syncedMainlineCount: session.syncedMainlineCount,
               });
+              dispatch("REMOVE_PLAYTAK_CLOCK_NOTES", undonePly.id);
+              if (wasAtLive) {
+                dispatch("GO_TO_PLY", { plyID: undonePly.id, isDone: false });
+              }
             }
           }
         }
@@ -2181,6 +2196,8 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
               return;
             }
 
+            // PlayTak sends the whole game list on login, then the count
+            // of players online: the list is all here once that comes
             if (line.startsWith("Online ")) session.hasReceivedGameList = true;
 
             if (line.startsWith("GameList Add ")) {

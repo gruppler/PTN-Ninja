@@ -1,0 +1,13 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "The theme editor now sits beside the board, so you can see and play on the board while you edit, and it asks before discarding unsaved changes."
+    },
+    {
+      "type": "fixed",
+      "description": "Sliders in dialogs now take the arrow keys instead of stepping through the game."
+    }
+  ]
+}

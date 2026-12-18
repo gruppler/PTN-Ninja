@@ -1,0 +1,13 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Dialogs can now be moved around the screen by dragging the header."
+    },
+    {
+      "type": "added",
+      "description": "All dialogs can be maximized using a new button in the header."
+    }
+  ]
+}

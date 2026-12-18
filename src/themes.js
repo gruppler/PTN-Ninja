@@ -1,12 +1,33 @@
+import Vue from "vue";
 import { colors } from "quasar";
 import {
   defaultsDeep,
   forEach,
   isObject,
   isFunction,
+  isPlainObject,
+  kebabCase,
   omit,
   pick,
 } from "lodash";
+import {
+  minimizeThemeMaterials,
+  normalizeMaterialSet,
+} from "./utils/materials";
+import { COLOR_FALLBACKS, pieceColor } from "./utils/pieceColors";
+
+import {
+  PTN_COLOR_KEYS,
+  autoPtnColors,
+  cleanHarmonies,
+  cleanSectionHarmonies,
+  harmonizeColor,
+  harmonyBase,
+  harmonyHues,
+  pickPtnColors,
+  withoutAutoPtnColors,
+} from "./utils/ptnColors";
+import { fromOklch, opaque, toOklch } from "./utils/oklch";
 
 export const PRIMARY_COLOR_IDS = [
   "primary",
@@ -26,6 +47,31 @@ export const HIDDEN_COLOR_IDS = [
   "panelClear",
   "panelClearHover",
 ];
+
+export const RING_COLOR_IDS = ["ring1", "ring2", "ring3", "ring4"];
+
+// The theme editor's sections of colours, other than the few the rest follow
+// (PRIMARY_COLOR_IDS), with the colours each shows. Each colour but the text
+// colours and the shadow is left to the theme until it's set: derived from
+// another, or picked; a Wall or Capstone Border follows another colour
+// until it has its own (utils/pieceColors.js).
+export const SECTION_COLOR_KEYS = {
+  interface: ["accent", "panel", "textLight", "textDark", "umbra"],
+  pieces: [1, 2].flatMap((player) =>
+    ["road", "flat", "wall", "special", "border", "capborder"].map(
+      (part) => `player${player}${part}`
+    )
+  ),
+  board: ["board1", "board2", "board3"],
+  rings: RING_COLOR_IDS,
+  ptn: PTN_COLOR_KEYS,
+};
+
+// The section a colour is shown in
+export const colorSection = (key) =>
+  Object.keys(SECTION_COLOR_KEYS).find((section) =>
+    SECTION_COLOR_KEYS[section].includes(key)
+  ) || null;
 
 const LIGHT = 0.6;
 const MED = 0.4;
@@ -137,8 +183,14 @@ export const COMPUTED = {
       player1flatOpaque: (c) => colors.changeAlpha(c, 1),
     },
   },
+  // (a wall's text: its own colour's, else the capstone colour's)
   player1special: {
     player1SpecialDark: isDark,
+    player1WallDark: (c, theme) =>
+      isDark(pieceColor(theme.colors, "player1wall")),
+  },
+  player1wall: {
+    player1WallDark: isDark,
   },
   player2flat: {
     player2FlatDark: isDark,
@@ -146,9 +198,142 @@ export const COMPUTED = {
       player2flatOpaque: (c) => colors.changeAlpha(c, 1),
     },
   },
+  // (a wall's text: its own colour's, else the capstone colour's)
   player2special: {
     player2SpecialDark: isDark,
+    player2WallDark: (c, theme) =>
+      isDark(pieceColor(theme.colors, "player2wall")),
   },
+  player2wall: {
+    player2WallDark: isDark,
+  },
+};
+
+// A colour derived from another. One the theme editor shows also leans
+// towards the colour harmonies its section follows, if there are any
+// (utils/ptnColors.js); the hidden ones are their parents exactly, but for
+// how opaque they are.
+const deriveColor = (theme, fromKey, toKey, toVar) => {
+  const value = COMPUTED[fromKey][toKey][toVar](theme.colors[fromKey], theme);
+  return toKey === "colors" && !HIDDEN_COLOR_IDS.includes(toVar)
+    ? harmonizeColor(theme, value, colorSection(toVar))
+    : value;
+};
+
+// Each derived colour the theme editor shows, with the one it's derived from
+const DERIVED_COLORS = () => {
+  const derived = [];
+  forEach(COMPUTED, (computed, fromKey) => {
+    forEach(computed.colors, (compute, toVar) => {
+      if (!HIDDEN_COLOR_IDS.includes(toVar)) {
+        derived.push({ fromKey, toVar });
+      }
+    });
+  });
+  return derived;
+};
+
+// Derive the colours under `keys` again, for a theme whose harmonies or
+// primary colours have changed; every derived colour, by default
+export const deriveColors = (theme, keys = null) => {
+  DERIVED_COLORS().forEach(({ fromKey, toVar }) => {
+    if (fromKey in theme.colors && (!keys || keys.includes(toVar))) {
+      theme.colors[toVar] = deriveColor(theme, fromKey, "colors", toVar);
+    }
+  });
+  return theme;
+};
+
+// The rings left to the theme: white over a dark theme, black over a light
+// one, each more opaque than the last (or less, over a light one)
+const RING_DEFAULTS = {
+  dark: ["#ffffff44", "#ffffff88", "#ffffffcc", "#ffffffff"],
+  light: ["#000000aa", "#00000077", "#00000044", "#00000011"],
+};
+// How vivid a ring is tinted: enough to read as its hue, over a board, at the
+// rings' opacity
+const RING_CHROMA = 0.08;
+
+// A ring tinted the hue: as light as it was, or, where a screen can't show the
+// hue that vividly that light (as at white or black), as near to it as one
+// can; as opaque as it was. How vivid it comes out is measured, as the gamut
+// check lets through near-black colours with no chroma left.
+const tintRing = (hex, h) => {
+  let { l } = toOklch(opaque(hex));
+  const step = l > 0.5 ? -0.01 : 0.01;
+  let tint = fromOklch({ l, c: RING_CHROMA, h });
+  while (toOklch(tint).c < RING_CHROMA * 0.95 && Math.abs(l - 0.5) > 0.01) {
+    l += step;
+    tint = fromOklch({ l, c: RING_CHROMA, h });
+  }
+  return tint + hex.slice(7);
+};
+
+// The rings left to the theme, by key: without harmonies of the Rings
+// section's own (a theme's harmonies leave them be), the defaults; with them,
+// each tinted the harmonies' hues in turn
+export const autoRingColors = (theme) => {
+  const hues = harmonyHues(theme, "rings");
+  const rings = {};
+  RING_DEFAULTS[theme.isDark ? "dark" : "light"].forEach((hex, index) => {
+    rings[RING_COLOR_IDS[index]] = hues.length
+      ? tintRing(hex, hues[index % hues.length])
+      : hex;
+  });
+  return rings;
+};
+
+// Every colour the theme editor shows that's left to the theme until it's
+// set, by key, as the theme would have it: derived, or picked
+export const autoColors = (theme) => {
+  const auto = {};
+  DERIVED_COLORS().forEach(({ fromKey, toVar }) => {
+    if (fromKey in theme.colors) {
+      auto[toVar] = deriveColor(theme, fromKey, "colors", toVar);
+    }
+  });
+  return { ...auto, ...autoRingColors(theme), ...autoPtnColors(theme) };
+};
+
+const sameColor = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+// The keys of the colours that are as the theme would have them: not set to
+// anything else
+export const autoColorKeys = (theme, auto = autoColors(theme)) => {
+  return Object.keys(auto).filter(
+    (key) => !theme.colors[key] || sameColor(theme.colors[key], auto[key])
+  );
+};
+
+// Whether a ring is one of those the theme draws
+const isDrawnRing = (theme, key) =>
+  !RING_COLOR_IDS.includes(key) || Number(key.slice(4)) <= (theme.rings || 0);
+
+// The keys of a section's colours that are set to something other than what
+// the theme would have. Rings it doesn't draw don't count.
+export const customColorKeys = (theme, section) => {
+  const auto = autoColors(theme);
+  return SECTION_COLOR_KEYS[section].filter(
+    (key) =>
+      key in auto &&
+      theme.colors[key] &&
+      isDrawnRing(theme, key) &&
+      !sameColor(theme.colors[key], auto[key])
+  );
+};
+
+// Set the colours under `keys` to what the theme would have them, for a
+// theme whose colours or harmonies have changed; every one, by default
+export const applyAutoColors = (theme, keys = null) => {
+  const wanted = (key) => !keys || keys.includes(key);
+  deriveColors(theme, keys);
+  const rings = autoRingColors(theme);
+  RING_COLOR_IDS.filter(wanted).forEach(
+    (key) => (theme.colors[key] = rings[key])
+  );
+  // Last, as they're picked for surfaces derived above
+  pickPtnColors(theme, PTN_COLOR_KEYS.filter(wanted));
+  return theme;
 };
 
 export const computeFrom = (
@@ -170,30 +355,113 @@ export const computeFrom = (
             !missingOnly ||
             !(toVar in theme[toKey]))
         ) {
-          theme[toKey][toVar] = computeVar(theme.colors[fromKey], theme);
+          theme[toKey][toVar] = deriveColor(theme, fromKey, toKey, toVar);
         }
       });
+      // Auto colours: a colour that follows one computed here (a Wall, a
+      // Capstone Border) follows it again, so equal to it, as computed the
+      // same way
+      if (!missingOnly && toKey === "colors") {
+        Object.entries(COLOR_FALLBACKS).forEach(([key, source]) => {
+          if (source in compute) {
+            Vue.delete(theme.colors, key);
+          }
+        });
+      }
     }
   });
 };
 
 export const computeMissing = (theme) => {
+  // Only the sections and harmonies there are, one each
+  const harmonies = cleanHarmonies(theme.harmonies);
+  if (harmonies) {
+    theme.harmonies = harmonies;
+  } else {
+    delete theme.harmonies;
+  }
+  // A base for them that's one of the five, and not the default
+  if (harmonyBase(theme) === "primary") {
+    delete theme.harmonyBase;
+  }
+  const sectionHarmonies = cleanSectionHarmonies(theme.sectionHarmonies);
+  if (sectionHarmonies) {
+    theme.sectionHarmonies = sectionHarmonies;
+  } else {
+    delete theme.sectionHarmonies;
+  }
   Object.keys(COMPUTED).forEach((fromKey) => {
     computeFrom(theme, fromKey, true);
+  });
+  // A wall's text always from the colour that paints it now, which may be
+  // another colour's (a copy of a theme carries the flag it had)
+  [1, 2].forEach((n) => {
+    const wall = pieceColor(theme.colors, `player${n}wall`);
+    try {
+      if (wall) {
+        theme[`player${n}WallDark`] = isDark(wall);
+      }
+    } catch (error) {
+      // (not a colour: the flag as it was)
+    }
   });
   defaultsDeep(theme, {
     boardChecker: false,
     fromCenter: false,
     rings: 0,
-    vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
-    colors: {
-      ring1: theme.isDark ? "#ffffff44" : "#000000aa",
-      ring2: theme.isDark ? "#ffffff88" : "#00000077",
-      ring3: theme.isDark ? "#ffffffcc" : "#00000044",
-      ring4: theme.isDark ? "#ffffffff" : "#00000011",
-    },
+    vars: { "piece-border-width": 1, "rings-opacity": 0.25, "ptn-shadow": 0.5 },
+    colors: autoRingColors(theme),
   });
+  // The PTN colours it doesn't set, picked for its surfaces
+  pickPtnColors(theme);
   return theme;
+};
+
+export const MAX_THEME_NAME_LENGTH = 16;
+
+// Reads theme code (JSON) into a complete theme with a name and ID that
+// don't collide with `existing`. Throws an Error on anything that isn't a
+// theme.
+// Theme code's 3D materials repaired, or dropped if they are not a set
+// (every import); returns the theme
+export const normalizeThemeMaterials = (theme) => {
+  if (isPlainObject(theme.materials)) {
+    theme.materials = normalizeMaterialSet(theme.materials);
+  } else {
+    delete theme.materials;
+  }
+  return theme;
+};
+
+export const parseImportedTheme = (json, existing = []) => {
+  let theme;
+  try {
+    theme = JSON.parse(json);
+  } catch (error) {
+    throw new Error("Invalid theme");
+  }
+  if (
+    !isObject(theme) ||
+    typeof theme.name !== "string" ||
+    !theme.name.trim() ||
+    !isObject(theme.colors)
+  ) {
+    throw new Error("Invalid theme");
+  }
+  const ids = existing.map((t) => t.id);
+  const base = theme.name.trim().slice(0, MAX_THEME_NAME_LENGTH);
+  let name = base;
+  let number = 1;
+  while (ids.includes(kebabCase(name))) {
+    number++;
+    const suffix = " " + number;
+    name = base.slice(0, MAX_THEME_NAME_LENGTH - suffix.length) + suffix;
+  }
+  delete theme.isBuiltIn;
+  normalizeThemeMaterials(theme);
+  theme.name = name;
+  theme.id = kebabCase(name);
+  return computeMissing(theme);
 };
 
 export const boardOnly = (theme) => {
@@ -218,13 +486,17 @@ export const boardOnly = (theme) => {
     "player1",
     "player1road",
     "player1flat",
+    "player1wall",
     "player1special",
     "player1border",
+    "player1capborder",
     "player2",
     "player2road",
     "player2flat",
+    "player2wall",
     "player2special",
     "player2border",
+    "player2capborder",
     "ring1",
     "ring2",
     "ring3",
@@ -259,8 +531,21 @@ export const stripHiddenThemeColors = (theme) => {
   };
 };
 
+// Without the PTN colours that would be picked anyway (utils/ptnColors.js)
+export const stripAutoPtnColors = (theme) => {
+  if (!theme.colors || !PTN_COLOR_KEYS.some((key) => key in theme.colors)) {
+    return theme;
+  }
+  return { ...theme, colors: withoutAutoPtnColors(theme.colors, theme) };
+};
+
+// (its 3D materials as written out: minimizeThemeMaterials)
 export const themeForExport = (theme, board = false) => {
-  const sanitized = stripHiddenThemeColors(stripComputedThemeProps(theme));
+  const sanitized = stripAutoPtnColors(
+    stripHiddenThemeColors(
+      stripComputedThemeProps(minimizeThemeMaterials(theme))
+    )
+  );
   return board ? boardOnly(sanitized) : sanitized;
 };
 
@@ -315,6 +600,100 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.42,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
+    // written out in full: every piece Everything's wood, smooth and faint;
+    // a wood board, its Cavity 0.25 as the pieces', whose dark squares are plain; and the panel and frame
+    // plain
+    materials: {
+      all: {
+        texture: "wood",
+        pattern: 0.1,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.15,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0.15,
+        frost: 0,
+        cavity: 0.25,
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "wood",
+        pattern: 0.3,
+        scale: 0.75,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: 0.25,
+        scaleZ: 0.5,
+        cavity: 0.25,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      board2: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      panel: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.6,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#59cce3",
       secondary: "#353947",
@@ -353,6 +732,60 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.47,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: matte stone everywhere, the board and the frame
+    // each in one piece at Scale 1
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.7,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "stone",
+        pattern: 0.5,
+        scale: 1,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 0.5,
+        scale: 1,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#edc695",
       secondary: "#cadede",
@@ -387,6 +820,96 @@ export const THEMES = [
     boardChecker: false,
     vars: {
       "piece-border-width": 1,
+      "rings-opacity": 0.25,
+    },
+    // Its 3D materials (utils/materials.js), Craig's "Aether 2" of
+    // 2026-12-04 (task 47), written out in full: glass pieces (their colours
+    // see-through) frosted by Everything, player 1's flat and capstone
+    // borders painted (opaque, over the glass), the board and the panel
+    // Painted of their own; the players together
+    materials: {
+      all: {
+        texture: "none",
+        frost: 0.25,
+        border: "ring",
+      },
+      players: {
+        1: {
+          flatBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          capBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+        },
+        sync: true,
+      },
+      board: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      panel: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
     },
     colors: {
       primary: "#ffffffcc",
@@ -396,16 +919,16 @@ export const THEMES = [
       panel: "#5c5c5ccc",
       board1: "#000000",
       board2: "#333333",
-      board3: "#00000000",
+      board3: "#000000",
       player1: "#ffffff",
       player1road: "#ffffffcc",
-      player1flat: "#dddddd",
-      player1special: "#e8e8e8",
+      player1flat: "#ddddddcc",
+      player1special: "#e8e8e8cc",
       player1border: "#545454",
       player2: "#333333",
       player2road: "#ffffffcc",
-      player2flat: "#222222",
-      player2special: "#181818",
+      player2flat: "#222222cc",
+      player2special: "#181818cc",
       player2border: "#fcfcfc",
       textLight: "#ffffff",
       textDark: "#000000",
@@ -420,6 +943,60 @@ export const THEMES = [
     vars: {
       "piece-border-width": 2,
       "rings-opacity": 0.5,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: matte stone everywhere, the board and the frame
+    // each in one piece
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
     },
     colors: {
       primary: "#0a9396",
@@ -458,6 +1035,186 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.4,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: player 1's pieces wood and player 2's stone, each
+    // in its texture's own look, with painted borders; a polished stone board
+    // in one piece (at Scale 0.4 since task 70, Craig's of 2026-12-11)
+    materials: {
+      players: {
+        1: {
+          flat: {
+            texture: "wood",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.6,
+            sheen: 0.3,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          flatBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          cap: {
+            texture: "wood",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.6,
+            sheen: 0.3,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          capBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+        },
+        2: {
+          flat: {
+            texture: "stone",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 1,
+            roughness: 0.3,
+            sheen: 0.1,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0.5,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          flatBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          cap: {
+            texture: "stone",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 1,
+            roughness: 0.3,
+            sheen: 0.1,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0.5,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          capBorder: {
+            texture: "none",
+            pattern: 0.5,
+            scale: 0.5,
+            uniqueness: 0.5,
+            roughness: 0.5,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0.5,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+        },
+        sync: false,
+      },
+      board: {
+        texture: "stone",
+        pattern: 0.3,
+        scale: 0.4,
+        uniqueness: 0.5,
+        roughness: 0,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.7,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
     },
     colors: {
       primary: "#baa254",
@@ -538,7 +1295,7 @@ export const THEMES = [
       player1road: "#e055c3",
       player1flat: "#202b59cc",
       player1special: "#e055c3",
-      player1border: "#e055c3cc",
+      player1border: "#e055c3",
       player2: "#50ffe1",
       player2road: "#50ffe1",
       player2flat: "#202b59cc",
@@ -588,8 +1345,65 @@ export const THEMES = [
     id: "discord",
     boardStyle: "grid1",
     boardChecker: false,
+    fromCenter: false,
     rings: 0,
-    vars: { "piece-border-width": 2 },
+    vars: { "piece-border-width": 2, "rings-opacity": 0.25 },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: stone pieces without a border for both players, a
+    // metal board in one piece up the files (which the panel takes), and a
+    // plain frame
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 0.3,
+        uniqueness: 1,
+        roughness: 0.2,
+        sheen: 0.1,
+        clearcoat: 0,
+        bump: 0.15,
+        border: "none",
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "metal",
+        pattern: 0.05,
+        scale: 0,
+        uniqueness: 0.3,
+        roughness: 0.3,
+        sheen: 0,
+        clearcoat: 0.4,
+        bump: 0.05,
+        frost: 0,
+        scaleY: 1,
+        scaleZ: 1,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 90,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.6,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#d1a362",
       secondary: "#313338",
@@ -627,6 +1441,100 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.33,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
+    // written out in full: every piece Everything's wood, smooth and faint;
+    // a wood board, its Cavity 0.25 as the pieces', whose dark squares are plain; and the panel and frame
+    // plain
+    materials: {
+      all: {
+        texture: "wood",
+        pattern: 0.1,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.15,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0.15,
+        frost: 0,
+        cavity: 0.25,
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "wood",
+        pattern: 0.3,
+        scale: 0.75,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: 0.25,
+        scaleZ: 0.5,
+        cavity: 0.25,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      board2: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      panel: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.6,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
     },
     colors: {
       primary: "#42a0b3",
@@ -701,6 +1609,101 @@ export const THEMES = [
       "piece-border-width": 2,
       "rings-opacity": 0.4,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: matte stone everywhere, player 2's pieces at less
+    // Contrast; the board and the frame each in one piece. (Its board and
+    // panel colours are see-through, for blending: never glass)
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.25,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      players: {
+        2: {
+          flat: {
+            texture: "stone",
+            pattern: 0.7,
+            scale: 0.25,
+            uniqueness: 1,
+            roughness: 1,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0.5,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+          cap: {
+            texture: "stone",
+            pattern: 0.7,
+            scale: 0.25,
+            uniqueness: 1,
+            roughness: 1,
+            sheen: 0,
+            clearcoat: 0,
+            bump: 0,
+            frost: 0,
+            scaleY: null,
+            scaleZ: null,
+            cavity: 0.5,
+            layout: "alternating",
+            angle: 0,
+            rings: 0,
+            ringAngle: 0,
+            border: "ring",
+          },
+        },
+        sync: false,
+      },
+      board: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.65,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.65,
+        uniqueness: 0.5,
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#fedcbc",
       secondary: "#330721",
@@ -737,6 +1740,82 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.28,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-01: stone
+    // pieces without a border for both players (his default stone as it was
+    // then), a smooth stone board (Bump 0.2, Contrast 0.5: his of
+    // 2026-12-02), each square its own cut, its dark squares plain, and a
+    // plain frame in one piece with a little sheen; the panel the board's.
+    // Every field that draws it written out, rings and ring angles too, so
+    // that a later default leaves it as it is
+    materials: {
+      all: {
+        texture: "stone",
+        uniqueness: 1,
+        roughness: 0.3,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0.5,
+        border: "none",
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "stone",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.3,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.2,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "each",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      board2: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "each",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0.4,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
     },
     colors: {
       primary: "#dbbd60",
@@ -833,6 +1912,60 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.25,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: plain,
+    // matte pieces with a thin clearcoat, and a polished metal board in one
+    // piece (its Contrast 0: no streaks), its light squares a little
+    // rougher; the panel the board's metal, the frame Everything's
+    materials: {
+      all: {
+        texture: "none",
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0.1,
+        border: "ring",
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "metal",
+        pattern: 0,
+        scale: 0,
+        uniqueness: 0.3,
+        roughness: 0.35,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 90,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      board1: {
+        texture: "metal",
+        pattern: 0,
+        scale: 0,
+        uniqueness: 0.3,
+        roughness: 0.45,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 90,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#800000",
       secondary: "#111111",
@@ -870,6 +2003,57 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.2,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
+    // written out in full: stone everywhere, the board and the frame each in
+    // one piece, the frame polished with a deep relief
+    materials: {
+      all: {
+        texture: "stone",
+        scale: 0.65,
+        bump: 0.1,
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "stone",
+        pattern: 0.4,
+        scale: 0.4,
+        uniqueness: 0.5,
+        roughness: 0.8,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.1,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 0.3,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.8,
+        frost: 0,
+        scaleY: 0.5,
+        scaleZ: 1,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#edcc55",
       secondary: "#50628c",
@@ -902,7 +2086,87 @@ export const THEMES = [
     id: "zen",
     boardStyle: "grid3",
     boardChecker: false,
-    vars: { "piece-border-width": 1 },
+    fromCenter: false,
+    rings: 0,
+    vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: stone
+    // pieces without a border for both players, a wood board in one piece
+    // with its grain up the files, a wood panel, and a smooth stone frame in
+    // one piece (2026-11-30, in place of the metal one); the pieces' stone
+    // at Contrast 0.2, Bump 0.2 and Roughness 0.15, and the frame's at
+    // Contrast 0.25 (Craig, 2026-12-11: task 70)
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 0.2,
+        uniqueness: 1,
+        roughness: 0.15,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0.2,
+        border: "none",
+      },
+      players: {
+        sync: true,
+      },
+      board: {
+        texture: "wood",
+        pattern: 0.1,
+        scale: 0.1,
+        uniqueness: 0.5,
+        roughness: 0.75,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.15,
+        frost: 0,
+        scaleY: 1,
+        scaleZ: 1,
+        cavity: 0,
+        layout: "seamless",
+        angle: 90,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      panel: {
+        texture: "wood",
+        pattern: 0.1,
+        scale: 0,
+        uniqueness: 0.5,
+        roughness: 0.75,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.15,
+        frost: 0,
+        scaleY: 1,
+        scaleZ: 1,
+        cavity: 0,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 0.25,
+        scale: 0.75,
+        uniqueness: 1,
+        roughness: 0.65,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        cavity: 0.5,
+        layout: "seamless",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
     colors: {
       primary: "#6ca130",
       secondary: "#dddddd",

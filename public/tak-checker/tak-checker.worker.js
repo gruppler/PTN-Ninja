@@ -1,4 +1,4 @@
-importScripts("./tiltak_wasm.js");
+importScripts("./tak_checker.js");
 
 const { is_tak } = wasm_bindgen;
 
@@ -14,9 +14,10 @@ self.onmessage = ({ data }) => {
   }
 };
 
-function handleMessage({ tps, size }) {
+function handleMessage({ tps, size, counts }) {
   try {
-    const tak = is_tak(tps, size);
+    // Each player's starting flats and capstones, where the game sets its own
+    const tak = counts ? is_tak(tps, size, ...counts) : is_tak(tps, size);
     self.postMessage({ tak });
   } catch (e) {
     self.postMessage({ error: String(e) });
@@ -25,7 +26,7 @@ function handleMessage({ tps, size }) {
 
 // Object form, not a bare path: wasm-bindgen deprecated positional args
 // to the init function and warns on every load otherwise.
-wasm_bindgen({ module_or_path: "./tiltak_wasm_bg.wasm" }).then(() => {
+wasm_bindgen({ module_or_path: "./tak_checker_bg.wasm" }).then(() => {
   ready = true;
   self.postMessage({ ready: true });
   for (const data of pending) {

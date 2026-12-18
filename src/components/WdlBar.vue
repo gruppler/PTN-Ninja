@@ -21,21 +21,13 @@
 </template>
 
 <script>
-const toFiniteNumber = (value) => {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-};
-
-const clampPercent = (value) => {
-  const number = Number(value);
-  if (!Number.isFinite(number)) {
-    return 0;
-  }
-  return Math.max(0, Math.min(100, number));
-};
+import {
+  clampPercent,
+  midpointSegment,
+  normalizedWdl,
+  player1Percent,
+  singleSegment,
+} from "../utils/wdlBar";
 
 export default {
   name: "WdlBar",
@@ -93,44 +85,16 @@ export default {
       return this.mode === "wdl";
     },
     normalizedWdl() {
-      const player1 = clampPercent(this.wdl && this.wdl.player1);
-      const draw = clampPercent(this.wdl && this.wdl.draw);
-      const player2 = clampPercent(this.wdl && this.wdl.player2);
-      const total = player1 + draw + player2;
-      if (total <= 0) {
-        return null;
-      }
-      const normalizedPlayer1 = (100 * player1) / total;
-      const normalizedDraw = (100 * draw) / total;
-      return {
-        player1: normalizedPlayer1,
-        draw: normalizedDraw,
-        player2: Math.max(0, 100 - normalizedPlayer1 - normalizedDraw),
-      };
+      return normalizedWdl(this.wdl);
     },
     player1Percent() {
-      if (this.normalizedWdl) {
-        return clampPercent(
-          this.normalizedWdl.player1 + this.normalizedWdl.draw / 2
-        );
-      }
-      const evalValue = toFiniteNumber(this.evaluation);
-      if (evalValue !== null) {
-        return clampPercent((100 + evalValue) / 2);
-      }
-      return null;
+      return player1Percent(this.normalizedWdl, this.evaluation);
     },
     singleMagnitudePercent() {
-      if (this.player1Percent === null) {
-        return 0;
-      }
-      return Math.max(0, Math.min(100, Math.abs(this.player1Percent - 50) * 2));
+      return singleSegment(this.normalizedWdl, this.evaluation).magnitude;
     },
     singleWinnerSegment() {
-      if (this.player1Percent === null || this.singleMagnitudePercent <= 0) {
-        return null;
-      }
-      return this.player1Percent > 50 ? "p1" : "p2";
+      return singleSegment(this.normalizedWdl, this.evaluation).winner;
     },
     singleSegmentStyle() {
       if (!this.singleWinnerSegment) {
@@ -184,33 +148,7 @@ export default {
       };
     },
     midpointSegment() {
-      if (!this.showWdlSegments) {
-        return "draw";
-      }
-      if (!this.normalizedWdl) {
-        return this.reverse ? "p1" : "p2";
-      }
-      const values = {
-        p1: clampPercent(this.normalizedWdl.player1),
-        draw: clampPercent(this.normalizedWdl.draw),
-        p2: clampPercent(this.normalizedWdl.player2),
-      };
-      const visualOrder = this.reverse
-        ? ["p2", "draw", "p1"]
-        : ["p1", "draw", "p2"];
-
-      const midpoint = 50;
-      let cumulative = 0;
-      for (let i = 0; i < visualOrder.length; i++) {
-        const key = visualOrder[i];
-        const segmentSize = values[key] || 0;
-        cumulative += segmentSize;
-        if (segmentSize > 0 && midpoint <= cumulative) {
-          return key;
-        }
-      }
-
-      return visualOrder[visualOrder.length - 1];
+      return midpointSegment(this.normalizedWdl, this.mode, this.reverse);
     },
   },
   methods: {

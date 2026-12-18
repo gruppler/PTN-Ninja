@@ -4,7 +4,7 @@
     :value="true"
     @hide="$emit('hide')"
     content-class="rename-saved-results"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="hasChanges"
   >
     <q-card style="width: 300px">
       <q-select
@@ -85,6 +85,9 @@ export default {
     },
     newName() {
       return sanitizeBotName(this.name) || null;
+    },
+    hasChanges() {
+      return this.name !== (this.botName || "");
     },
     isValid() {
       // Braces would end the PTN comment, so they can't be stored

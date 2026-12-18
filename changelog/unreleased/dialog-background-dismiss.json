@@ -1,0 +1,13 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Clicking the background closes any dialog, unless it has unsaved changes."
+    },
+    {
+      "type": "fixed",
+      "description": "Closing the Embed dialog before its preview has loaded no longer causes an error."
+    }
+  ]
+}

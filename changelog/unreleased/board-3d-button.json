@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "A button over the board switches it between 2D and 3D."
+    },
+    {
+      "type": "added",
+      "description": "Embeds can open in 3D and show the 3D button, with the `board3D` and `showBoard3DBtn` options."
+    }
+  ]
+}

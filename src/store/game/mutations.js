@@ -1,7 +1,8 @@
 import Vue from "vue";
-import { cloneDeep } from "lodash";
+import { cloneDeep, every, isEmpty, omit } from "lodash";
 import { postMessage } from "../../utilities";
 import Game from "../../Game";
+import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
 import Linenum from "../../Game/PTN/Linenum";
 import Nop from "../../Game/PTN/Nop";
@@ -11,8 +12,10 @@ import {
   annotateGame as annotateGameTak,
   checkPlyForTak,
   simulateTpsAfterSequence,
+  TAK_SIZES,
 } from "../../bots/tak-annotator";
 import { isPlaytakGameMainlineEnded } from "./playtak";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 import { isResultInferredNote } from "../../Game/PTN/Comment";
 
 const parseInteger = (value, fallback = 0) => {
@@ -25,8 +28,7 @@ const isAtEndOfMainBranch = (game) =>
     ? !game.board.ply.branch && !game.board.nextPly && game.board.plyIsDone
     : game && game.plies.length === 0;
 
-const getPlaytakMainlinePlies = (game) =>
-  game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+const getPlaytakMainlinePlies = (game) => getMainlinePlies(game.plies);
 
 const restoreGamePosition = (
   game,
@@ -257,11 +259,16 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
   const anchorPly = syncedBefore ? mainlineBefore[syncedBefore - 1] : null;
   let remappedTargetBranch = restoreTargetBranch;
 
-  const atEndOfMainline = isAtEndOfMainBranch(game);
-  const atSyncedFrontier = syncedBefore
-    ? currentPly === anchorPly && restorePlyIsDone
-    : !currentPly;
-  const shouldAutoFollow = atEndOfMainline && atSyncedFrontier;
+  // On the position the players have reached, the board follows their next
+  // move, whatever the spectator has played past it. Anywhere else it stays
+  // put.
+  const shouldAutoFollow =
+    getLiveFrontierPlace(
+      mainlineBefore,
+      syncedBefore,
+      currentPly && currentPly.id,
+      restorePlyIsDone
+    ) === "at";
 
   if (anchorPly) {
     game.board.goToPly(anchorPly.id, true);
@@ -315,8 +322,13 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
     );
   }
 
-  if (remappedTargetBranch in game.branches) {
-    game.board.targetBranch = remappedTargetBranch;
+  // A board that followed stays on the main line; one left where it was
+  // keeps to the spectator's line, wherever that has moved
+  const targetBranch = shouldAutoFollow
+    ? restoreTargetBranch
+    : remappedTargetBranch;
+  if (targetBranch in game.branches) {
+    game.board.targetBranch = targetBranch;
   }
 };
 
@@ -327,6 +339,28 @@ export const SET_ERROR = (state, error) => {
 export const INIT = (state, games) => {
   state.list = games;
   state.init = true;
+};
+
+// Highlights used to be kept for the whole game, not by position.
+// A game that still has them, and no annotations yet, gets them as the
+// annotations of the position it opens at. Until the game is saved again
+// its record keeps them, and loading it again does the same.
+const migrateGameAnnotations = (game) => {
+  const squares = game.highlighterSquares || {};
+  game.highlighterSquares = {};
+  if (!Object.keys(squares).length) {
+    return;
+  }
+  if (Object.keys(game.annotationsByPly).length) {
+    return;
+  }
+  const boardPly = game.board.boardPly;
+  const plyID = boardPly && boardPly.isDone ? boardPly.id : -1;
+  try {
+    game.setAnnotations(plyID, { squares });
+  } catch (error) {
+    console.error(error);
+  }
 };
 
 export const SET_GAME = function (state, game) {
@@ -382,7 +416,7 @@ export const SET_GAME = function (state, game) {
     let takMark = false;
     if (this.state.ui && this.state.ui.autoAnnotateTak) {
       const size = game.config && game.config.size;
-      if ([4, 5, 6, 7].includes(size)) {
+      if (TAK_SIZES.includes(size)) {
         try {
           takMark = await checkPlyForTak(game, ply, { isAlreadyDone });
         } catch (e) {
@@ -436,6 +470,7 @@ export const SET_GAME = function (state, game) {
     }
   }
   Vue.prototype.$game = game;
+  migrateGameAnnotations(game);
   state.name = game.name;
   state.board = game.board.output.board;
   state.comments = game.board.output.comments;
@@ -450,8 +485,17 @@ export const SET_GAME = function (state, game) {
   state.ptn = game.board.output.ptn;
   state.selected = game.board.output.selected;
   state.editingTPS = game.editingTPS;
-  state.highlighterEnabled = game.highlighterEnabled || false;
-  state.highlighterSquares = game.highlighterSquares;
+  // One annotation mode at a time, the Highlighter's first
+  state.highlighterEnabled = Boolean(game.highlighterEnabled);
+  state.arrowsEnabled =
+    !state.highlighterEnabled && Boolean(game.arrowsEnabled);
+  state.annotationDraft = null;
+  if (previousGame !== game) {
+    state.annotationHistory = [];
+    state.annotationHistoryIndex = 0;
+    state.annotationSessionStart =
+      state.highlighterEnabled || state.arrowsEnabled ? game.annotations : null;
+  }
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
   // If auto-annotate-tak is enabled, sweep the new game's plies for tak
@@ -460,7 +504,7 @@ export const SET_GAME = function (state, game) {
   // are already part of the PTN/history and re-sweeping would undo undo.
   if (previousGame !== game && this.state.ui && this.state.ui.autoAnnotateTak) {
     const size = game.config && game.config.size;
-    if ([4, 5, 6, 7].includes(size)) {
+    if (TAK_SIZES.includes(size)) {
       annotateGameTak(game).catch(() => {});
     }
   }
@@ -481,7 +525,9 @@ export const ADD_GAME = (state, game) => {
     historyIndex: game.historyIndex,
     editingTPS: game.editingTPS,
     highlighterEnabled: game.highlighterEnabled,
+    arrowsEnabled: game.arrowsEnabled,
     highlighterSquares: game.highlighterSquares,
+    annotations: game.annotations,
   });
 };
 
@@ -503,7 +549,9 @@ export const ADD_GAMES = (state, { games, index }) => {
       historyIndex: game.historyIndex,
       editingTPS: game.editingTPS,
       highlighterEnabled: game.highlighterEnabled,
+      arrowsEnabled: game.arrowsEnabled,
       highlighterSquares: game.highlighterSquares,
+      annotations: game.annotations,
     }))
   );
 };
@@ -546,6 +594,7 @@ export const SAVE_CURRENT_GAME = (state) => {
       state.list[0].state = cloneDeep(game.minState);
       state.list[0].history = game.history.concat();
       state.list[0].historyIndex = game.historyIndex;
+      Vue.set(state.list[0], "annotations", game.annotations);
     }
   }
 };
@@ -805,22 +854,89 @@ export const SELECT_GAME = (state, index) => {
   }
 };
 
-export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
-  state.highlighterEnabled = Boolean(enabled);
-  state.list[0].highlighterEnabled = state.highlighterEnabled;
+// The annotation mode: "highlight" (the Highlighter), "arrow" (Arrows) or
+// null. Switching between the two keeps the session's undo history.
+export const SET_ANNOTATION_MODE = (state, mode) => {
+  state.highlighterEnabled = mode === "highlight";
+  state.arrowsEnabled = mode === "arrow";
   const game = Vue.prototype.$game;
+  if (!mode) {
+    // The annotation undo history lasts while a mode is on
+    state.annotationHistory = [];
+    state.annotationHistoryIndex = 0;
+    state.annotationSessionStart = null;
+  } else if (!state.annotationSessionStart && game) {
+    state.annotationSessionStart = game.annotations;
+  }
+  if (state.list[0]) {
+    state.list[0].highlighterEnabled = state.highlighterEnabled;
+    Vue.set(state.list[0], "arrowsEnabled", state.arrowsEnabled);
+  }
   if (game) {
     game.highlighterEnabled = state.highlighterEnabled;
+    game.arrowsEnabled = state.arrowsEnabled;
   }
 };
 
-export const SET_HIGHLIGHTER_SQUARES = (state, squares) => {
-  state.highlighterSquares = squares || {};
-  state.list[0].highlighterSquares = state.highlighterSquares;
+export const SET_ANNOTATION_DRAFT = (state, draft) => {
+  state.annotationDraft = draft
+    ? Object.freeze({
+        squares: Object.freeze({ ...draft.squares }),
+        arrows: Object.freeze(draft.arrows.concat()),
+      })
+    : null;
+};
+
+export const SET_POSITION_ANNOTATIONS = (state, { plyID, squares, arrows }) => {
+  Vue.prototype.$game.setAnnotations(plyID, { squares, arrows });
+};
+
+// Adds a change ({ plyID, before, after }) to the annotation undo history,
+// dropping whatever was undone before it
+export const RECORD_ANNOTATION_CHANGE = (state, change) => {
+  state.annotationHistory = state.annotationHistory
+    .slice(0, state.annotationHistoryIndex)
+    .concat(Object.freeze(change));
+  state.annotationHistoryIndex = state.annotationHistory.length;
+};
+
+export const SET_ANNOTATION_HISTORY_INDEX = (state, index) => {
+  state.annotationHistoryIndex = index;
+};
+
+export const SAVE_ANNOTATIONS_TO_NOTES = (state) => {
   const game = Vue.prototype.$game;
-  if (game) {
-    game.highlighterSquares = state.highlighterSquares;
+  game.saveAnnotationsToNotes();
+  if (state.highlighterEnabled || state.arrowsEnabled) {
+    // The PTN is in step from here, so closing the mode records changes since
+    state.annotationSessionStart = game.annotations;
   }
+};
+
+// Writes the annotations into the PTN as an annotation mode closes. Undoing
+// this takes the annotations back to how they were when it opened, and opens
+// that mode again to show them.
+export const SYNC_ANNOTATIONS_TO_NOTES = (state) => {
+  const game = Vue.prototype.$game;
+  const start = state.annotationSessionStart || {};
+  const end = game.annotations;
+  const changes = {};
+  Object.keys({ ...start, ...end }).forEach((key) => {
+    const before = start[key] || null;
+    const after = end[key] || null;
+    if (
+      formatAnnotation(before || undefined) !==
+      formatAnnotation(after || undefined)
+    ) {
+      changes[key] = [before, after];
+    }
+  });
+  game.saveAnnotationsToNotes({
+    annotations: {
+      changes,
+      reopen: state.arrowsEnabled ? "arrow" : "highlight",
+    },
+  });
 };
 
 export const HIGHLIGHT_SQUARES = (state, { squares } = {}) => {
@@ -847,13 +963,22 @@ export const SET_EVAL = (state, evaluation) => {
   state.evaluationWDL = null;
 };
 
+// Whether there is nothing to show but perhaps a tps. A progress of null is
+// something: it's the indeterminate bar of a search that just began.
+const isEmptyAnalysis = (analysis) =>
+  every(
+    omit(analysis, "tps"),
+    (value, key) =>
+      value === undefined ||
+      ((key === "pv" || key === "suggestions") && isEmpty(value))
+  );
+
 export const SET_ANALYSIS = (state, analysis) => {
-  if (analysis) {
-    Vue.set(
-      state.analyzedPositions,
-      analysis.tps || state.position.tps,
-      Object.freeze(analysis)
-    );
+  const tps = (analysis && analysis.tps) || state.position.tps;
+  if (isEmptyAnalysis(analysis)) {
+    Vue.delete(state.analyzedPositions, tps);
+  } else {
+    Vue.set(state.analyzedPositions, tps, Object.freeze(analysis));
   }
 };
 
@@ -923,6 +1048,13 @@ export const DELETE_PLY = (state, payload) => {
       playtakID: payload.playtakLive.playtakID,
       syncedMainlineCount: payload.playtakLive.syncedMainlineCount,
     });
+    // Keep the reactive config in step, as APPEND_PLY does, so what reads
+    // the synced count from the store sees it taken back
+    state.config = { ...state.config, ...game.config };
+    const stateGame = state.list.find((g) => g.name === game.name);
+    if (stateGame) {
+      stateGame.config = { ...game.config };
+    }
   }
 
   if (game) {
@@ -1398,7 +1530,8 @@ export const REMOVE_POSITION_USER_NOTES = (state, plyID) => {
       notePlyID === String(plyID) &&
       note.output.evaluation === null &&
       note.output.pv === null &&
-      note.output.pvAfter === null
+      note.output.pvAfter === null &&
+      !note.isAnnotation
   );
 };
 
@@ -1407,7 +1540,8 @@ export const REMOVE_ALL_USER_NOTES = () => {
     (note) =>
       note.output.evaluation === null &&
       note.output.pv === null &&
-      note.output.pvAfter === null
+      note.output.pvAfter === null &&
+      !note.isAnnotation
   );
 };
 

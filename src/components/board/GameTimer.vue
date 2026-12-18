@@ -68,25 +68,46 @@ export default {
     isPlayer1Turn() {
       return this.timerTurn === 1;
     },
-    // The board is at the live edge (the most recent position) when it's at the
-    // end of the main branch. Only there does the live clock tick; scrubbing
-    // back during an ongoing game shows the stored per-ply clocks instead.
+    isPlaytakLive() {
+      const config = this.$store.state.game.config;
+      return config?.playtakLive === true && Boolean(config.playtakID);
+    },
+    // The board is at the live edge when it's on the position the players
+    // have reached. Only there does the live clock tick; scrubbing back during
+    // an ongoing game shows the stored per-ply clocks instead. In a PlayTak
+    // game that's the last move played, which a spectator's own moves may
+    // follow; a game the embed API times runs to the end of the main branch.
     isAtLiveEdge() {
+      if (this.isPlaytakLive) {
+        return this.$store.getters["game/isAtLiveFrontier"];
+      }
       return this.$store.state.game.position?.isAtEndOfMainBranch === true;
+    },
+    // Among a spectator's own moves past the live position, not reached yet:
+    // the clocks hold their last live readings
+    isAheadOfLiveEdge() {
+      return (
+        this.isPlaytakLive && this.$store.getters["game/isAheadOfLiveFrontier"]
+      );
     },
     showLiveClock() {
       return this.isGameLive && this.isAtLiveEdge;
     },
     // The server holds both clocks fixed until the first move is played, but a
     // Time update arrives on Observe — so a spectator's active clock would tick
-    // down locally on a not-yet-started game. Freeze until at least one move
-    // exists. (Mirrors playtak-ui's move_count === 0 guard.)
+    // down locally on a not-yet-started game. Freeze until the players have
+    // made a move: a synced one, not one the spectator played ahead.
+    // (Mirrors playtak-ui's move_count === 0 guard.)
     hasStarted() {
       // Only PlayTak holds the clocks until the first move. A host page that
       // drives the timer through the embed API (SET_GAME_TIME/SET_TIMER_LIVE),
       // such as an engine tournament, runs the first player's clock at once.
-      if (this.$store.state.game.config?.playtakLive !== true) {
+      const config = this.$store.state.game.config;
+      if (config?.playtakLive !== true) {
         return true;
+      }
+      if (config.playtakSyncedMainline !== undefined) {
+        return Number(config.playtakSyncedMainline) > 0;
       }
       const plies = this.$store.state.game.ptn?.allPlies;
       return !!(plies && plies.length > 0);
@@ -113,6 +134,9 @@ export default {
         }
         return this.time1RawBase;
       }
+      if (this.isAheadOfLiveEdge && this.time1RawBase != null) {
+        return this.time1RawBase;
+      }
       if (this.reviewClock && this.reviewClock.time1 != null) {
         return this.reviewClock.time1;
       }
@@ -128,6 +152,9 @@ export default {
             0
           );
         }
+        return this.time2RawBase;
+      }
+      if (this.isAheadOfLiveEdge && this.time2RawBase != null) {
         return this.time2RawBase;
       }
       if (this.reviewClock && this.reviewClock.time2 != null) {

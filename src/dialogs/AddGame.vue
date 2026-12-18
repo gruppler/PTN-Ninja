@@ -3,7 +3,6 @@
     ref="dialog"
     :value="true"
     content-class="non-selectable"
-    no-backdrop-dismiss
     v-bind="$attrs"
   >
     <template v-slot:header>

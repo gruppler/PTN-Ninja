@@ -4,7 +4,6 @@
     :value="model"
     @show="init"
     @hide="hide"
-    no-backdrop-dismiss
     no-route-dismiss
   >
     <q-card style="width: 300px">

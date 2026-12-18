@@ -1,0 +1,17 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The Tinuë Solver has a new Find Non-Tak Tinuës setting. Turned on, any search that finds no tak-chain tinuë goes on to search every move."
+    },
+    {
+      "type": "added",
+      "description": "With Find Non-Tak Tinuës on, a winning line is shown as soon as a tinuë is proven to exist, before its shortest line is found."
+    },
+    {
+      "type": "changed",
+      "description": "The Tinuë Solver's interactive mode no longer searches for non-tak tinuës unless Find Non-Tak Tinuës is on, and ignores the Depth and Nodes limits."
+    }
+  ]
+}

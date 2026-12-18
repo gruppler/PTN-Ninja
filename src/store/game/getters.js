@@ -1,3 +1,4 @@
+import { formatAnnotation } from "../../Game/PTN/Comment";
 import Vue from "vue";
 import { parseURLparams } from "../../router/routes";
 import router from "../../router";
@@ -5,6 +6,7 @@ import { parsePV } from "../../utilities";
 import { normalizeWDL } from "../../bots/wdl";
 import { bothPlayersHaveFlats } from "../../Game/PTN/TPS";
 import { getLiveSuggestionInSavedMode } from "../../utils/evalDisplaySource";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 const hasProtectedMainlineInState = (state) =>
   Boolean(state.config && state.config.playtakLive && state.config.playtakID);
 
@@ -28,9 +30,12 @@ export const uniqueName =
     return name;
   };
 
-export const disabledOptions = () => {
+export const disabledOptions = (state, getters, rootState) => {
   const game = Vue.prototype.$game;
-  const disabled = Object.keys(parseURLparams(router.currentRoute).state);
+  const disabled = [
+    ...rootState.ui.embedDisabled,
+    ...Object.keys(parseURLparams(router.currentRoute).state),
+  ];
   if (game && game.config.disableFlatCounts) {
     disabled.push("flatCounts");
   }
@@ -42,6 +47,157 @@ export const disabledOptions = () => {
   }
   return disabled;
 };
+
+// How many of the pieces on top of each square belong to the current ply:
+// the ones it moved there, or the ones it's about to move from there if it
+// hasn't been done yet
+export const plyPieceCounts = (state) => {
+  const counts = {};
+  const { ply, plyIsDone } = state.position;
+  if (!ply) {
+    return counts;
+  }
+  if (!ply.direction) {
+    // A placement fills an empty square, so everything on it was placed (two
+    // pieces, in a double black stack opening). Until it's done, the piece
+    // isn't on the board at all.
+    if (plyIsDone) {
+      counts[ply.squares[0]] = Infinity;
+    }
+  } else if (plyIsDone) {
+    ply.distribution.split("").forEach((count, i) => {
+      counts[ply.squares[i + 1]] = Number(count);
+    });
+  } else {
+    counts[ply.squares[0]] = Number(ply.pieceCount);
+  }
+  return counts;
+};
+
+// The pieces the current ply is about to take from a reserve, if it's a
+// placement that hasn't been done yet: the next of their color and type in
+// line, which the board plays in order of their index. Two, for a double
+// black stack opening.
+export const plyReservePieces = (state) => {
+  const { ply, plyIsDone, isFirstMove } = state.position;
+  if (!ply || ply.direction || plyIsDone || !state.board) {
+    return null;
+  }
+  const type = ply.specialPiece === "C" ? "cap" : "flat";
+  const played = state.board.piecesPlayed[ply.color];
+  if (!played) {
+    return null;
+  }
+  const next = played[type];
+  const isDBS =
+    state.config &&
+    state.config.openingDoubleBlackStack &&
+    ply.player === 1 &&
+    isFirstMove;
+  return {
+    color: ply.color,
+    type,
+    indices: isDBS ? [next, next + 1] : [next],
+  };
+};
+
+// Whether an annotation mode (the Highlighter or Arrows) is on
+export const isAnnotating = (state) =>
+  Boolean(state.highlighterEnabled || state.arrowsEnabled);
+
+// The annotation mode that's on: "highlight", "arrow" or null
+export const annotationMode = (state) =>
+  state.highlighterEnabled ? "highlight" : state.arrowsEnabled ? "arrow" : null;
+
+// The ply whose annotations are the board's: the ply that
+// made the position on the board, or -1 for the position before the first.
+// Unlike a note, an annotation belongs to the position drawn on, so the
+// position before an unplayed ply has the previous ply's annotations, and
+// a ply's preview (the position after it) shows its own.
+export const positionPlyID = (state) => {
+  const boardPly = state.position && state.position.boardPly;
+  return boardPly && boardPly.isDone ? boardPly.id : -1;
+};
+
+const NO_ANNOTATIONS = Object.freeze({
+  squares: Object.freeze({}),
+  arrows: Object.freeze([]),
+});
+
+// The highlights and arrows saved with the position a ply made (or with the
+// first position, for -1)
+export const plyAnnotations = (state) => (plyID) => {
+  const annotations = state.comments && state.comments.annotations;
+  return (annotations && annotations[plyID]) || NO_ANNOTATIONS;
+};
+
+// Whether any position of the game has highlights or arrows
+export const hasAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      state.comments.annotations &&
+      Object.keys(state.comments.annotations).length
+  );
+
+// Whether the PTN has annotation notes, which closing an annotation mode
+// keeps in step with the annotations
+export const hasNoteAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      Object.values(state.comments.notes).some((notes) =>
+        notes.some((note) => note.annotation)
+      )
+  );
+
+// Whether the PTN's annotation notes differ from the annotations
+export const annotationsOutOfSync = (state) => {
+  const comments = state.comments;
+  if (!comments) {
+    return false;
+  }
+  const annotations = comments.annotations || {};
+  const plyIDs = new Set(
+    Object.keys(annotations).concat(Object.keys(comments.notes))
+  );
+  return [...plyIDs].some((plyID) => {
+    const notes = comments.notes[plyID];
+    const note = notes && notes.find((note) => note.annotation);
+    return (
+      formatAnnotation(annotations[plyID]) !==
+      (note ? formatAnnotation(note.annotation) : null)
+    );
+  });
+};
+
+// The annotation modes' own undo and redo, for the strokes drawn since one
+// was turned on
+export const canUndoAnnotation = (state) => state.annotationHistoryIndex > 0;
+
+export const canRedoAnnotation = (state) =>
+  state.annotationHistoryIndex < state.annotationHistory.length;
+
+// The highlights and arrows saved with the current position
+export const positionAnnotations = (state, getters) =>
+  getters.plyAnnotations(getters.positionPlyID);
+
+// What the board shows: only in the annotation mode, the stroke being drawn
+// or the position's saved annotations
+export const visibleHighlighterSquares = (state, getters) =>
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.squares
+    : state.annotationDraft
+    ? state.annotationDraft.squares
+    : getters.positionAnnotations.squares;
+
+export const visibleHighlighterArrows = (state, getters) =>
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.arrows
+    : state.annotationDraft
+    ? state.annotationDraft.arrows
+    : getters.positionAnnotations.arrows;
+
+// Analysis visuals are hidden while annotating, so the two never overlap
+export const annotationsActive = (state, getters) => getters.isAnnotating;
 
 export const hasProtectedMainline = (state) =>
   Vue.prototype.$game
@@ -321,7 +477,7 @@ export const suggestions =
           const noteIndex = notes.indexOf(note);
           for (let pvIndex = 0; pvIndex < note.pvAfter.length; pvIndex++) {
             const pvArray = note.pvAfter[pvIndex];
-            const pv = parsePV(tpsPlayer, tpsColor, pvArray);
+            const pv = parsePV(tpsPlayer, tpsColor, pvArray, tps);
             const suggestion = {
               ply: pv.splice(0, 1)[0],
               followingPlies: pv,
@@ -373,7 +529,7 @@ export const suggestions =
             const noteIndex = notes.indexOf(note);
             for (let pvIndex = 0; pvIndex < note.pvAfter.length; pvIndex++) {
               const pvArray = note.pvAfter[pvIndex];
-              const pv = parsePV(nextPlayer, nextColor, pvArray);
+              const pv = parsePV(nextPlayer, nextColor, pvArray, tps);
               const suggestion = {
                 ply: pv.splice(0, 1)[0],
                 followingPlies: pv,
@@ -421,7 +577,7 @@ export const suggestions =
           const noteIndex = notes.indexOf(note);
           for (let pvIndex = 0; pvIndex < note.pv.length; pvIndex++) {
             const pvArray = note.pv[pvIndex];
-            const pv = parsePV(tpsPlayerOld, tpsColorOld, pvArray);
+            const pv = parsePV(tpsPlayerOld, tpsColorOld, pvArray, tps);
             const suggestion = {
               ply: pv.splice(0, 1)[0],
               followingPlies: pv,
@@ -459,7 +615,7 @@ export const suggestions =
             const noteIndex = notes.indexOf(note);
             for (let pvIndex = 0; pvIndex < note.pv.length; pvIndex++) {
               const pvArray = note.pv[pvIndex];
-              const pv = parsePV(ply.player, ply.color, pvArray);
+              const pv = parsePV(ply.player, ply.color, pvArray, tps);
               const suggestion = {
                 ply: pv.splice(0, 1)[0],
                 followingPlies: pv,
@@ -636,6 +792,31 @@ export const wdlForTps =
     }
     return null;
   };
+
+// Where the board is against the position the players of a live PlayTak game
+// have reached: "at" it (the last move played, done, or the start before any),
+// "ahead" on the main line among the spectator's own moves past it, "behind"
+// it on the main line, or "elsewhere" in a branch. Null for a game that isn't
+// live.
+// Reads the synced count from state, so it follows live moves as they arrive.
+export const liveFrontierPlace = (state) => {
+  if (!hasProtectedMainlineInState(state) || !state.position || !state.ptn) {
+    return null;
+  }
+  const mainline = getMainlinePlies(state.ptn.allPlies);
+  const configured = parseInt(state.config.playtakSyncedMainline, 10);
+  const synced = Number.isFinite(configured)
+    ? Math.min(Math.max(0, configured), mainline.length)
+    : mainline.length;
+  const { ply, plyIsDone } = state.position;
+  return getLiveFrontierPlace(mainline, synced, ply && ply.id, plyIsDone);
+};
+
+export const isAtLiveFrontier = (state, getters) =>
+  getters.liveFrontierPlace === "at";
+
+export const isAheadOfLiveFrontier = (state, getters) =>
+  getters.liveFrontierPlace === "ahead";
 
 // Whether the game carries any per-ply clock notes (stored while spectating a
 // PlayTak game). Used to decide whether to show the clock during review.

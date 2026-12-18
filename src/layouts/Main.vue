@@ -3,7 +3,7 @@
     v-if="gameExists"
     class="non-selectable"
     view="lHr LpR lFr"
-    v-shortkey="hotkeys.MISC"
+    v-shortkey="miscHotkeys"
     @shortkey="miscShortkey"
   >
     <q-header elevated class="bg-ui">
@@ -113,6 +113,7 @@
 
     <q-drawer
       id="left-drawer"
+      ref="leftDrawer"
       v-model="showPTN"
       side="left"
       :width="panelWidth"
@@ -134,6 +135,7 @@
 
     <q-drawer
       id="right-drawer"
+      ref="rightDrawer"
       v-model="showText"
       side="right"
       :width="panelWidth"
@@ -262,6 +264,7 @@
             <q-btn
               v-if="textTab !== 'notes'"
               @click="showTabSettings = !showTabSettings"
+              @contextmenu.prevent="openTabSettings"
               icon="settings"
               :color="
                 showTabSettings
@@ -278,12 +281,7 @@
         </div>
         <div style="max-height: 50vh; overflow-y: auto">
           <smooth-reflow class="bg-ui" height-only>
-            <q-separator
-              v-if="
-                (showTabSettings && textTab === 'openings') ||
-                (showTabSettings && textTab === 'engines')
-              "
-            />
+            <q-separator v-if="showTabSettings && hasTabSettings" />
             <OpeningsSettings
               v-if="showTabSettings && textTab === 'openings'"
             />
@@ -324,13 +322,11 @@
         <Scrubber />
 
         <q-toolbar
-          v-show="
-            isHighlighting || isEditingTPS || $store.state.ui.showControls
-          "
+          v-show="isAnnotating || isEditingTPS || $store.state.ui.showControls"
           class="footer-toolbar bg-ui"
         >
-          <Highlighter
-            v-if="isHighlighting"
+          <AnnotationControls
+            v-if="isAnnotating"
             class="justify-around items-center"
             style="width: 100%; max-width: 500px; margin: 0 auto"
           />
@@ -388,19 +384,22 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 import analysisStore from "../store/analysis";
 import GameSelector from "../components/controls/GameSelector";
 import MainMenu from "../components/controls/MainMenu";
-import Highlighter from "../components/controls/Highlighter";
+import AnnotationControls from "../components/controls/AnnotationControls";
 import PieceSelector from "../components/controls/PieceSelector";
 import Chat from "../components/drawers/Chat";
 import OpeningsFilterIcons from "../components/drawers/OpeningsFilterIcons";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { isModalRoute } from "../utils/seamlessDialogs";
 import { shouldShowChangelogAfterUpdate } from "../utils/changelog";
 
 import { Platform } from "quasar";
+import drawersToWidth from "./drawersToWidth";
 
 export default {
   name: "MainLayout",
+  mixins: [drawersToWidth],
   components: {
     Board,
     CurrentMove,
@@ -425,7 +424,7 @@ export default {
     ToolbarAnalysis,
     GameSelector,
     MainMenu,
-    Highlighter,
+    AnnotationControls,
     PieceSelector,
   },
   props: ["ptn", "state", "name", "gameID"],
@@ -441,6 +440,9 @@ export default {
     };
   },
   computed: {
+    hasTabSettings() {
+      return this.textTab === "openings" || this.textTab === "engines";
+    },
     gamesInitialized() {
       return this.$store.state.game.init;
     },
@@ -511,8 +513,14 @@ export default {
         this.$store.dispatch("ui/SET_UI", ["notifyNotes", value]);
       },
     },
-    isHighlighting() {
-      return this.$store.state.game.highlighterEnabled;
+    isAnnotating() {
+      return this.$store.getters["game/isAnnotating"];
+    },
+    miscHotkeys() {
+      return {
+        ...HOTKEYS.MISC,
+        clearAnnotations: HOTKEYS.ANNOTATIONS.clearAnnotations,
+      };
     },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
@@ -521,7 +529,7 @@ export default {
       return this.$store.getters["game/disabledOptions"];
     },
     isDialogShowing() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
     games() {
       return this.$store.state.game.list;
@@ -587,7 +595,11 @@ export default {
               note.pvAfter !== null
             ) {
               hasAnalysis = true;
-            } else if (note.clock1 === null && note.clock2 === null) {
+            } else if (
+              note.clock1 === null &&
+              note.clock2 === null &&
+              !note.annotation
+            ) {
               // Clock-only comments are filtered out of the notes display, so
               // they must not be counted here either.
               hasUserNote = true;
@@ -624,6 +636,18 @@ export default {
     },
   },
   methods: {
+    // Right-clicking the tab's settings button opens its Settings section
+    openTabSettings() {
+      const sections = {
+        openings: ["analysis", "openingDatabase"],
+        engines: ["analysis", "suggestions"],
+        notes: ["notifications"],
+      };
+      const target = sections[this.textTab];
+      if (target) {
+        this.$openSettings(...target);
+      }
+    },
     setAllEnginesCollapsed(collapsed) {
       this.$store.dispatch("analysis/SET_ALL_BOTS_COLLAPSED", collapsed);
     },
@@ -792,10 +816,10 @@ export default {
       this.$store.dispatch("game/SET_GAME", game);
     },
     undo() {
-      return this.$store.dispatch("game/UNDO");
+      return this.$store.dispatch("game/UNDO_OR_UNDRAW");
     },
     redo() {
-      return this.$store.dispatch("game/REDO");
+      return this.$store.dispatch("game/REDO_OR_REDRAW");
     },
     uiShortkey({ srcKey }) {
       if (this.disabledOptions.includes(srcKey)) {
@@ -854,46 +878,43 @@ export default {
           }
           break;
         case "help":
+          // focusSearch, not in the path: Help focuses its search field when
+          // opened this way, but not from a link or a click
           if (this.$route.name !== "help") {
             this.$router.push({
               name: "help",
-              params: { section: "usage" },
+              params: { section: "usage", focusSearch: true },
             });
           } else if (this.$route.params.section !== "usage") {
             this.$router.replace({
               name: "help",
-              params: { section: "usage" },
+              params: { section: "usage", focusSearch: true },
             });
+          } else if (!this.$refs.dialog.isSearchFocused()) {
+            // Open on that tab already: back to its search field, and
+            // closed if that's where the reader already is
+            this.$refs.dialog.focusSearch();
           } else {
             this.$refs.dialog.$children[0].hide();
           }
           break;
-        case "account":
-          if (this.isAnonymous) {
-            if (this.$route.name !== "login") {
-              this.$router.push({ name: "login" });
-            } else {
-              this.$refs.dialog.$children[0].hide();
-            }
-          } else {
-            if (this.$route.name !== "account") {
-              this.$router.push({ name: "account" });
-            } else {
-              this.$refs.dialog.$children[0].hide();
-            }
-          }
-          break;
         case "hotkeys":
+          // focusSearch, not in the path: Help focuses its search field when
+          // opened this way, but not from a link or a click
           if (this.$route.name !== "help") {
             this.$router.push({
               name: "help",
-              params: { section: "hotkeys" },
+              params: { section: "hotkeys", focusSearch: true },
             });
           } else if (this.$route.params.section !== "hotkeys") {
             this.$router.replace({
               name: "help",
-              params: { section: "hotkeys" },
+              params: { section: "hotkeys", focusSearch: true },
             });
+          } else if (!this.$refs.dialog.isSearchFocused()) {
+            // Open on that tab already: back to its search field, and
+            // closed if that's where the reader already is
+            this.$refs.dialog.focusSearch();
           } else {
             this.$refs.dialog.$children[0].hide();
           }
@@ -954,30 +975,41 @@ export default {
           }
           break;
         case "preferences":
-          if (this.$route.name !== "preferences") {
-            this.$router.push({ name: "preferences" });
+        case "settings":
+          if (this.$route.name !== "settings") {
+            this.$router.push({
+              name: "settings",
+              params: { category: "search" },
+            });
           } else {
             this.$refs.dialog.$children[0].hide();
           }
           break;
         case "theme":
-          if (this.$route.name !== "theme") {
-            this.$router.push({ name: "theme" });
+          // (the editors' own: opened beside the materials editor, shown
+          // if a narrow screen hides it, or closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("theme");
           } else {
-            this.$refs.dialog.$children[0].hide();
+            this.$router.push({ name: "theme" });
           }
           break;
-        case "qrCode":
-          if (this.$route.name !== "qr") {
-            this.$router.push({ name: "qr" });
+        case "materials":
+          // (as the theme hotkey: opened beside the theme editor, shown if
+          // a narrow screen hides it, or closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("materials");
           } else {
-            this.$refs.dialog.$children[0].hide();
+            this.$router.push({ name: "materials" });
           }
           break;
       }
     },
     miscShortkey({ srcKey }) {
       switch (srcKey) {
+        case "clearAnnotations":
+          this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
+          break;
         case "focusGame":
           this.$refs.gameSelector.$refs.select.showPopup();
           break;
@@ -1000,9 +1032,13 @@ export default {
           }
           this.textTab = tabs[(tabs.indexOf(this.textTab) + 1) % tabs.length];
           break;
-        case "game/IMPORT_FROM_CLIPBOARD":
         case "game/UNDO":
+          this.undo();
+          break;
         case "game/REDO":
+          this.redo();
+          break;
+        case "game/IMPORT_FROM_CLIPBOARD":
         case "ui/OPEN":
           this.$store.dispatch(srcKey);
           break;
@@ -1031,7 +1067,7 @@ export default {
       this.$refs.shareButton.share();
     },
     settings() {
-      this.$router.push({ name: "preferences" });
+      this.$router.push({ name: "settings" });
     },
     help() {
       this.$router.push({ name: "help", params: { section: "usage" } });

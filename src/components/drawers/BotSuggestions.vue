@@ -82,9 +82,20 @@
           </q-item-label>
         </q-item-section>
         <q-item-section class="fg-inherit" side>
-          <div class="row no-wrap q-gutter-x-sm">
+          <div class="row no-wrap items-center q-gutter-x-sm">
+            <!-- While collapsed, a sign that the section has an error -->
+            <q-icon
+              v-if="botState.error && !expanded"
+              class="bot-error-icon"
+              name="error"
+              color="negative"
+              size="sm"
+            >
+              <hint>{{ botState.error }}</hint>
+            </q-icon>
             <q-btn
               @click.stop="toggleBotSettings"
+              @contextmenu.stop.prevent="$openSettings('analysis', 'engines')"
               icon="settings"
               :color="showBotSettings ? 'primary' : ''"
               dense
@@ -102,7 +113,7 @@
               >
                 <q-list>
                   <q-item
-                    v-if="botID && botID !== 'tei'"
+                    v-if="botID && botID !== 'tei' && !botMeta.noEditDialog"
                     clickable
                     @click="$router.push({ name: 'bot', params: { botID } })"
                   >
@@ -202,6 +213,47 @@
 
     <!-- Bot Content (when bot is selected) -->
     <template v-if="botID && bot">
+      <!-- What went wrong, until it works again or is dismissed -->
+      <smooth-reflow>
+        <q-item
+          v-if="botState.error"
+          class="bot-error bg-negative text-grey-1"
+          dark
+        >
+          <q-item-section avatar>
+            <q-icon name="error" />
+          </q-item-section>
+          <q-item-section>{{ botState.error }}</q-item-section>
+          <q-item-section side>
+            <div class="row no-wrap">
+              <!-- The error as the engine gave it, for a bug report -->
+              <q-btn
+                v-if="botState.errorDetail"
+                class="bot-error-copy"
+                @click="copyErrorDetail"
+                icon="copy"
+                text-color="grey-1"
+                dense
+                flat
+                round
+              >
+                <hint>{{ $t("Copy Error") }}</hint>
+              </q-btn>
+              <q-btn
+                class="bot-error-dismiss"
+                @click="bot.setState({ error: null, errorDetail: null })"
+                icon="close"
+                text-color="grey-1"
+                dense
+                flat
+                round
+              >
+                <hint>{{ $t("Dismiss") }}</hint>
+              </q-btn>
+            </div>
+          </q-item-section>
+        </q-item>
+      </smooth-reflow>
       <!-- Settings -->
       <smooth-reflow>
         <div v-if="showBotSettings" class="bg-panel-opaque">
@@ -327,6 +379,7 @@
                     localBotSettings[botID].limitTypes.includes(type.value) &&
                     localBotSettings[botID].limitTypes.length === 1)
                 "
+                :dark="dark"
               />
             </template>
           </BotLimitInput>
@@ -369,6 +422,29 @@
                 key="botSettings"
                 :dark="dark"
                 v-model="localBotSettings[botID].autoMarkTinue"
+              />
+            </q-item-section>
+          </q-item>
+
+          <!-- Find Non-Tak Tinuës (the Tinuë Solver only) -->
+          <q-item
+            v-if="'findNonTakTinue' in localBotSettings[botID]"
+            tag="label"
+            :class="textClass"
+            clickable
+            v-ripple
+          >
+            <q-item-section>
+              <q-item-label>{{ $t("analysis.findNonTakTinue") }}</q-item-label>
+              <q-item-label caption :class="textClass">{{
+                $t("analysis.findNonTakTinue_hint")
+              }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <q-toggle
+                key="botSettings"
+                :dark="dark"
+                v-model="localBotSettings[botID].findNonTakTinue"
               />
             </q-item-section>
           </q-item>
@@ -660,8 +736,8 @@
               {{ $t("analysis.secondsUnit") }}
             </div>
             <div v-if="botState.nps !== null">
-              {{ $n(botState.nps / 1e3 || 0, "n0") }}
-              {{ $t("analysis.knps") }}
+              {{ npsText }}
+              {{ $t(npsLabel) }}
             </div>
           </div>
 
@@ -959,6 +1035,7 @@ import BotProgress from "../analysis/BotProgress";
 import Linenum from "../PTN/Linenum.vue";
 import PlyChip from "../PTN/Ply.vue";
 import { bots } from "../../bots";
+import { formatCount, NPS_LABELS } from "../../utilities";
 import { cloneDeep, isEmpty, isEqual } from "lodash";
 import { exportFile } from "quasar";
 
@@ -1393,8 +1470,8 @@ export default {
         };
       }
       // "full" scope has ruled out every move, so it can say "no tinue"
-      // outright. Strict scope has only ruled out tak chains.
-      const key = verdict.scope === "full" ? "noTinue" : "noStrictTinue";
+      // outright. Tak-chain scope has only ruled out tak chains.
+      const key = verdict.scope === "full" ? "noTinue" : "noTakChainTinue";
       return {
         label: this.$t(`analysis.${key}`),
         detail: this.$t(`analysis.${key}_detail`),
@@ -1431,6 +1508,16 @@ export default {
       }
       return types;
     },
+    // Nodes per second, scaled to its size (842 N/s, 267 kN/s, 1.40 MN/s)
+    scaledNps() {
+      return formatCount(this.botState.nps || 0);
+    },
+    npsText() {
+      return this.scaledNps.text;
+    },
+    npsLabel() {
+      return NPS_LABELS[this.scaledNps.tier];
+    },
     areBotOptionsApplied() {
       return this.bot && isEqual(this.botOptions, this.bot.getOptions());
     },
@@ -1442,6 +1529,9 @@ export default {
     },
   },
   methods: {
+    copyErrorDetail() {
+      this.$store.dispatch("ui/COPY", { text: this.botState.errorDetail });
+    },
     findTinueOrigin() {
       // Pass the id only. Resolving it to a Ply instance is the bot's job,
       // via $game — components bind to the reactive output objects, which

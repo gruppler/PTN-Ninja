@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Interactive analysis locked to a live game's latest move unlocks once a move ends the game."
+    }
+  ]
+}

@@ -2,11 +2,13 @@ import store from "../store";
 import { i18n } from "../boot/i18n";
 import {
   deepFreeze,
+  formatError,
   notifyError,
   notifyHint,
   notifyWarning,
   parsePV,
 } from "../utilities";
+import { describeFetchError, fetchErrorKind } from "../utils/fetchError";
 import {
   defaults,
   forEach,
@@ -26,6 +28,7 @@ import {
   getVisits,
   getPV,
   getPVAfter,
+  getScoreText,
   getEvalMark,
   sanitizeBotName,
 } from "../Game/PTN/Comment";
@@ -36,6 +39,34 @@ import {
   shouldAdvanceLiveLock,
 } from "./liveFollow";
 import { normalizeWDL } from "./wdl";
+
+// A score that states how the game ends and in how many moves: W3, L2, R4,
+// F5, or R≤4 for a win known only to take at most that many.
+const MATE_SCORE = /^([WLRF])≤?(\d+)$/;
+
+// Whether a result scored `candidate` should replace one scored `current`
+// whatever their depth and node counts: true or false where the scores
+// settle it, null where the usual comparison should decide.
+//
+// A forced win or loss is a proof, not an estimate, so more searching adds
+// nothing to it. It replaces any estimate, is never replaced by one, and
+// gives way to another proof of the same outcome only if that is shorter.
+export function mateScoreReplaces(candidate, current) {
+  const next = MATE_SCORE.exec(String(candidate || ""));
+  const prev = MATE_SCORE.exec(String(current || ""));
+  if (!next) {
+    return prev ? false : null;
+  }
+  if (!prev) {
+    return true;
+  }
+  // A win against a loss is a contradiction for the usual rules to settle
+  if ((next[1] === "L") !== (prev[1] === "L")) {
+    return null;
+  }
+  const diff = Number(next[2]) - Number(prev[2]);
+  return diff ? diff < 0 : null;
+}
 
 export function formatEvaluation(value) {
   return value === null ? null : `${i18n.n(Math.abs(value), "n0")}%`;
@@ -51,7 +82,7 @@ export const TIME_BUDGET_FRACTION = 0.85;
 
 export const defaultLimitTypes = deepFreeze({
   depth: { min: 1, max: 100, step: 1 },
-  nodes: { min: 1e3, max: 1e9, step: 1e3 },
+  nodes: { min: 1, max: 1e9, step: 1e3 },
   movetime: { min: 100, max: 6e4, step: 100 },
 });
 
@@ -155,7 +186,8 @@ export default class Bot {
     });
 
     // Callbacks
-    this.onError = onError || notifyError;
+    this.onError =
+      onError || ((error, detail) => this.reportError(error, detail));
     this.onInfo = onInfo || notifyHint;
     this.onWarning = onWarning || notifyWarning;
     this.onReady = null;
@@ -206,6 +238,10 @@ export default class Bot {
       nps: null,
       tps: null,
       nextTPS: null,
+      // The last thing that went wrong, shown with the engine until it works
+      // again or is dismissed, and the error as it came, to copy
+      error: null,
+      errorDetail: null,
 
       lockedTPS: null,
       lockedPlyID: null,
@@ -270,6 +306,14 @@ export default class Bot {
   }
 
   setState(state) {
+    // Working again: what went wrong before no longer applies
+    if (
+      this.state.error &&
+      !("error" in state) &&
+      (state.isRunning === true || state.isReady === true)
+    ) {
+      state = { ...state, error: null, errorDetail: null };
+    }
     // Auto-follow during a sweep: show the position being searched, which is
     // a ply's position after it (done) or before it (undone).
     const isSweeping =
@@ -331,6 +375,9 @@ export default class Bot {
       Object.assign(this.state, state);
     }
 
+    if ("nodes" in state) {
+      this.trackSoftNodeLimit();
+    }
     if (
       (this.state.lockedQueue || []).length &&
       (state.isRunning === false || "nodes" in state || "time" in state)
@@ -350,6 +397,7 @@ export default class Bot {
       this.positions[tps] = suggestions;
     }
     if (tps === this.state.lockedTPS) {
+      this.trackSoftNodeLimit();
       this.maybeSaveLiveFrontier(tps);
       this.tryAdvanceLiveLock();
     }
@@ -373,6 +421,8 @@ export default class Bot {
       description: this.description,
       icon: this.icon,
       isCustom: this.meta.isCustom || false,
+      // Whether the Edit Engine dialog has anything in it for this engine
+      canEdit: !this.meta.noEditDialog,
     };
   }
 
@@ -603,14 +653,17 @@ export default class Bot {
       }
 
       // Skip if position is in memory with matching settings (unsaved results)
-      return (
-        !(p.tps in this.positions) ||
-        this.positions[p.tps][0].hash !== hash ||
-        !this.meetsAnalysisBudget(this.positions[p.tps][0])
-      );
+      return !this.hasResultInMemory(p.tps, hash);
     });
 
     return positions;
+  }
+
+  // Whether an unsaved result for `tps`, searched with the current settings,
+  // is as deep as a fresh search would go.
+  hasResultInMemory(tps, hash = this.getSettingsHash()) {
+    const result = tps in this.positions ? this.positions[tps][0] : null;
+    return !!result && result.hash === hash && this.meetsAnalysisBudget(result);
   }
 
   //#region getSupportedHalfKomi
@@ -638,6 +691,10 @@ export default class Bot {
     return this.game.config.openingDoubleBlackStack;
   }
 
+  get openingNoEdge() {
+    return this.game.config.openingNoEdge;
+  }
+
   get tps() {
     return this.game.position.tps;
   }
@@ -652,6 +709,21 @@ export default class Bot {
     return store.state.ui.showAllBranches
       ? this.game.ptn.allPlies
       : this.game.ptn.branchPlies;
+  }
+
+  // Every ply in the game, whatever branches are shown: saved analysis
+  // belongs to the game, not to the current view of it.
+  get savablePlies() {
+    return this.game.ptn.allPlies.filter(Boolean);
+  }
+
+  // The ply whose `key` ("tpsBefore" or "tpsAfter") is `tps`, preferring the
+  // current branch when the position occurs on more than one.
+  findPlyByTPS(key, tps) {
+    const match = (ply) => ply && ply[key] === tps;
+    return (
+      this.game.ptn.branchPlies.find(match) || this.savablePlies.find(match)
+    );
   }
 
   getPrecedingPlies(plyID, isDone) {
@@ -744,8 +816,22 @@ export default class Bot {
     return plies[ids[ids.length - 1]] || null;
   }
 
-  isLatestMainlinePosition(plyID, plyIsDone) {
+  // The main line's ply IDs, as far as the players of a live game have
+  // played it
+  getLockedLinePlyIDs() {
+    return getSyncedMainlinePlyIDs(
+      this.game.ptn && this.game.ptn.allPlies,
+      store.state.game && store.state.game.config
+    );
+  }
+
+  // Whether a lock here follows the game: only on a live game, at the last
+  // move its players have played on the main line. Anywhere else (a branch,
+  // or any game not live) a lock stays where it was put.
+  isLiveFollowPosition(plyID, plyIsDone) {
     if (plyID == null || !plyIsDone) return false;
+    const config = store.state.game && store.state.game.config;
+    if (!config || !config.playtakLive) return false;
     const last = this.getLastMainlinePly();
     return !!(last && last.id === plyID);
   }
@@ -811,6 +897,7 @@ export default class Bot {
       return;
     }
     this._liveMinimumSavedTPS = null;
+    this._softLimitDepth = null;
     this.setState({
       lockedTPS: null,
       lockedPlyID: null,
@@ -834,7 +921,7 @@ export default class Bot {
         : null;
       const plyIsDone = !!this.game.position.plyIsDone;
       if (!tps || plyID == null) return;
-      const followsMainline = this.isLatestMainlinePosition(plyID, plyIsDone);
+      const followsMainline = this.isLiveFollowPosition(plyID, plyIsDone);
       this.setInteractiveLock({ tps, plyID, plyIsDone, followsMainline });
     } else {
       this.clearInteractiveLock();
@@ -843,30 +930,23 @@ export default class Bot {
     this.analyzeInteractive();
   }
 
-  // Whether a main-line-following lock sits on a position that is no longer
-  // on the synced main line: its ply was deleted, or its ID now belongs to a
-  // different move.
+  // Whether a following lock sits on a position that is no longer on its
+  // line: its ply was deleted, or its ID now belongs to a different move.
   isLiveLockStale() {
     const plies = this.game.ptn && this.game.ptn.allPlies;
     const plyID = this.state.lockedPlyID;
     const ply = plies && plyID != null ? plies[plyID] : null;
     if (!ply || ply.tpsAfter !== this.state.lockedTPS) return true;
-    const ids = getSyncedMainlinePlyIDs(
-      plies,
-      store.state.game && store.state.game.config
-    );
+    const ids = this.getLockedLinePlyIDs();
     return !ids || !ids.includes(plyID);
   }
 
-  // Queue every synced main-line ply after the last one already queued (or
-  // the locked ply) up to `endID`. A reconnect burst can append several
+  // Queue every ply of the lock's line after the last one already queued
+  // (or the locked ply) up to `endID`. A reconnect burst can append several
   // plies in a single watcher callback.
   enqueueLiveLockPlies(endID) {
     const queue = this.pruneLiveLockQueue();
-    const ids = getSyncedMainlinePlyIDs(
-      this.game.ptn && this.game.ptn.allPlies,
-      store.state.game && store.state.game.config
-    );
+    const ids = this.getLockedLinePlyIDs();
     if (!ids) return;
     const anchorID = queue.length
       ? queue[queue.length - 1]
@@ -879,17 +959,13 @@ export default class Bot {
     }
   }
 
-  // Drop queued plies that have left the synced main line (a PlayTak
-  // takeback deletes them, and their IDs can be reused by later moves).
-  // Returns the pruned queue.
+  // Drop queued plies that have left the lock's line (a takeback deletes
+  // them, and their IDs can be reused by later moves). Returns the pruned
+  // queue.
   pruneLiveLockQueue() {
     const queue = this.state.lockedQueue || [];
     if (!queue.length) return queue;
-    const ids =
-      getSyncedMainlinePlyIDs(
-        this.game.ptn && this.game.ptn.allPlies,
-        store.state.game && store.state.game.config
-      ) || [];
+    const ids = this.getLockedLinePlyIDs() || [];
     const pruned = queue.filter((id) => ids.includes(id));
     if (pruned.length !== queue.length) {
       this.setState({ lockedQueue: pruned });
@@ -905,6 +981,9 @@ export default class Bot {
   meetsLiveMinimum() {
     const tps = this.state.lockedTPS;
     const result = (this.positions[tps] && this.positions[tps][0]) || null;
+    if (this.hasSoftNodeLimit() && this._interactiveSearchTPS === tps) {
+      return this.meetsSoftNodeLimit();
+    }
     if (result) {
       return this.meetsAnalysisBudget(result);
     }
@@ -915,6 +994,58 @@ export default class Bot {
       nodes: this.state.nodes,
       time: this.state.time,
     });
+  }
+
+  // An engine with a soft node limit (meta.softNodesCap) is sent
+  // `go softnodes` for a limited search, and finishes the depth it is on once
+  // past the limit. A live search is sent `go infinite` and stopped from
+  // here, so it is held to the same rule: judged by the node count alone, it
+  // would be stopped partway through a depth, its lines half-searched.
+  hasSoftNodeLimit() {
+    return this.meta.softNodesCap > 1 && !!this.getAnalysisBudget().nodeLimit;
+  }
+
+  // The depth every line of the locked position has finished
+  lockedDepth() {
+    const depths = (this.positions[this.state.lockedTPS] || [])
+      .map((suggestion) => Number(suggestion && suggestion.depth))
+      .filter((depth) => Number.isFinite(depth));
+    return depths.length ? Math.min(...depths) : 0;
+  }
+
+  // Note the depth finished when the live search first passes its soft node
+  // limit. Called on every update, since the queue that asks whether the
+  // position is done may only fill later.
+  trackSoftNodeLimit() {
+    if (
+      this._softLimitDepth == null &&
+      this.enforcesLiveMinimum &&
+      this.hasSoftNodeLimit() &&
+      this._interactiveSearchTPS === this.state.lockedTPS &&
+      (Number(this.state.nodes) || 0) >= this.getAnalysisBudget().nodeLimit
+    ) {
+      this._softLimitDepth = this.lockedDepth();
+    }
+  }
+
+  // Done once a depth has finished past the soft limit, at the hard cap, or
+  // at the time limit
+  meetsSoftNodeLimit() {
+    const { nodeLimit, timeLimit } = this.getAnalysisBudget();
+    const nodes = Number(this.state.nodes) || 0;
+    if (nodes >= nodeLimit * this.meta.softNodesCap) {
+      return true;
+    }
+    if (
+      timeLimit &&
+      (Number(this.state.time) || 0) >= timeLimit * TIME_BUDGET_FRACTION
+    ) {
+      return true;
+    }
+    this.trackSoftNodeLimit();
+    return (
+      this._softLimitDepth != null && this.lockedDepth() > this._softLimitDepth
+    );
   }
 
   // Move a live-following lock on to the next queued ply once the current
@@ -945,7 +1076,15 @@ export default class Bot {
         this.setState({ lockedQueue: rest });
         return false;
       }
+      if (nextPly.result && nextPly.result.type !== "1") {
+        // The line has reached its end: there is nothing to search there,
+        // so the lock lets go and the search follows the board again
+        this.clearInteractiveLock();
+        this.analyzeInteractive();
+        return true;
+      }
       this._liveMinimumSavedTPS = null;
+      this._softLimitDepth = null;
       this.setInteractiveLock({
         tps: nextPly.tpsAfter,
         plyID: nextPly.id,
@@ -972,10 +1111,59 @@ export default class Bot {
     if (this._liveMinimumSavedTPS === tps) return;
     const analysis = store.state.analysis;
     if (!analysis || !analysis.autoSaveEachPosition) return;
-    const result = (this.positions[tps] && this.positions[tps][0]) || null;
-    if (!this.meetsAnalysisBudget(result)) return;
+    if (!this.meetsLiveMinimum()) return;
     this._liveMinimumSavedTPS = tps;
     this.saveEvalComments(tps, { immediateSave: false });
+  }
+
+  // What went wrong, in words, naming the engine where the words don't
+  describeError(error) {
+    const { kind } = fetchErrorKind(error);
+    if (kind === "unreachable" || kind === "server") {
+      return describeFetchError(i18n, this.label, error);
+    }
+    return formatError(error);
+  }
+
+  // The error as it came, for a bug report: its stack where it has one
+  errorDetailOf(error) {
+    if (!error) {
+      return "";
+    }
+    if (isString(error)) {
+      return error;
+    }
+    if (error.stack) {
+      return String(error.stack);
+    }
+    if (error.message) {
+      return String(error.message);
+    }
+    if (error.filename) {
+      return `${error.filename}:${error.lineno}:${error.colno}`;
+    }
+    try {
+      return JSON.stringify(error);
+    } catch (e) {
+      return String(error);
+    }
+  }
+
+  // The default onError: kept with the engine for its section to show, and
+  // a notification, since the section may not be in view. `detail` is the
+  // error as it came, where `error` has been put into words already.
+  reportError(error, detail) {
+    console.error(this.label + ":", detail || error);
+    const message = this.describeError(error);
+    this.setState({
+      error: message,
+      errorDetail: detail || this.errorDetailOf(error) || null,
+    });
+    notifyError(
+      message.includes(this.label)
+        ? message
+        : i18n.t("error.engine", { engine: this.label, message })
+    );
   }
 
   getInitTPS() {
@@ -1148,7 +1336,9 @@ export default class Bot {
         this.state.halfKomi !== halfKomi ||
         (this.meta.doubleBlackStackOption &&
           !!this.state.openingDoubleBlackStack !==
-            !!this.openingDoubleBlackStack)
+            !!this.openingDoubleBlackStack) ||
+        (this.meta.noEdgeOption &&
+          !!this.state.openingNoEdge !== !!this.openingNoEdge)
       ) {
         // This is a new game
         init.isNewGame = true;
@@ -1157,6 +1347,7 @@ export default class Bot {
           size: this.size,
           halfKomi: halfKomi,
           openingDoubleBlackStack: !!this.openingDoubleBlackStack,
+          openingNoEdge: !!this.openingNoEdge,
         });
 
         if (halfKomi !== usingHalfKomi) {
@@ -1245,12 +1436,10 @@ export default class Bot {
       return;
     }
 
-    const isEachPositionSave = trigger === "position";
+    // One setting covers both moments a position's results are ready: when
+    // the board leaves it mid-search, and when its search completes.
     const isCompletionSave = trigger === "completion";
-    if (
-      (isEachPositionSave && !analysis.autoSaveEachPosition) ||
-      (isCompletionSave && !analysis.autoSaveOnSearchComplete)
-    ) {
+    if (!analysis.autoSaveEachPosition) {
       return;
     }
 
@@ -1361,10 +1550,11 @@ export default class Bot {
           // Position watcher will trigger analysis on the new game
         }
       );
-      // Auto-advance lock when the synced mainline extends (e.g. real player
-      // moves in a live PlayTak game). Spectator/speculative plies past the
-      // server-synced count must not advance the lock — they'll be demoted to
-      // a branch once the actual player moves.
+      // Advance the lock when the main line of a live game is extended by
+      // its players. The main line ends at the server-synced count:
+      // spectator/speculative plies past it must not advance the lock, as
+      // they'll be demoted to a branch once the actual player moves. Once
+      // the game is no longer live, only moves already queued are visited.
       //
       // Keyed on the last synced ply's ID and position: a PlayTak takeback
       // followed by a different move can reuse the same ply ID.
@@ -1379,10 +1569,11 @@ export default class Bot {
         },
         (newKey, oldKey) => {
           if (newKey === oldKey || newKey == null) return;
-          const newLastID = parseInt(newKey, 10);
-          if (!this.state.lockedTPS || !this.state.lockedFollowsMainline) {
-            return;
-          }
+          if (!this.enforcesLiveMinimum) return;
+          const ids = this.getLockedLinePlyIDs();
+          // Its line is gone: nothing left to follow
+          if (!ids || !ids.length) return;
+          const newLastID = ids[ids.length - 1];
           const relock = () => {
             const newPly = this.game.ptn.allPlies[newLastID];
             if (!newPly) return;
@@ -1404,12 +1595,9 @@ export default class Bot {
             relock();
             return;
           }
-          if (this.enforcesLiveMinimum) {
-            this.enqueueLiveLockPlies(newLastID);
-            this.tryAdvanceLiveLock();
-            return;
-          }
-          relock();
+          // New moves wait for the current position to have its search
+          this.enqueueLiveLockPlies(newLastID);
+          this.tryAdvanceLiveLock();
         }
       );
       // Start searching
@@ -1665,29 +1853,51 @@ export default class Bot {
         // The live frontier is left for the interactive lock, so a sweep
         // doesn't spend a fixed-budget search on it first. Looked up afresh
         // on every queue refresh, so a new move turns the old frontier into
-        // an ordinary position.
+        // an ordinary position. A forced run takes every position but the
+        // frontier, saved results or not.
         const canFollowLive = isLive && this.meta.isInteractive && canHandOff;
-        const makePositionFilter = () => {
-          if (!canFollowLive) return savedFilter;
+        const makePositionFilter = (skipSaved = true) => {
+          const skip = skipSaved ? savedFilter : null;
+          if (!canFollowLive) return skip;
           const frontier = this.getLiveFollowTarget();
           const frontierTPS = frontier ? frontier.tpsAfter : null;
-          return (p) =>
-            p.tps !== frontierTPS && (!savedFilter || savedFilter(p));
+          return (p) => p.tps !== frontierTPS && (!skip || skip(p));
         };
 
         // Decided once, so the queue keeps its order (and the board keeps
         // following) if the setting changes mid-sweep.
         const backward = this.analyzesBackward();
 
-        const positions = this.getPositionsToAnalyze(all, analysisPlies, {
+        let positions = this.getPositionsToAnalyze(all, analysisPlies, {
           shouldAnalyzePosition: makePositionFilter(),
           force,
           backward,
         });
+        const forcedFilter = force && makePositionFilter(false);
+        if (forcedFilter) {
+          positions = positions.filter(forcedFilter);
+        }
         const total = analysisPlies.length;
 
         if (!total) {
           return;
+        }
+
+        // The frontier is always left out above, so a live game whose every
+        // other position is covered comes up empty even when the newest move
+        // was never searched. Hand off to it silently, as a sweep would.
+        if (!positions.length && !force) {
+          const ply = getHandoffPly();
+          const frontier = ply && { tps: ply.tpsAfter, plyID: ply.id };
+          if (
+            frontier &&
+            (!savedFilter || savedFilter(frontier)) &&
+            !this.hasResultInMemory(frontier.tps)
+          ) {
+            handoffPly = ply;
+            resolve();
+            return;
+          }
         }
 
         if (!positions.length) {
@@ -1695,11 +1905,17 @@ export default class Bot {
           // search would produce. Offer to run it regardless — clearing
           // unsaved results used to be the only way out of here, and it does
           // nothing at all when the results being skipped are saved ones.
-          handoffPly = getHandoffPly();
-          if (handoffPly) {
-            resolve();
-            return;
-          }
+          // On a live game, a warning answered any way but Analyze Anyway
+          // hands off to the frontier as the sweep would have, unless the
+          // person has since switched to another game. The store knows a game
+          // by its name, which a game opened later can take over once this
+          // one is closed; the PlayTak game ID tells those apart.
+          let analyzingAnyway = false;
+          const gameKey = () => {
+            const { name, config } = store.state.game;
+            return `${name}\n${(config && config.playtakID) || ""}`;
+          };
+          const warnedGame = gameKey();
           this.onWarning("fullyAnalyzed", {
             actions: [
               {
@@ -1707,12 +1923,27 @@ export default class Bot {
                 label: i18n.t("analysis.Analyze Anyway"),
                 color: "textDark",
                 handler: () => {
+                  analyzingAnyway = true;
                   this._analyze(all, { force: true });
                 },
               },
               { icon: "close", color: "textDark" },
             ],
+            onDismiss: () => {
+              if (
+                analyzingAnyway ||
+                this.state.isRunning ||
+                gameKey() !== warnedGame
+              ) {
+                return;
+              }
+              const ply = getHandoffPly();
+              if (ply) {
+                this.handOffToLiveFrontier(ply);
+              }
+            },
           });
+          resolve();
           return;
         }
 
@@ -1842,30 +2073,35 @@ export default class Bot {
         this._sweepShown = null;
         this.onSearchEnd({ isAnalyzingGame: false, isAnalyzingBranch: false });
         if (handoffPly) {
-          // The sweep's last position is the one before the frontier move,
-          // so a board that followed it is left on that move, undone. Show
-          // the position the lock is about to analyze instead.
-          const position = store.state.game.position;
-          if (
-            position.ply &&
-            position.ply.id === handoffPly.id &&
-            !position.plyIsDone
-          ) {
-            store.dispatch("game/GO_TO_PLY", {
-              plyID: handoffPly.id,
-              isDone: true,
-            });
-          }
-          this.setInteractiveEnabled(true, {
-            lock: {
-              tps: handoffPly.tpsAfter,
-              plyID: handoffPly.id,
-              plyIsDone: true,
-              followsMainline: true,
-            },
-          });
+          this.handOffToLiveFrontier(handoffPly);
         }
       }
+    });
+  }
+
+  // Keeps following a live game interactively from its frontier ply.
+  handOffToLiveFrontier(handoffPly) {
+    // The sweep's last position is the one before the frontier move, so a
+    // board that followed it is left on that move, undone. Show the position
+    // the lock is about to analyze instead.
+    const position = store.state.game.position;
+    if (
+      position.ply &&
+      position.ply.id === handoffPly.id &&
+      !position.plyIsDone
+    ) {
+      store.dispatch("game/GO_TO_PLY", {
+        plyID: handoffPly.id,
+        isDone: true,
+      });
+    }
+    this.setInteractiveEnabled(true, {
+      lock: {
+        tps: handoffPly.tpsAfter,
+        plyID: handoffPly.id,
+        plyIsDone: true,
+        followsMainline: true,
+      },
     });
   }
 
@@ -2071,7 +2307,7 @@ export default class Bot {
       let color = initialColor;
       const result = {};
       if (pv !== null) {
-        pv = parsePV(player, color, pv);
+        pv = parsePV(player, color, pv, tps);
         result.ply = pv.splice(0, 1)[0];
         result.followingPlies = pv;
       }
@@ -2146,6 +2382,11 @@ export default class Bot {
         r && r.ply ? (r.ply.text || r.ply.ptn || "").replace(/\*$/, "") : "";
       const metric = (value) => (isNumber(value) ? value : -1);
       const isResultSuperior = (candidate, current) => {
+        const byMate = mateScoreReplaces(
+          candidate.scoreText,
+          current.scoreText
+        );
+        if (byMate !== null) return byMate;
         const depthDiff = metric(candidate.depth) - metric(current.depth);
         if (depthDiff) return depthDiff > 0;
         const nodesDiff = metric(candidate.nodes) - metric(current.nodes);
@@ -2233,6 +2474,11 @@ export default class Bot {
     } else {
       const firstResult = results.find((r) => r !== null);
       const existing = this.positions[tps];
+      // A proof replaces whatever is there, and only a proof replaces one
+      const byMate =
+        firstResult && existing
+          ? mateScoreReplaces(firstResult.scoreText, existing[0].scoreText)
+          : null;
       const isForcedReplace =
         !!firstResult &&
         !!this._forceReplaceTPS &&
@@ -2241,7 +2487,9 @@ export default class Bot {
         isForcedReplace ||
         !existing ||
         existing[0].hash !== hash ||
-        (firstResult && existing[0].nodes < firstResult.nodes)
+        (firstResult &&
+          (byMate === true ||
+            (byMate !== false && existing[0].nodes < firstResult.nodes)))
       ) {
         // Don't overwrite deeper searches for this position unless settings
         // have changed or re-analysis was forced. Once the first forced
@@ -2324,9 +2572,7 @@ export default class Bot {
     let evaluationAfter = null;
 
     // Get evaluationBefore from existing eval comment of previous ply
-    let prevPly = this.plies.find(
-      (prevPly) => prevPly.tpsAfter === ply.tpsBefore
-    );
+    let prevPly = this.findPlyByTPS("tpsAfter", ply.tpsBefore);
     if (prevPly && prevPly.id in this.game.comments.notes) {
       for (let i = 0; i < this.game.comments.notes[prevPly.id].length; i++) {
         evaluationBefore = this.game.comments.notes[prevPly.id][i].evaluation;
@@ -2533,8 +2779,8 @@ export default class Bot {
       // nextPly's eval mark. Saving it never writes nextPly's analysis, but
       // if this bot already saved a note there without a mark and the mark
       // can now be computed, the mark is added to that note in place.
-      const prevPly = this.plies.find((p) => p.tpsAfter === tps);
-      const nextPly = this.plies.find((p) => p.tpsBefore === tps);
+      const prevPly = this.findPlyByTPS("tpsAfter", tps);
+      const nextPly = this.findPlyByTPS("tpsBefore", tps);
 
       const pliesToRefresh = [];
       if (prevPly) {
@@ -2554,7 +2800,7 @@ export default class Bot {
       // 2. There are no plies at all (empty game with starting TPS)
       const isInitialPosition =
         (!prevPly && nextPly && nextPly.id === 0) ||
-        (!prevPly && !nextPly && this.plies.length === 0);
+        (!prevPly && !nextPly && this.savablePlies.length === 0);
 
       pliesToRefresh.forEach((targetPly) => {
         const evalMark = this.calculateEvalMark(targetPly);
@@ -2668,7 +2914,7 @@ export default class Bot {
     } else {
       // For full game/branch analysis, add to existing notes (don't remove them)
       // This allows multiple analyses to be saved and combined
-      this.plies.forEach((ply) => {
+      this.savablePlies.forEach((ply) => {
         const notes = [];
         const evalMark = this.calculateEvalMark(ply);
         const evaluations = this.formatEvalComments(
@@ -2688,7 +2934,7 @@ export default class Bot {
       });
 
       // Also save initial position analysis to ply -1 if available
-      const firstPly = this.plies[0];
+      const firstPly = this.savablePlies[0];
       if (firstPly) {
         const initialTPS = firstPly.tpsBefore;
         const position = this.positions[initialTPS];
@@ -2915,6 +3161,29 @@ export default class Bot {
           messages[plyID] = accepted;
         }
 
+        // New notes are appended after the ply's notes, but the first of
+        // this engine's notes is the one read as its result. When none of
+        // the notes being kept is better than the new best line, move the
+        // kept ones after the new notes.
+        const added = messages[plyID];
+        if (added.length) {
+          const kept = botNoteIndices.filter(
+            ({ idx }) => !indicesToRemove.includes(idx)
+          );
+          if (
+            kept.length &&
+            !kept.some(({ note }) =>
+              this.isNoteSuperior(note.message, added[0])
+            )
+          ) {
+            kept.forEach(({ idx }) => indicesToRemove.push(idx));
+            messages[plyID] = [
+              ...added,
+              ...kept.map(({ note }) => note.message),
+            ];
+          }
+        }
+
         // Collect removals for this ply into the batch
         for (const idx of indicesToRemove) {
           allRemovals.push({ plyID, index: idx });
@@ -3039,6 +3308,17 @@ export default class Bot {
     const existingStats = this.parseNoteStats(
       typeof existingNote === "string" ? existingNote : existingNote.message
     );
+
+    // A forced win or loss needs no more nodes or depth than what it has
+    const byMate = mateScoreReplaces(
+      getScoreText(newNote),
+      getScoreText(
+        typeof existingNote === "string" ? existingNote : existingNote.message
+      )
+    );
+    if (byMate !== null) {
+      return byMate;
+    }
 
     // Compare by nodes first, then depth, then time
     if (existingStats.nodes !== null && newStats.nodes !== null) {

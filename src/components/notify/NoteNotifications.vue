@@ -46,10 +46,12 @@ export default {
       if (ply && ply.id >= 0 && ply.id in this.game.comments.notes) {
         notes = notes.concat(this.game.comments.notes[ply.id]);
       }
-      // Per-ply clock notes (from PlayTak spectating) are structured data, not
-      // messages; never surface them as notifications.
+      // Per-ply clock notes (from PlayTak spectating) and annotation notes
+      // are structured data, not messages; never surface them as
+      // notifications.
       notes = notes.filter(
-        (note) => note.clock1 === null && note.clock2 === null
+        (note) =>
+          note.clock1 === null && note.clock2 === null && !note.annotation
       );
       if (!this.$store.state.ui.notifyAnalysisNotes) {
         notes = notes.filter(

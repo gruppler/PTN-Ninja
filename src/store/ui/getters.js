@@ -5,6 +5,10 @@ import { THEMES, themeForExport } from "../../themes";
 import { notifyError } from "../../utilities";
 import { i18n } from "../../boot/i18n";
 import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
+import { getBoardView } from "../../utils/boardView";
+import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
+import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
+import { spotlightAmount, surroundings } from "../../utils/lighting";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -14,6 +18,16 @@ Object.freeze(THEMES);
 export const themes = (state) => {
   return sortBy([...THEMES, ...state.themes], "name");
 };
+
+// The 3D view's materials, resolved for every part: the set the Materials
+// dialog edits while it is open, else the set that shows
+export const materials = (state, getters, rootState) =>
+  resolveMaterials(
+    shownMaterialSet(
+      state,
+      rootState.themeEditor && rootState.themeEditor.materialsTarget
+    )
+  );
 
 export const theme = (state, getters) => (id) => {
   if (!id) {
@@ -64,6 +78,8 @@ export const gif_filename =
   };
 
 export const gif_url = () => (options) => {
+  // A copy, since the dialog renders from the same options
+  options = { ...options };
   // Theme
   if (options.theme && !isString(options.theme)) {
     options.theme = JSON.stringify(themeForExport(options.theme));
@@ -76,6 +92,14 @@ export const gif_url = () => (options) => {
   if (options.suggestionsByFrame && !isString(options.suggestionsByFrame)) {
     options.suggestionsByFrame = JSON.stringify(options.suggestionsByFrame);
   }
+
+  ["arrows", "highlighter", "highlighterByFrame", "arrowsByFrame"].forEach(
+    (key) => {
+      if (options[key] && !isString(options[key])) {
+        options[key] = JSON.stringify(options[key]);
+      }
+    }
+  );
 
   const params = [];
   Object.keys(options).forEach((key) =>
@@ -104,102 +128,20 @@ export const evalGraphFilename =
     return `${name} - eval-graph.png`;
   };
 
-export const png_url = (state, getters) => (game) => {
-  const params = ["tps=" + game.board.tps];
-
-  // Sizes
-  if (state.pngConfig.imageSize !== "md") {
-    params.push("imageSize=" + state.pngConfig.imageSize);
-  }
-  if (state.pngConfig.textSize !== "md") {
-    params.push("textSize=" + state.pngConfig.textSize);
-  }
-  if (state.pngConfig.bgAlpha !== 1) {
-    params.push("bgAlpha=" + state.pngConfig.bgAlpha);
-  }
-  if (state.pngConfig.moveNumber) {
-    params.push("moveNumber=" + game.board.move.linenum.number);
-  }
-
-  // UI toggles
-  [
-    "axisLabels",
-    "flatCounts",
-    "padding",
-    "stackCounts",
-    "showRoads",
-    "moveNumber",
-    "evalText",
-    "turnIndicator",
-    "unplayedPieces",
-  ].forEach((toggle) => {
-    if (!state.pngConfig[toggle]) {
-      params.push(toggle + "=false");
-    }
-  });
-
-  // Game Tags
-  const tags = [
-    "size",
-    "caps",
-    "flats",
-    "caps1",
-    "flats1",
-    "caps2",
-    "flats2",
-    "komi",
-    "opening",
-  ];
-  if (state.pngConfig.includeNames) {
-    tags.push("player1", "player2");
-  }
-  tags.forEach((tagName) => {
-    const tag = game.tags[tagName];
-    if (tag && tag.value) {
-      params.push(tagName + "=" + encodeURIComponent(tag.value));
-    }
-  });
-
-  // Flat Win Highlights
-  // Inverted, since the renderer draws them unless told not to.
-  if (!state.pngConfig.flatWinHighlights) {
-    params.push("hideFlatWinHighlights=true");
-  }
-
-  // Square Highlights
-  if (state.pngConfig.highlightSquares) {
-    const ply = game.board.ply;
-    if (ply) {
-      params.push("hl=" + encodeURIComponent(ply.toString(true)));
-    }
-  }
-
-  // Filename
-  params.push(
-    "name=" +
-      encodeURIComponent(
-        getters.pngFilename({
-          name: game.name,
-          plyID: game.board.plyID,
-          plyIsDone: game.board.plyIsDone,
-        })
-      )
+export const png_url = (state, getters, rootState, rootGetters) => () => {
+  const { name, position } = rootState.game;
+  return (
+    PNG_URL +
+    "?" +
+    imageLinkQuery(
+      imageOptions({ state: rootState, getters: rootGetters }),
+      getters.pngFilename({
+        name,
+        plyID: position.plyID,
+        plyIsDone: position.plyIsDone,
+      })
+    )
   );
-
-  // Theme
-  if (state.pngConfig.themeID) {
-    let theme = getters.theme(state.pngConfig.themeID);
-    if (theme) {
-      if (theme.isBuiltIn) {
-        theme = theme.id;
-      } else {
-        theme = JSON.stringify(themeForExport(theme, true));
-      }
-      params.push("theme=" + encodeURIComponent(theme));
-    }
-  }
-
-  return PNG_URL + "?" + params.join("&");
 };
 
 const urlEncode = (url) => {
@@ -302,12 +244,14 @@ export const url =
       if (!options.unplayedPieces) {
         delete options.verticalLayout;
         delete options.verticalLayoutAuto;
+        delete options.verticalLayoutStyle;
       }
       if (!options.moveNumber) {
         delete options.evalText;
       }
       if (!options.verticalLayout) {
         delete options.verticalLayoutAuto;
+        delete options.verticalLayoutStyle;
       }
       Object.keys(options.ui).forEach((key) => {
         const value = options.ui[key];
@@ -344,3 +288,45 @@ export const urlUnshort = () => async (id) => {
     return null;
   }
 };
+
+export const boardView = (state) => getBoardView(state);
+
+// The table in the 3D scene under the Spotlight setting's amount
+// (utils/lighting.js surroundings): whether the controls the page floats
+// over it are light, as on a dark background (`dark`), and its colour as
+// drawn under them (`table`). The theme's own outside the 3D view, and
+// until a scene draws.
+export const sceneSurround = (state) =>
+  surroundings(
+    state.theme,
+    getBoardView(state) === "3d" && state.tierDrawn
+      ? spotlightAmount(state.board3DSpotlight)
+      : null
+  );
+// Whether the controls floated over the board's space (the board's buttons,
+// the current move's, the analysis toolbar's) are light: the one answer
+// they all read. What lies on the board's own frame (the move number, the
+// clocks) keeps the theme's own (secondaryDark).
+export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
+
+// Whether the file letters lie between the board and the reserve under it,
+// for a board laid out vertically or not (`vertical`): with the reserve
+// shown and the large coordinates (Craig, 2026-12-05), as TPS-Ninja's
+// getReserveGap has it. Board.vue's container (labels-between) and
+// Piece.vue's reserve (--reserve-gap) both ask it.
+// Whether the 2D board lays the reserve under it as the 3D board does
+// (Vertical Layout Style: Full): the panel as deep, the gap between the
+// board and the panel as tall, each player's pieces in a line of their own.
+// The 2.5D board always does (Craig, 2026-12-10: its gap "should be the
+// same as 3d's and 2d's in full mode"). Board.vue's layout and Piece.vue's
+// reserve both ask it.
+export const fullLayout = (state, getters) =>
+  state.verticalLayoutStyle === "full" || getters.boardView === "2.5d";
+
+export const labelsBetween = (state) => (vertical) =>
+  Boolean(
+    vertical &&
+      state.unplayedPieces &&
+      state.axisLabels &&
+      !state.axisLabelsSmall
+  );

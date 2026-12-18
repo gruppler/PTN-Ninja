@@ -13,6 +13,7 @@
     :data-plies="pliesJson || undefined"
     :data-ply-text="ply.text"
     :data-note="userNoteHtml || undefined"
+    :data-annotations="annotationsJson || undefined"
   >
     <q-chip
       @click="select(ply, isSelected ? !isDone : true)"
@@ -66,7 +67,11 @@
           v-model="menu"
         />
       </q-btn>
-      <q-badge v-if="hasUserNotes" class="note-badge" floating />
+      <q-badge
+        v-if="hasUserNotes || annotationsJson"
+        class="note-badge"
+        floating
+      />
     </q-chip>
     <Result
       v-if="ply.result && !noResult"
@@ -183,8 +188,9 @@ export default {
       }
       return !this.branchUI.isExpanded(this.ply);
     },
-    // A main-line ply past the synced position of a live PlayTak game is a
-    // scratch move, not one that has been played
+    // In a live PlayTak game, any ply that isn't one of the synced main-line
+    // plies is a scratch move, not one that has been played: on the main
+    // line past the live position, or in any branch
     isUnsynced() {
       const config = this.$store.state.game.config;
       if (!config || !config.playtakLive || !config.playtakID) {
@@ -193,7 +199,7 @@ export default {
       // Depend on the count so this updates as live moves arrive
       const synced = config.playtakSyncedMainline;
       const ply = this.ply;
-      if (ply.branch || ply.text === "--" || synced === undefined) {
+      if (ply.text === "--" || synced === undefined) {
         return false;
       }
       const stored = this.ptn.allPlies[ply.id];
@@ -235,11 +241,23 @@ export default {
           n.pv === null &&
           n.pvAfter === null &&
           n.clock1 === null &&
-          n.clock2 === null
+          n.clock2 === null &&
+          !n.annotation
       );
     },
     hasUserNotes() {
       return this.userNotes.length > 0;
+    },
+    // The highlights and arrows drawn on the position after this ply, as
+    // JSON for the ply preview, or null
+    annotationsJson() {
+      const annotations = this.$store.state.game.comments.annotations;
+      const annotation = annotations && annotations[this.ply.id];
+      if (!annotation) return null;
+      const { squares, arrows } = annotation;
+      return Object.keys(squares).length || arrows.length
+        ? JSON.stringify({ squares, arrows })
+        : null;
     },
     userNoteText() {
       return this.userNotes
@@ -356,93 +374,43 @@ export default {
     top: -3px;
   }
 
+  // Each part in the theme's colour for it on the chip's surface: a played
+  // ply's is its player's colour, any other the panel (utils/ptnColors.js)
+  $parts: (
+    "pieceCount": "Count",
+    "specialPiece": "Special",
+    "direction": "Count",
+    "distribution": "Drops",
+    "wallSmash": "Special",
+    "evaluation": "Special",
+  );
   .q-chip {
-    .pieceCount {
-      color: $blue-dark;
-    }
-    .specialPiece {
-      color: $orange-dark;
-    }
-    .direction {
-      color: $blue-dark;
-    }
-    .distribution {
-      color: $green-dark;
-    }
-    .wallSmash {
-      color: $orange-dark;
-    }
-    .evaluation {
-      color: $orange-dark;
-    }
-    &.q-dark {
-      .pieceCount {
-        color: $blue-light;
+    @each $part, $role in $parts {
+      .#{$part} {
+        color: var(--q-color-ptn#{$role}Panel);
       }
-      .specialPiece {
-        color: $orange-light;
-      }
-      .direction {
-        color: $blue-light;
-      }
-      .distribution {
-        color: $green-light;
-      }
-      .wallSmash {
-        color: $orange-light;
-      }
-      .evaluation {
-        color: $orange-light;
+    }
+    @each $player in (1, 2) {
+      &.bg-player#{$player} {
+        @each $part, $role in $parts {
+          .#{$part} {
+            color: var(--q-color-ptn#{$role}#{$player});
+          }
+        }
       }
     }
 
+    // Not played yet, the square in its player's colour on the panel, with
+    // a glow of the other text colour so it reads on any panel; as wide as
+    // the theme has it, and none at 0
     &.q-chip--outline {
-      .pieceCount {
-        color: $blue-dark;
-      }
-      .specialPiece {
-        color: $orange-dark;
-      }
-      .direction {
-        color: $blue-dark;
-      }
-      .distribution {
-        color: $green-dark;
-      }
-      .wallSmash {
-        color: $orange-dark;
-      }
-      .evaluation {
-        color: $orange-dark;
-      }
-      body.panelDark & {
-        .pieceCount {
-          color: $blue-light;
-        }
-        .specialPiece {
-          color: $orange-light;
-        }
-        .direction {
-          color: $blue-light;
-        }
-        .distribution {
-          color: $green-light;
-        }
-        .wallSmash {
-          color: $orange-light;
-        }
-        .evaluation {
-          color: $orange-light;
-        }
-      }
-
-      $blur: 0.5em;
-      body.player1Dark & .ply.color1 .square,
-      body.player2Dark & .ply.color2 .square {
+      $blur: calc(var(--ptn-shadow) * 1em);
+      body.ptnShadow.player1Dark & .ply.color1 .square,
+      body.ptnShadow.player2Dark & .ply.color2 .square {
         text-shadow: 0 0 $blur var(--q-color-textLight);
       }
-      body:not(.player1Dark) & .ply.color1 .square,
-      body:not(.player2Dark) & .ply.color2 .square {
+      body.ptnShadow:not(.player1Dark) & .ply.color1 .square,
+      body.ptnShadow:not(.player2Dark) & .ply.color2 .square {
         text-shadow: 0 0 $blur var(--q-color-textDark);
       }
     }

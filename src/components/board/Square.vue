@@ -70,6 +70,7 @@
 import { last } from "lodash";
 import { isDark, compositeColors } from "src/themes";
 import { transformCoord } from "src/utils/boardTransform";
+import { hoverSquare, selectSquare, squareIsValid } from "./boardInput";
 
 export default {
   name: "Square",
@@ -97,12 +98,18 @@ export default {
         this.game.position.isGameEndFlats
       );
     },
-    isHighlighting() {
-      return this.game.highlighterEnabled;
+    isAnnotating() {
+      return this.$store.getters["game/isAnnotating"];
+    },
+    annotationsActive() {
+      return this.$store.getters["game/annotationsActive"];
+    },
+    visibleHighlighterSquares() {
+      return this.$store.getters["game/visibleHighlighterSquares"];
     },
     highlighterColor() {
       return (
-        this.game.highlighterSquares?.[this.coord] ||
+        this.visibleHighlighterSquares[this.coord] ||
         this.$store.state.ui.highlighterColor
       );
     },
@@ -144,7 +151,7 @@ export default {
         );
       }
 
-      if (this.isHighlighting && this.isHighlighted) {
+      if (this.isHighlighted) {
         composited = compositeColors(composited, this.highlighterColor, 0.75);
       } else if (this.highlightSquares && this.current) {
         composited = compositeColors(
@@ -159,24 +166,7 @@ export default {
         : theme.colors.textDark;
     },
     isHighlighted() {
-      return this.coord in (this.game.highlighterSquares || {});
-    },
-    isEditingTPS() {
-      return this.game.editingTPS !== undefined;
-    },
-    selectedPiece() {
-      return this.$store.state.ui.selectedPiece;
-    },
-    editingTPS: {
-      get() {
-        return this.game.editingTPS;
-      },
-      set(tps) {
-        this.$store.dispatch("game/EDIT_TPS", tps);
-      },
-    },
-    firstMoveNumber() {
-      return this.$store.state.ui.firstMoveNumber;
+      return this.coord in this.visibleHighlighterSquares;
     },
     square() {
       return this.board.squares[this.coord];
@@ -199,7 +189,7 @@ export default {
       return ring;
     },
     current() {
-      if (this.isHighlighting) {
+      if (this.isAnnotating) {
         return false;
       }
       return (
@@ -209,7 +199,7 @@ export default {
     },
     suggestion() {
       return (
-        !this.isHighlighting &&
+        !this.annotationsActive &&
         this.game.hlSquares.length > 0 &&
         this.game.hlSquares.includes(this.square.static.coord)
       );
@@ -421,45 +411,16 @@ export default {
   },
   methods: {
     mouseover() {
-      this.checkValid();
-      this.$store.dispatch("game/HOVER_SQUARE", this.coord);
+      this.valid = hoverSquare(this, this.coord);
     },
     mouseout() {
-      this.$store.dispatch("game/HOVER_SQUARE", null);
-    },
-    checkValid() {
-      this.valid =
-        !this.$store.state.ui.disableBoard &&
-        (this.isEditingTPS ||
-          this.$store.getters["ui/isValidSquare"](this.square));
+      hoverSquare(this, null);
     },
     select(alt = false) {
-      // Highlighter
-      if (this.isHighlighting) {
-        return;
+      if (!this.isAnnotating) {
+        this.valid = squareIsValid(this, this.coord);
       }
-
-      this.checkValid();
-      if (!this.valid) {
-        return;
-      }
-      if (alt && this.isEditingTPS && this.piece) {
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type: this.piece.typeCode },
-        ]);
-      }
-      this.$store.dispatch("game/SELECT_SQUARE", {
-        square: this.square,
-        alt,
-        selectedPiece: this.selectedPiece,
-      });
-      if (this.isEditingTPS) {
-        this.editingTPS = this.$game.board.getTPS(
-          this.selectedPiece.color,
-          this.firstMoveNumber
-        );
-      }
+      selectSquare(this, this.coord, alt);
     },
   },
 };
@@ -472,8 +433,12 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
 .square {
   position: relative;
 
+  // Each square a hair above the one before it, in the order they're drawn
+  // flat. A road's segment reaches into the next square, and Firefox sorts
+  // squares at one height anew as the view turns, so the segment flickered
+  // under its neighbour and could come to rest there.
   .board-space.board-3D & {
-    transform: translateZ(0.001px);
+    transform: translateZ(calc(0.001px + var(--order, 0) * 0.0001px));
   }
 
   .board-container.diamonds1 &,
@@ -550,7 +515,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     left: 0;
     right: 0;
     opacity: 0;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: background-color, opacity;
   }
@@ -590,22 +555,15 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
       opacity: 0.8;
     }
   }
-  .board-container.highlighter & .hl {
+  .board-container.annotating & .hl {
     pointer-events: none;
   }
-  .board-container.highlighter &,
-  .board-container.highlighter & .hl.highlighter {
-    cursor: cell !important;
+  .board-container.annotating &,
+  .board-container.annotating & .hl.highlighter {
+    cursor: crosshair !important;
   }
-  .board-container.highlighter:not(.diamonds3) &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
-  }
-  .board-container.highlighter.diamonds3 &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
+  &.highlighted .hl.highlighter {
+    opacity: 0.75;
   }
 
   .numbers {
@@ -701,7 +659,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   @media (pointer: fine) {
     &.valid:hover {
       cursor: pointer;
-      .board-container:not(.highlighter) & .hl.player {
+      .board-container:not(.annotating) & .hl.player {
         opacity: 0.35;
       }
     }
@@ -717,7 +675,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     > div {
       opacity: 0;
       position: absolute;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing-road-out;
       transition-property: opacity, background-color;
       &.center {
@@ -766,7 +724,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   &.s .road .s,
   &.w .road .w {
     opacity: 0.2;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing-road-in;
     transition-property: opacity, background-color;
   }

@@ -2,7 +2,7 @@
   <large-dialog
     ref="dialog"
     v-model="model"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="hasChanges"
     content-class="ptn-editor-dialog"
     v-bind="$attrs"
   >

@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "The Tinuë Solver's Find Origin no longer goes back past a move that threw the win away."
+    }
+  ]
+}

@@ -176,15 +176,24 @@ export default class GameMutations {
     return taken;
   }
 
+  // Replaces the PTN, keeping the stored annotations as they are (unlike an
+  // edit of the PTN, which takes in changes to its annotation notes)
   replacePTN(ptn, state = this.minState) {
     this.recordChange(() => {
       this.init({ ...this.params, ptn, state });
     });
   }
 
+  // Turns or flips the game, and its annotations with it
   transform(transform) {
-    let ptn = this.toString({ transform });
-    this.replacePTN(ptn);
+    const ptn = this.toString({ transform });
+    const annotations = this._transformAnnotations(transform);
+    this.recordChange(
+      () => {
+        this.init({ ...this.params, ptn, state: this.minState, annotations });
+      },
+      { annotations: { transform } }
+    );
     return ptn;
   }
 
@@ -384,6 +393,7 @@ export default class GameMutations {
     };
     this.notes = remap(this.notes);
     this.chatlog = remap(this.chatlog);
+    this.annotationsByPly = Object.freeze(remap(this.annotationsByPly));
     plies.forEach((ply, id) => {
       ply.id = id;
     });
@@ -1019,6 +1029,12 @@ export default class GameMutations {
     let boardPly = this.board.ply;
     const tps = this.board.tps;
 
+    // Changing the stone just placed rewrites that ply, unless it is one a
+    // live game has played: then the change is a branch of the viewer's own
+    const keepCurrent = Boolean(
+      replaceCurrent && boardPly && this.isProtectedMainlinePly(boardPly.id)
+    );
+
     if (ply.constructor !== Ply) {
       if (Linenum.test(ply) || Result.test(ply)) {
         // Silently ignore line numbers and results
@@ -1027,7 +1043,7 @@ export default class GameMutations {
 
       ply = Ply.parse(ply, {
         id:
-          replaceCurrent && boardPly && !this.board.nextPly
+          replaceCurrent && boardPly && !this.board.nextPly && !keepCurrent
             ? boardPly.id
             : this.plies.length,
         color: replaceCurrent && boardPly ? boardPly.color : this.board.color,
@@ -1065,6 +1081,17 @@ export default class GameMutations {
     ) {
       throw new Error("Invalid first move");
     }
+    // No-edge swap: player 1's first placement keeps off the edges
+    if (
+      !isAlreadyDone &&
+      this.board.isNoEdgePlacement &&
+      (ply.x === 0 ||
+        ply.y === 0 ||
+        ply.x === this.size - 1 ||
+        ply.y === this.size - 1)
+    ) {
+      throw new Error("Invalid first move");
+    }
     if (!isAlreadyDone) {
       if (replaceCurrent && this.board.plyIsDone) {
         this.board._undoMoveset(boardPly.toMoveset(), boardPly.color, boardPly);
@@ -1085,6 +1112,9 @@ export default class GameMutations {
 
     boardPly = this.board.ply;
     let move = this.board.move;
+
+    const replaceInPlace =
+      replaceCurrent && !this.board.nextPly && !keepCurrent;
 
     if (!move.plies[ply.player - 1]) {
       // Next ply in the move
@@ -1142,7 +1172,7 @@ export default class GameMutations {
           this.board.setRoads(equalPly.result ? equalPly.result.roads : null);
           this.board.updatePTNBranchOutput();
         } else {
-          if (replaceCurrent && !this.board.nextPly) {
+          if (replaceInPlace) {
             // Delete newly formed branch
             this.recordChange(() => {
               if (this.board.plyIsDone) {
@@ -1159,7 +1189,7 @@ export default class GameMutations {
         return this.board.updatePositionOutput();
       }
 
-      if (replaceCurrent && !this.board.nextPly) {
+      if (replaceInPlace) {
         // Replace ply
         move.setPly(ply, ply.player - 1);
       } else {

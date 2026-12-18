@@ -2,13 +2,34 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="gif">{{ $t("Configure GIF") }}</dialog-header>
+      <dialog-header icon="gif">
+        {{ $t("Configure GIF") }}
+        <template v-slot:buttons>
+          <q-btn
+            class="collapse-all"
+            icon="less"
+            @click="setAllSectionsOpen(false)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Collapse All") }}</hint>
+          </q-btn>
+          <q-btn
+            class="expand-all"
+            icon="more"
+            @click="setAllSectionsOpen(true)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Expand All") }}</hint>
+          </q-btn>
+        </template>
+      </dialog-header>
     </template>
 
     <div :class="{ 'config-layout': wideLayout }">
@@ -58,39 +79,6 @@
           <img class="block" :src="previewStart" style="max-width: 50%" />
           <img class="block" :src="previewEnd" style="max-width: 50%" />
         </div>
-        <q-item>
-          <q-item-section>
-            {{ $t("Plies") }}
-            <q-range
-              v-model="config.plyRange"
-              :min="0"
-              :max="branchPlies.length - 1"
-              :left-label-value="getPlyLabel(config.plyRange.min)"
-              :right-label-value="getPlyLabel(config.plyRange.max)"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item>
-          <q-item-section>
-            {{ $t("Play Speed") }}
-            <q-slider
-              v-model="config.playSpeed"
-              :min="20"
-              :max="160"
-              :label-value="config.playSpeed + ' ' + $t('FPM')"
-              :step="10"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
         <ThemeSelector
           v-model="config.themeID"
           :config="$store.state.ui.gifConfig"
@@ -99,279 +87,103 @@
           filled
         />
 
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              <span class="float-right" v-html="dimensions" />
-              <span class="float-right q-mr-md" v-html="fileSize" />
-              {{ $t("Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="imageSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[imageSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              {{ $t("Text Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="textSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[textSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>
-              {{ $t("Transparent Background") }}
-            </q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.transparent" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Axis Labels") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.axisLabels" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.axisLabels"
-          v-ripple="config.axisLabels"
+        <settings-section
+          category="gif"
+          section="animation"
+          :title="$t('settings.sections.export.animation')"
+          :open="isSectionOpen('gif/animation')"
+          @update:open="setSectionOpen('gif/animation', $event)"
+          collapsible
         >
-          <q-item-section>
-            <q-item-label>{{ $t("Axis Labels Small") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.axisLabelsSmall"
-              :disable="!config.axisLabels"
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              {{ $t("Plies") }}
+              <q-range
+                v-model="config.plyRange"
+                :min="0"
+                :max="branchPlies.length - 1"
+                :left-label-value="getPlyLabel(config.plyRange.min)"
+                :right-label-value="getPlyLabel(config.plyRange.max)"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Road Connections") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.showRoads" />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              {{ $t("Play Speed") }}
+              <q-slider
+                v-model="config.playSpeed"
+                :min="20"
+                :max="160"
+                :label-value="config.playSpeed + ' ' + $t('FPM')"
+                :step="10"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
+        </settings-section>
 
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Turn Indicator") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.turnIndicator" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.turnIndicator"
-          v-ripple="config.turnIndicator"
+        <settings-section
+          category="gif"
+          section="image"
+          :title="$t('settings.sections.export.image')"
+          :open="isSectionOpen('gif/image')"
+          @update:open="setSectionOpen('gif/image', $event)"
+          collapsible
         >
-          <q-item-section>
-            <q-item-label>{{ $t("Player Names") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.includeNames"
-              :disable="config.turnIndicator"
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                <span class="float-right" v-html="dimensions" />
+                <span class="float-right q-mr-md" v-html="fileSize" />
+                {{ $t("Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="imageSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[imageSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item
-          tag="label"
-          :disable="!config.turnIndicator"
-          v-ripple="config.turnIndicator"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Flat Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.flatCounts"
-              :disable="config.turnIndicator"
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                {{ $t("Text Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="textSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[textSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Stack Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.stackCounts" />
-          </q-item-section>
-        </q-item>
+          <setting-row :entry="entries.transparent" />
+          <setting-row :entry="entries.padding" />
+        </settings-section>
 
-        <q-item
-          tag="label"
-          :disable="centerStackCountsDisabled"
-          v-ripple="!centerStackCountsDisabled"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Center Stack Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="centerStackCountsToggle"
-              :disable="centerStackCountsDisabled"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.turnIndicator || !config.unplayedPieces"
-          v-ripple="config.turnIndicator && config.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Move Number") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.moveNumber"
-              :disable="!config.turnIndicator || !config.unplayedPieces"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.turnIndicator || !config.unplayedPieces"
-          v-ripple="config.turnIndicator && config.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Evaluation Text") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.evalText"
-              :disable="!config.turnIndicator || !config.unplayedPieces"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.unplayedPieces"
-          v-ripple="config.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Board Evaluation Bar") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.boardEvalBar"
-              :disable="!config.unplayedPieces"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Highlight Squares") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.highlightSquares" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Flat Win Highlights") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.flatWinHighlights" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Visualize Suggestions") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.showAnalysisBoard" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.showAnalysisBoard"
-          v-ripple="config.showAnalysisBoard"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Delay Analysis") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.delayAnalysis"
-              :disable="!config.showAnalysisBoard"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Unplayed Pieces") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.unplayedPieces" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.unplayedPieces"
-          v-ripple="config.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Vertical Layout") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.verticalLayout"
-              :disable="!config.unplayedPieces"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Padding") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.padding" />
-          </q-item-section>
-        </q-item>
+        <settings-sections
+          :is-open="isSectionOpen"
+          @update:open="setSectionOpen"
+          collapsible
+        />
       </q-list>
     </div>
 
@@ -400,7 +212,16 @@
 </template>
 
 <script>
+import SettingsSections from "../components/settings/SettingsSections";
 import ThemeSelector from "../components/controls/ThemeSelector";
+import { configScope, localEntry } from "../settings/scope";
+import {
+  IMAGE_IDS,
+  IMAGE_OVERRIDES,
+  playerNames,
+} from "../settings/exportScopes";
+import dialogViewHeight from "./dialogViewHeight";
+import { exportSections } from "./exportSections";
 import { imgUIOptions } from "../store/ui/state";
 import {
   getActiveEvalDisplaySource,
@@ -416,9 +237,33 @@ import { cloneDeep, debounce } from "lodash";
 import { format } from "quasar";
 const { humanStorageSize } = format;
 
+// The GIF's own options, as setting rows
+const entries = {
+  transparent: localEntry("export:transparent", {
+    label: "Transparent Background",
+  }),
+  padding: localEntry("export:padding", { label: "Padding" }),
+};
+const delayAnalysis = localEntry("export:delayAnalysis", {
+  label: "Delay Analysis",
+  dependsOn: "ui:showAnalysisBoard",
+});
+
 export default {
   name: "GIFConfig",
-  components: { ThemeSelector },
+  components: { SettingsSections, ThemeSelector },
+  mixins: [exportSections("gif"), dialogViewHeight],
+  // The rows edit this dialog's config, not the live settings
+  provide() {
+    return {
+      settingsScope: configScope({
+        state: () => ({ ui: this.config, export: this.config }),
+        ids: IMAGE_IDS,
+        overrides: IMAGE_OVERRIDES,
+        local: [playerNames, delayAnalysis, ...Object.values(entries)],
+      }),
+    };
+  },
   data() {
     const sizes = ["xs", "sm", "md", "lg", "xl"];
     return {
@@ -440,6 +285,9 @@ export default {
     };
   },
   computed: {
+    entries() {
+      return entries;
+    },
     game() {
       return this.$store.state.game;
     },
@@ -449,17 +297,6 @@ export default {
     canShare() {
       return this.$store.state.nativeSharing;
     },
-    centerStackCountsDisabled() {
-      return this.config.axisLabels && this.config.axisLabelsSmall;
-    },
-    centerStackCountsToggle: {
-      get() {
-        return this.centerStackCountsDisabled || this.config.centerStackCounts;
-      },
-      set(value) {
-        this.config.centerStackCounts = value;
-      },
-    },
     wideLayout() {
       return this.$q.screen.width >= 800;
     },
@@ -467,7 +304,8 @@ export default {
       if (this.wideLayout) return true;
       return (
         this.previewContainerHeight > 0 &&
-        this.$q.screen.height >= 2 * this.previewContainerHeight
+        (this.dialogViewHeight || this.$q.screen.height) >=
+          2 * this.previewContainerHeight
       );
     },
     options() {
@@ -484,16 +322,10 @@ export default {
         (ply) =>
           ply.text + (options.evalText && getSuffix ? getSuffix(ply) : "")
       );
-      options.hlSquares = options.highlightSquares;
+      options.hlSquares = Boolean(options.highlightSquares);
+      options.hlPieces = Boolean(options.highlightPieces);
       options.hideFlatWinHighlights = !options.flatWinHighlights;
       options.transform = this.$store.state.ui.boardTransform;
-
-      if (
-        this.$store.state.game.highlighterEnabled &&
-        Object.keys(this.$store.state.game.highlighterSquares).length
-      ) {
-        options.highlighter = this.$store.state.game.highlighterSquares;
-      }
 
       if (options.plyRange.min > 0) {
         options.tps =
@@ -515,6 +347,35 @@ export default {
         options.tps,
         ...selectedPlies.map((ply) => ply.tpsAfter || null),
       ];
+
+      // Each frame's highlights and arrows, while the annotation mode shows
+      // them on the board: those of the ply that made its position, or of
+      // the first position
+      if (this.$store.getters["game/isAnnotating"]) {
+        const getAnnotations = this.$store.getters["game/plyAnnotations"];
+        const framePlyIDs = [
+          options.plyRange.min > 0
+            ? this.branchPlies[options.plyRange.min - 1].id
+            : -1,
+          ...selectedPlies.map((ply) => ply.id),
+        ];
+        const frames = framePlyIDs.map((id) => getAnnotations(id));
+        if (frames.some(({ squares }) => Object.keys(squares).length)) {
+          options.highlighterByFrame = frames.map(({ squares }) =>
+            Object.keys(squares).length ? squares : null
+          );
+          options.highlighter = options.highlighterByFrame[0];
+        }
+        if (frames.some(({ arrows }) => arrows.length)) {
+          options.arrowsByFrame = frames.map(({ arrows }) =>
+            arrows.length
+              ? arrows.map(({ from, to, color }) => ({ from, to, color }))
+              : null
+          );
+          options.arrows = options.arrowsByFrame[0];
+          options.arrowOpacity = this.$store.state.ui.arrowOpacity;
+        }
+      }
 
       if (options.showAnalysisBoard) {
         const getSuggestionsForTps =
@@ -627,6 +488,7 @@ export default {
       delete options.playSpeed;
       delete options.includeNames;
       delete options.highlightSquares;
+      delete options.highlightPieces;
       delete options.flatWinHighlights;
 
       return options;
@@ -707,15 +569,20 @@ export default {
       const evaluationsByFrame = this.options.evaluationsByFrame || [];
       const startFrameIndex = this.options.plies?.length ? 1 : 0;
       const endFrameIndex = this.options.plies?.length || 0;
+      const byFrame = (key, index) => (this.options[key] || [])[index] || null;
       const optionsStart = {
         ...this.options,
         plies: this.options.plies[0],
+        highlighter: byFrame("highlighterByFrame", startFrameIndex),
+        arrows: byFrame("arrowsByFrame", startFrameIndex),
         suggestions: suggestionsByFrame[startFrameIndex] || null,
         evaluation: evaluationsByFrame[startFrameIndex] || null,
         wdl: (this.options.wdlsByFrame || [])[startFrameIndex] || null,
       };
       const optionsEnd = {
         ...this.options,
+        highlighter: byFrame("highlighterByFrame", endFrameIndex),
+        arrows: byFrame("arrowsByFrame", endFrameIndex),
         suggestions: suggestionsByFrame[endFrameIndex] || null,
         evaluation: evaluationsByFrame[endFrameIndex] || null,
         wdl: (this.options.wdlsByFrame || [])[endFrameIndex] || null,
@@ -726,6 +593,10 @@ export default {
       delete optionsEnd.evaluationsByFrame;
       delete optionsStart.wdlsByFrame;
       delete optionsEnd.wdlsByFrame;
+      ["highlighterByFrame", "arrowsByFrame"].forEach((key) => {
+        delete optionsStart[key];
+        delete optionsEnd[key];
+      });
 
       TPStoPNG(optionsStart).toBlob((blob) => {
         this.previewStart = URL.createObjectURL(blob);

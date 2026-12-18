@@ -12,6 +12,7 @@
     "test": "cd tests && npm test",
     "test:install": "cd tests && npm install && npx playwright install chromium",
     "test:ui": "cd tests && npm run test:ui",
+    "test:unit": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON 'tests/unit/*.test.mjs'",
     "test:headed": "cd tests && npm run test:headed",
     "dev": "set NODE_OPTIONS=--openssl-legacy-provider && quasar dev -m spa",
     "dev:pwa": "set NODE_OPTIONS=--openssl-legacy-provider && quasar dev -m pwa",
@@ -31,8 +32,11 @@
     "changelog:show": "node scripts/changelog.mjs --show",
     "changelog:prompt": "node scripts/changelog.mjs --prompt",
     "changelog:apply": "node scripts/changelog.mjs --from-file",
+    "changelog:check": "node scripts/changelog.mjs --check",
+    "changelog:collect": "node scripts/changelog.mjs --collect",
     "changelog:version": "node scripts/changelog.mjs --set-version",
-    "changelog:release": "node scripts/changelog.mjs --release"
+    "changelog:release": "node scripts/changelog.mjs --release",
+    "changelog:unreleased": "node scripts/changelog.mjs --unreleased"
   },
   "dependencies": {
     "@open-wc/webpack-import-meta-loader": "^0.4.7",
@@ -52,18 +56,23 @@
     "object-hash": "^3.0.0",
     "qrious": "^4.0.2",
     "quasar": "^1.22.10",
+    "three": "0.187.0",
     "tiny-async-pool": "^2.1.0",
-    "tps-ninja": "^1.1.28",
+    "tps-ninja": "^1.1.30",
     "vue": "^2.6.11",
     "vue-i18n": "^8.22.2",
     "vue-shortkey": "^3.1.7",
-    "vue-smooth-reflow": "^0.1.12"
+    "vue-smooth-reflow": "^0.1.12",
+    "vuedraggable": "^2.24.3"
   },
   "devDependencies": {
     "@babel/plugin-proposal-nullish-coalescing-operator": "^7.18.6",
     "@babel/plugin-proposal-optional-chaining": "^7.21.0",
+    "@babel/plugin-transform-class-properties": "^7.29.7",
+    "@babel/plugin-transform-class-static-block": "^7.29.7",
     "@babel/plugin-transform-nullish-coalescing-operator": "^7.27.1",
     "@babel/plugin-transform-optional-chaining": "^7.28.5",
+    "@babel/plugin-transform-private-methods": "^7.29.7",
     "@quasar/app": "^2.4.2",
     "@quasar/cli": "^2.4.1",
     "@quasar/quasar-app-extension-qmarkdown": "^1.4.4",

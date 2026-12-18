@@ -5,11 +5,13 @@ import { compact, isEmpty, isString, throttle } from "lodash";
 import { notifyError, notifyWarning, notifyUndo } from "../../utilities";
 import { TPStoPNG } from "tps-ninja/src/TPStoPNG.js";
 import { TPStoSVGString } from "tps-ninja/src/TPStoSVG.js";
+import { imageOptions } from "../../utils/imageExport";
+import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
 import TPS from "../../Game/PTN/TPS";
-import { sanitizeBotName } from "../../Game/PTN/Comment";
+import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
 import Linenum from "../../Game/PTN/Linenum";
 import Tag from "../../Game/PTN/Tag";
@@ -36,6 +38,7 @@ import {
   checkPliesForTak,
   checkPlyForTak,
   checkAppendPlyForTak,
+  TAK_SIZES,
 } from "../../bots/tak-annotator";
 
 let gamesDB;
@@ -235,6 +238,9 @@ export const ADD_GAME = async function (
   }
   if (game.highlighterSquares !== undefined) {
     newGame.highlighterSquares = game.highlighterSquares;
+  }
+  if (game.annotations !== undefined) {
+    newGame.annotations = game.annotations;
   }
 
   try {
@@ -589,56 +595,7 @@ export const REMOVE_MULTIPLE_GAMES = async function (
 
 export const EXPORT_PNG = function ({ state }) {
   const game = state;
-  const options = {
-    ...this.state.ui.pngConfig,
-    font: "Roboto",
-    komi: game.config.komi,
-    opening: game.config.opening,
-    tps: game.position.tps,
-    theme: this.getters["ui/theme"](this.state.ui.pngConfig.themeID),
-    hlSquares:
-      this.state.ui.pngConfig.highlightSquares && !state.highlighterEnabled,
-    transform: this.state.ui.boardTransform,
-  };
-
-  // Highlights
-  if (
-    state.highlighterEnabled &&
-    Object.keys(state.highlighterSquares).length
-  ) {
-    options.highlighter = state.highlighterSquares;
-  }
-
-  // Analysis suggestions
-  if (options.showAnalysisBoard) {
-    const suggestions = this.getters["analysis/pngSuggestions"];
-    if (suggestions) {
-      options.suggestions = suggestions;
-    }
-  }
-
-  const ply = game.position.ply;
-  if (ply) {
-    if (game.position.plyIsDone) {
-      const getSuffix = this.getters["analysis/plyEvalSuffix"];
-      const evalSuffix = options.evalText && getSuffix ? getSuffix(ply) : "";
-      options.ply = ply.text + evalSuffix;
-      options.tps = ply.tpsBefore;
-    } else if (options.hlSquares) {
-      options.hl = ply.text;
-    }
-  }
-
-  // Add player names
-  if (options.includeNames) {
-    options.player1 = game.ptn.tags.player1;
-    options.player2 = game.ptn.tags.player2;
-  }
-
-  // Game Tags
-  ["caps", "flats", "caps1", "flats1", "caps2", "flats2"].forEach((tagName) => {
-    options[tagName] = game.ptn.tags[tagName];
-  });
+  const options = imageOptions(this);
 
   const filename = this.getters["ui/imageFilename"]({
     name: game.name,
@@ -859,9 +816,16 @@ export async function FETCH_PLAYTAK_PAST_GAMES(
 }
 
 import { OPENING_DB_API } from "../../constants";
+import { HTTPError, describeFetchError } from "../../utils/fetchError";
 
 export async function FETCH_TAKEXPLORER_GAME({}, { id, state = null }) {
-  const response = await fetch(`${OPENING_DB_API}/game/${id}`);
+  const source = i18n.t("analysis.database.source");
+  let response;
+  try {
+    response = await fetch(`${OPENING_DB_API}/game/${id}`);
+  } catch (error) {
+    throw describeFetchError(i18n, source, error);
+  }
   if (response && response.ok) {
     const text = await response.text();
     const ptn = JSON.parse(text).ptn;
@@ -877,7 +841,9 @@ export async function FETCH_TAKEXPLORER_GAME({}, { id, state = null }) {
         throw "Game does not exist";
       } else {
         const errorData = await response.json().catch(() => null);
-        throw errorData && errorData.message ? errorData.message : "unknown";
+        throw errorData && errorData.message
+          ? errorData.message
+          : describeFetchError(i18n, source, new HTTPError(response.status));
       }
     } else {
       throw "unknown";
@@ -1352,7 +1318,8 @@ export const SAVE_CURRENT_GAME = function ({ commit }, rebuildState) {
         ptnUI: this.state.game.ptnUI,
         editingTPS: game.editingTPS,
         highlighterEnabled: game.highlighterEnabled,
-        highlighterSquares: game.highlighterSquares,
+        arrowsEnabled: game.arrowsEnabled,
+        annotations: game.annotations,
         history: game.history,
         historyIndex: game.historyIndex,
         lastSeen: new Date(),
@@ -1548,26 +1515,189 @@ export const SELECT_GAME = function (
   }
 };
 
-export const SET_HIGHLIGHTER_ENABLED = async ({ commit, state }, enabled) => {
-  commit("SET_HIGHLIGHTER_ENABLED", enabled);
-  const game = { ...state.list[0] };
+// Saves one annotation field of the current game to the database
+const saveCurrentGameAnnotation = async (state, values) => {
+  if (!state.list[0]) {
+    return;
+  }
+  const game = { ...state.list[0], ...values };
+  if (!game.lastSeen) {
+    // Games are listed via the lastSeen index; a record without it
+    // is skipped on load, which would orphan the game.
+    game.lastSeen = new Date();
+  }
   try {
-    game.highlighterEnabled = Boolean(enabled);
     await gamesDB.put("games", game);
   } catch (error) {
     notifyError(error);
   }
 };
 
-export const SET_HIGHLIGHTER_SQUARES = async ({ commit, state }, squares) => {
-  commit("SET_HIGHLIGHTER_SQUARES", squares);
-  const game = { ...state.list[0] };
+// The annotation mode that's on: "highlight" (the Highlighter), "arrow"
+// (Arrows) or null. One is on at a time, and switching between them keeps
+// the session going, with its undo history. Closing it in a game whose PTN
+// has annotation notes writes the annotations there, as one change to the
+// game for the session.
+export const SET_ANNOTATION_MODE = async (
+  { commit, dispatch, getters, rootState, state },
+  mode
+) => {
+  mode = mode === "highlight" || mode === "arrow" ? mode : null;
+  if (
+    !mode &&
+    getters.isAnnotating &&
+    getters.hasNoteAnnotations &&
+    getters.annotationsOutOfSync
+  ) {
+    commit("SYNC_ANNOTATIONS_TO_NOTES");
+    dispatch("SAVE_CURRENT_GAME", true);
+  }
+  commit("SET_ANNOTATION_MODE", mode);
+  if (mode && rootState.ui.lastAnnotationMode !== mode) {
+    // The board's button opens it next time
+    dispatch("ui/SET_UI", ["lastAnnotationMode", mode], { root: true });
+  }
+  await saveCurrentGameAnnotation(state, {
+    highlighterEnabled: state.highlighterEnabled,
+    arrowsEnabled: state.arrowsEnabled,
+  });
+};
+
+// Turning the Highlighter on turns Arrows off, and the other way round.
+// Turning one off that isn't on does nothing.
+export const SET_HIGHLIGHTER_ENABLED = ({ dispatch, state }, enabled) => {
+  if (enabled || state.highlighterEnabled) {
+    return dispatch("SET_ANNOTATION_MODE", enabled ? "highlight" : null);
+  }
+};
+
+export const SET_ARROWS_ENABLED = ({ dispatch, state }, enabled) => {
+  if (enabled || state.arrowsEnabled) {
+    return dispatch("SET_ANNOTATION_MODE", enabled ? "arrow" : null);
+  }
+};
+
+// The board's annotation button: closes the mode that's on, or opens the
+// one used last (the Highlighter, the first time)
+export const TOGGLE_ANNOTATING = ({ dispatch, getters, rootState }) =>
+  dispatch(
+    "SET_ANNOTATION_MODE",
+    getters.isAnnotating
+      ? null
+      : rootState.ui.lastAnnotationMode === "arrow"
+      ? "arrow"
+      : "highlight"
+  );
+
+// The stroke being drawn, shown in place of the position's annotations until
+// it's saved, or null
+export const SET_ANNOTATION_DRAFT = ({ commit }, draft) => {
+  commit("SET_ANNOTATION_DRAFT", draft);
+};
+
+// Saves the highlights and arrows of a position (the current one unless
+// plyID is given) with the game, and ends any stroke being drawn. The change
+// goes into the annotation undo history, not the game's: annotations aren't
+// in the PTN until they're saved to its notes.
+export const SET_POSITION_ANNOTATIONS = (
+  { commit, dispatch, getters },
+  { plyID, squares = {}, arrows = [], record = true }
+) => {
+  if (plyID === undefined) {
+    plyID = getters.positionPlyID;
+  }
+  const before = getters.plyAnnotations(plyID);
+  commit("SET_POSITION_ANNOTATIONS", { plyID, squares, arrows });
+  commit("SET_ANNOTATION_DRAFT", null);
+  const after = getters.plyAnnotations(plyID);
+  if (record && before !== after) {
+    commit("RECORD_ANNOTATION_CHANGE", { plyID, before, after });
+  }
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
+// Shows the position of an annotation change, then sets its annotations
+const applyAnnotationChange = (dispatch, getters, plyID, annotations) => {
+  if (getters.positionPlyID !== plyID) {
+    if (plyID < 0) {
+      dispatch("FIRST");
+    } else {
+      dispatch("GO_TO_PLY", { plyID, isDone: true });
+    }
+  }
+  dispatch("SET_POSITION_ANNOTATIONS", {
+    plyID,
+    squares: annotations.squares,
+    arrows: annotations.arrows,
+    record: false,
+  });
+};
+
+export const UNDO_ANNOTATION = ({ commit, dispatch, getters, state }) => {
+  if (!getters.canUndoAnnotation) {
+    return false;
+  }
+  const index = state.annotationHistoryIndex - 1;
+  const { plyID, before } = state.annotationHistory[index];
+  commit("SET_ANNOTATION_HISTORY_INDEX", index);
   try {
-    game.highlighterSquares = squares || {};
-    await gamesDB.put("games", game);
+    applyAnnotationChange(dispatch, getters, plyID, before);
   } catch (error) {
     notifyError(error);
   }
+  return true;
+};
+
+export const REDO_ANNOTATION = ({ commit, dispatch, getters, state }) => {
+  if (!getters.canRedoAnnotation) {
+    return false;
+  }
+  const index = state.annotationHistoryIndex;
+  const { plyID, after } = state.annotationHistory[index];
+  commit("SET_ANNOTATION_HISTORY_INDEX", index + 1);
+  try {
+    applyAnnotationChange(dispatch, getters, plyID, after);
+  } catch (error) {
+    notifyError(error);
+  }
+  return true;
+};
+
+// What the undo and redo buttons and hotkeys do: annotating, undo and redo
+// its strokes; otherwise, changes to the game
+export const UNDO_OR_UNDRAW = ({ dispatch, getters }) =>
+  dispatch(getters.isAnnotating ? "UNDO_ANNOTATION" : "UNDO");
+
+export const REDO_OR_REDRAW = ({ dispatch, getters }) =>
+  dispatch(getters.isAnnotating ? "REDO_ANNOTATION" : "REDO");
+
+// Writes the drawn annotations into the PTN as notes, as one undoable change
+export const SAVE_ANNOTATIONS_TO_NOTES = ({ commit, dispatch }) => {
+  commit("SAVE_ANNOTATIONS_TO_NOTES");
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
+// Removes the current position's highlights and arrows
+export const CLEAR_ANNOTATIONS = ({ dispatch, getters }) => {
+  const { squares, arrows } = getters.positionAnnotations;
+  if (Object.keys(squares).length || arrows.length) {
+    dispatch("SET_POSITION_ANNOTATIONS", {});
+  }
+};
+
+// What the Clear button, Esc and C do in the annotation mode: remove the
+// current position's annotations, or close the mode if it has none. Outside
+// the mode they do nothing, so a stray C never erases hidden annotations.
+export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, getters }) => {
+  if (!getters.isAnnotating) {
+    return;
+  }
+  const { squares, arrows } = getters.positionAnnotations;
+  if (Object.keys(squares).length || arrows.length) {
+    dispatch("CLEAR_ANNOTATIONS");
+    return;
+  }
+  dispatch("SET_ANNOTATION_MODE", null);
 };
 
 export const HIGHLIGHT_SQUARES = function ({ commit }, args) {
@@ -1761,7 +1891,7 @@ export const ANNOTATE_CURRENT_GAME_TAK = function ({ rootState }) {
   const game = Vue.prototype.$game;
   if (!game) return;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return;
+  if (!TAK_SIZES.includes(size)) return;
   annotateGameTak(game).catch(() => {});
 };
 
@@ -1797,6 +1927,7 @@ export const UNDO = function ({ commit, dispatch }) {
     commit("UNDO");
     dispatch("SAVE_CURRENT_GAME", true);
     followSavedBotName.call(this, entry, "after", "before");
+    reopenAnnotate(dispatch, entry, true);
   });
 };
 
@@ -1807,6 +1938,7 @@ export const REDO = function ({ commit, dispatch }) {
     commit("REDO");
     dispatch("SAVE_CURRENT_GAME", true);
     followSavedBotName.call(this, entry, "before", "after");
+    reopenAnnotate(dispatch, entry, false);
   });
 };
 
@@ -2074,10 +2206,32 @@ export const PARENT_BRANCH = function ({ state, dispatch }) {
   }
 };
 
-export const PARENT_MAIN_BRANCH = function ({ state, dispatch }) {
+export const PARENT_MAIN_BRANCH = function ({ state, dispatch, getters }) {
   const ptn = state.ptn;
   const positionPly = state.position && state.position.ply;
-  if (!ptn || !ptn.allPlies || !positionPly || !positionPly.branch) {
+  if (!ptn || !ptn.allPlies || !positionPly) {
+    return;
+  }
+
+  // On the main line of a live game, past what has been played: back to the
+  // latest move played
+  if (!positionPly.branch) {
+    const config = state.config;
+    if (
+      !config ||
+      !config.playtakLive ||
+      !config.playtakID ||
+      getters.isProtectedMainlinePly(positionPly.id)
+    ) {
+      return;
+    }
+    const synced = Number(config.playtakSyncedMainline) || 0;
+    const ids = synced ? getSyncedMainlinePlyIDs(ptn.allPlies, config) : null;
+    if (ids && ids.length) {
+      selectBranchPly(dispatch, ptn.allPlies[ids[ids.length - 1]]);
+    } else {
+      dispatch("FIRST");
+    }
     return;
   }
 
@@ -2274,6 +2428,34 @@ export const SET_PLAYTAK_CLOCK_NOTE = (
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
+// Remove the clock readings on a ply, as for one the players have taken
+// back. A note that says anything else keeps the rest.
+export const REMOVE_PLAYTAK_CLOCK_NOTES = ({ commit, dispatch }, plyID) => {
+  const game = Vue.prototype.$game;
+  const notes = game && game.notes && game.notes[plyID];
+  if (!notes) {
+    return;
+  }
+  const indices = notes
+    .map((note, index) =>
+      note && (note.clock1 != null || note.clock2 != null) ? index : -1
+    )
+    .filter((index) => index >= 0);
+  if (!indices.length) {
+    return;
+  }
+  // From the last, so the earlier indices still hold
+  indices.reverse().forEach((index) => {
+    const message = stripClockTags(notes[index].message);
+    if (message) {
+      commit("EDIT_NOTE", { plyID, index, message });
+    } else {
+      commit("REMOVE_NOTE", { plyID, index });
+    }
+  });
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
 export const ADD_NOTES = ({ commit, dispatch }, payload) => {
   const messages =
     payload && payload.messages !== undefined ? payload.messages : payload;
@@ -2376,6 +2558,17 @@ export const RENAME_BOT_ANALYSIS_NOTES = function (
     dispatch("analysis/SET", ["savedBotName", newName], { root: true });
   }
   return true;
+};
+
+// After UNDO of an annotation session's change to the PTN, open the mode
+// it was made in to show the annotations it took back; after REDO, close
+// it again
+const reopenAnnotate = (dispatch, entry, isUndo) => {
+  const meta = entry && entry.meta && entry.meta.annotations;
+  if (meta && meta.reopen) {
+    const mode = meta.reopen === "arrow" ? "arrow" : "highlight";
+    dispatch("SET_ANNOTATION_MODE", isUndo ? mode : null);
+  }
 };
 
 // After UNDO or REDO of `entry`, move the saved-results selection from one

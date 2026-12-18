@@ -1,5 +1,8 @@
 <template>
-  <div class="toolbar-analysis-container">
+  <div
+    class="toolbar-analysis-container"
+    :class="{ bare: !showToggle && collapsed }"
+  >
     <div
       class="button-container absolute q-gutter-x-md"
       :class="{ embedded: isEmbedded }"
@@ -117,7 +120,7 @@
         <q-separator
           v-if="showInlineEngineAnalysisButton"
           vertical
-          :dark="$store.state.ui.theme.secondaryDark"
+          :dark="$store.getters['ui/overSceneDark']"
         />
 
         <!-- Save -->
@@ -153,7 +156,7 @@
               <q-item
                 clickable
                 @click="saveAllResultsToNotes"
-                :disable="!hasResults"
+                :disable="!hasResolvedResults"
               >
                 <q-item-section avatar>
                   <q-icon name="save_all" />
@@ -175,23 +178,10 @@
                   }}</q-item-label>
                 </q-item-section>
                 <q-item-section side>
-                  <q-toggle v-model="autoSaveEachPosition" />
-                </q-item-section>
-              </q-item>
-
-              <q-item
-                clickable
-                @click.stop="
-                  autoSaveOnSearchComplete = !autoSaveOnSearchComplete
-                "
-              >
-                <q-item-section>
-                  <q-item-label>{{
-                    $t("analysis.autoSaveOnSearchComplete")
-                  }}</q-item-label>
-                </q-item-section>
-                <q-item-section side>
-                  <q-toggle v-model="autoSaveOnSearchComplete" />
+                  <q-toggle
+                    v-model="autoSaveEachPosition"
+                    :dark="$store.state.ui.theme.accentDark"
+                  />
                 </q-item-section>
               </q-item>
             </q-list>
@@ -233,7 +223,7 @@
               <q-item
                 clickable
                 @click="clearUnsavedResults"
-                :disable="!hasResults"
+                :disable="!hasResolvedResults"
               >
                 <q-item-section avatar>
                   <q-icon name="delete_all_outline" />
@@ -376,6 +366,7 @@
 
       <!-- Show/Hide -->
       <q-btn
+        v-if="showToggle"
         @click="toggle"
         :icon="icon"
         class="toolbar-analysis-toggle dimmed-btn"
@@ -384,7 +375,9 @@
         dense
         flat
       >
-        <hint>{{ collapsed ? $t("Show Analysis") : $t("Hide Analysis") }}</hint>
+        <hint>{{
+          collapsed ? $t("Show Suggestion Bar") : $t("Hide Suggestion Bar")
+        }}</hint>
       </q-btn>
     </div>
     <smooth-reflow class="relative-position">
@@ -577,7 +570,11 @@
 import BotAnalysisItem from "../analysis/BotAnalysisItem";
 import BotProgress from "../analysis/BotProgress";
 import AnalysisItemPlaceholder from "../analysis/AnalysisItemPlaceholder";
-import { parsePV, parseAnalyzedSuggestions } from "../../utilities";
+import {
+  parsePV,
+  parseAnalyzedSuggestions,
+  wheelDeltaY,
+} from "../../utilities";
 import { bots } from "../../bots";
 import { isArray, isNumber, cloneDeep } from "lodash";
 
@@ -616,6 +613,10 @@ export default {
     isEmbedded() {
       return this.$store.state.ui.embed;
     },
+    showToggle() {
+      // An embed's host can hide the button and open or close the bar itself
+      return !this.isEmbedded || this.$store.state.ui.showToolbarAnalysisBtn;
+    },
     icon() {
       return this.collapsed ? "up" : "down";
     },
@@ -634,9 +635,7 @@ export default {
       return this.btnColor;
     },
     btnColor() {
-      return this.$store.state.ui.theme.secondaryDark
-        ? "textLight"
-        : "textDark";
+      return this.$store.getters["ui/overSceneDark"] ? "textLight" : "textDark";
     },
     showAnalysisBoard() {
       return this.$store.state.ui.showAnalysisBoard;
@@ -825,7 +824,8 @@ export default {
           return parseAnalyzedSuggestions(
             ap.suggestions,
             this.game.position.turn,
-            this.game.position.color
+            this.game.position.color,
+            this.tps
           );
         }
         return this.$store.getters["game/suggestions"](this.tps) || [];
@@ -872,7 +872,8 @@ export default {
             this.game.position.color,
             isArray(this.analysis.pv)
               ? this.analysis.pv
-              : this.analysis.pv.split(/\s+/)
+              : this.analysis.pv.split(/\s+/),
+            this.tps
           );
           return {
             ply: pv.splice(0, 1)[0],
@@ -918,12 +919,13 @@ export default {
       }
       return null;
     },
-    positions() {
-      if (!this.botID) return {};
-      return this.analysisState.botPositions?.[this.botID] || {};
+    // The unsaved results of the engine Analyze runs on
+    resolvedPositions() {
+      if (!this.resolvedBotID) return {};
+      return this.analysisState.botPositions?.[this.resolvedBotID] || {};
     },
-    hasResults() {
-      return Object.keys(this.positions).length > 0;
+    hasResolvedResults() {
+      return Object.keys(this.resolvedPositions).length > 0;
     },
     autoSaveEachPosition: {
       get() {
@@ -932,19 +934,6 @@ export default {
       set(value) {
         if (this.$store.state.analysis) {
           this.$store.dispatch("analysis/SET", ["autoSaveEachPosition", value]);
-        }
-      },
-    },
-    autoSaveOnSearchComplete: {
-      get() {
-        return this.analysisState.autoSaveOnSearchComplete || false;
-      },
-      set(value) {
-        if (this.$store.state.analysis) {
-          this.$store.dispatch("analysis/SET", [
-            "autoSaveOnSearchComplete",
-            value,
-          ]);
         }
       },
     },
@@ -1091,12 +1080,13 @@ export default {
       const scrollThreshold =
         this.$store.state.ui.scrollThreshold || window.devicePixelRatio * 100;
 
-      this.deltaY += event.deltaY;
+      const deltaY = wheelDeltaY(event);
+      this.deltaY += deltaY;
       if (Math.abs(this.deltaY) >= scrollThreshold) {
         const times = Math.floor(Math.abs(this.deltaY) / scrollThreshold);
         this.deltaY = this.deltaY % scrollThreshold;
         for (let i = 0; i < times; i++) {
-          if (event.deltaY > 0) {
+          if (deltaY > 0) {
             this.nextSuggestion();
           } else {
             this.prevSuggestion();
@@ -1132,7 +1122,8 @@ export default {
       const scrollThreshold =
         this.$store.state.ui.scrollThreshold || window.devicePixelRatio * 100;
 
-      this.botSelectorDeltaY += event.deltaY;
+      const deltaY = wheelDeltaY(event);
+      this.botSelectorDeltaY += deltaY;
       if (Math.abs(this.botSelectorDeltaY) >= scrollThreshold) {
         const times = Math.floor(
           Math.abs(this.botSelectorDeltaY) / scrollThreshold
@@ -1155,7 +1146,7 @@ export default {
         if (currentIndex < 0) currentIndex = 0;
 
         for (let i = 0; i < times; i++) {
-          if (event.deltaY > 0) {
+          if (deltaY > 0) {
             currentIndex = (currentIndex + 1) % options.length;
           } else {
             currentIndex = (currentIndex - 1 + options.length) % options.length;
@@ -1178,27 +1169,30 @@ export default {
         this.botSelectorDeltaY = 0;
       }, 300);
     },
+    // Saving and clearing act on the engine Analyze runs on: with saved
+    // results shown, the active engine they're from
     saveCurrentPositionToNotes() {
-      if (this.bot) {
-        this.bot.saveEvalComments(this.tps);
+      if (this.resolvedBot) {
+        this.resolvedBot.saveEvalComments(this.tps);
       }
     },
     saveAllResultsToNotes() {
-      if (this.bot) {
-        this.bot.saveEvalComments();
+      if (this.resolvedBot) {
+        this.resolvedBot.saveEvalComments();
       }
     },
     clearCurrentPositionResults() {
-      if (!this.hasResults || !this.hasCurrentBotSuggestions) {
+      if (!this.hasResolvedResults || !this.hasCurrentBotSuggestions) {
         return;
       }
       if (!this.$store.state.analysis) {
         return;
       }
+      const botID = this.resolvedBotID;
       const tps = this.tps;
-      const before = cloneDeep(this.positions[tps]);
+      const before = cloneDeep(this.resolvedPositions[tps]);
       this.$store.commit("analysis/DELETE_BOT_POSITION", {
-        botID: this.botID,
+        botID,
         tps,
       });
       this.notifyUndo({
@@ -1207,7 +1201,7 @@ export default {
         handler: () => {
           if (before) {
             this.$store.commit("analysis/SET_BOT_POSITION", {
-              botID: this.botID,
+              botID,
               tps,
               suggestions: before,
             });
@@ -1216,20 +1210,21 @@ export default {
       });
     },
     clearUnsavedResults() {
-      if (!this.hasResults) {
+      if (!this.hasResolvedResults) {
         return;
       }
       if (!this.$store.state.analysis) {
         return;
       }
-      const before = cloneDeep(this.positions);
-      this.bot.clearResults();
+      const botID = this.resolvedBotID;
+      const before = cloneDeep(this.resolvedPositions);
+      this.resolvedBot.clearResults();
       this.notifyUndo({
         icon: "delete_all_outline",
         message: this.$t("success.resultsCleared"),
         handler: () => {
           this.$store.commit("analysis/SET_BOT_POSITIONS", {
-            botID: this.botID,
+            botID,
             positions: before,
           });
         },
@@ -1355,6 +1350,10 @@ export default {
 <style lang="scss">
 .toolbar-analysis-container {
   padding-bottom: 2px;
+  // Nothing to show: no button, and the bar hidden
+  &.bare {
+    padding-bottom: 0;
+  }
 
   .button-container {
     display: flex;
