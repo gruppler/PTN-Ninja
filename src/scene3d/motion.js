@@ -2714,11 +2714,20 @@ export function motionsFor(
     p.x + pad > box[0] &&
     p.z - pad < box[5] &&
     p.z + pad > box[4];
-  // A group's floor: the highest of its arcs' own
+  // A group's floor: the highest of its arcs' own. One taken over in the
+  // air already stands above where it lands; its arch counts that height
+  // toward its own, rising no higher than the floor above its landing (or
+  // than it is), or each quick step back and forth would lift it a floor
+  // higher than the last
   const floorOf = (group) =>
     Math.max(
-      ...group.motions.map(
-        ({ from, to }) => ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to)
+      ...group.motions.map(({ from, to }) =>
+        Math.max(
+          0,
+          ARC_FLOOR +
+            ARC_PER_SQUARE * arcSquares(from, to) -
+            (from.air ? Math.max(0, from.y - to.y) : 0)
+        )
       )
     );
   const groupOf = new Map();

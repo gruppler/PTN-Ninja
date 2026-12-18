@@ -4476,6 +4476,77 @@ test("a move called back mid-flight goes back from where it is", async ({
   await expectAtPosition(page);
 });
 
+test("a move called back and forth mid-flight rises no higher than one hop", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  // The piece e1 will take, and, each frame, how high it is drawn, the
+  // highest so far, and whether it is coming down
+  await page.evaluate(() => {
+    const { pieces } = window.app.$store.state.game.board;
+    const id = Object.values(pieces)
+      .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+      .sort((a, b) => a.index - b.index)[0].id;
+    const track = (window.__track = { top: -Infinity, falling: false });
+    let last = null;
+    const frame = () => {
+      const p = window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.find((piece) => piece.id === id);
+      track.top = Math.max(track.top, p.y);
+      track.falling = last !== null && p.y < last - 1e-6;
+      last = p.y;
+      track.raf = requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  const track = () =>
+    page.evaluate(() => ({
+      top: window.__track.top,
+      falling: window.__track.falling,
+    }));
+  const step = (name) =>
+    page.evaluate(
+      (name) => window.app.$store.dispatch(name, { half: false, times: 1 }),
+      name
+    );
+  await timeScale(page, 0.1);
+  try {
+    // One hop on its own, to its top
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "e1")
+    );
+    await atRest(page);
+    const hop = (await track()).top;
+    await step("game/PREV");
+    await atRest(page);
+    // Called back each time it comes down (from the top of its arch, if it
+    // rises), a few frames on at the least
+    for (let i = 0; i < 8; i++) {
+      await step(i % 2 ? "game/PREV" : "game/NEXT");
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            let n = 4;
+            const next = () => (--n ? requestAnimationFrame(next) : resolve());
+            requestAnimationFrame(next);
+          })
+      );
+      await expect
+        .poll(async () => (await track()).falling, { timeout: 30000 })
+        .toBe(true);
+    }
+    await atRest(page);
+    // Taking it over in the air adds no arch above where it already is
+    expect((await track()).top).toBeLessThan(hop + 0.2);
+  } finally {
+    await timeScale(page, 1);
+    await page.evaluate(() => cancelAnimationFrame(window.__track.raf));
+  }
+  await expectAtPosition(page);
+});
+
 test("a buried piece fades as its burier lands", async ({ page }) => {
   // c1 holds five, white's b1 flat joins them: the bottom one is buried
   await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,1,21212,x2 1 10"]');
