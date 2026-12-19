@@ -22,6 +22,9 @@ export default {
     showHeader() {
       return this.$store.state.ui.editHeader;
     },
+    hideNotes() {
+      return this.$store.state.ui.editHideNotes;
+    },
     hasChanges() {
       return this.isNewGame || this.ptn !== this.original;
     },
@@ -103,6 +106,9 @@ export default {
     showHeader() {
       this.init();
     },
+    hideNotes(value) {
+      if (this.editor) this.editor.setHideNotes(value);
+    },
   },
   created() {
     // Not reactive data: the editor holds the text, and the component only
@@ -122,6 +128,7 @@ export default {
       parent: this.$refs.editor,
       doc: this.ptn,
       openingSwap: this.openingSwap,
+      hideNotes: this.hideNotes,
       onChange: this.onChange,
       onSave: this.save,
       onHistory: (state) => this.$emit("history", state),
@@ -251,6 +258,11 @@ export default {
   }
   .ptn-userNote {
     font-weight: normal;
+  }
+  .ptn-fold {
+    opacity: 0.55;
+    cursor: pointer;
+    padding: 0 0.25em;
   }
   .ptn-invalid {
     text-decoration: underline wavy $negative;

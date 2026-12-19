@@ -39,6 +39,14 @@
                   $t(showHeader ? "Hide Header Tags" : "Show Header Tags")
                 }}</q-item-section>
               </q-item>
+              <q-item clickable @click="hideNotes = !hideNotes">
+                <q-item-section side>
+                  <q-icon name="notes" />
+                </q-item-section>
+                <q-item-section>{{
+                  $t(hideNotes ? "Show Analysis Notes" : "Hide Analysis Notes")
+                }}</q-item-section>
+              </q-item>
               <q-item clickable @click="reset">
                 <q-item-section side>
                   <q-icon name="undo" />
@@ -95,6 +103,14 @@ export default {
       },
       set(value) {
         this.$store.dispatch("ui/SET_UI", ["editHeader", Boolean(value)]);
+      },
+    },
+    hideNotes: {
+      get() {
+        return this.$store.state.ui.editHideNotes;
+      },
+      set(value) {
+        this.$store.dispatch("ui/SET_UI", ["editHideNotes", Boolean(value)]);
       },
     },
     isNewGame() {

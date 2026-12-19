@@ -6,6 +6,7 @@ import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
+  WidgetType,
   drawSelection,
   keymap,
 } from "@codemirror/view";
@@ -22,6 +23,47 @@ import {
 import { tokenize } from "../../utils/ptnTokens";
 
 const setOpeningSwap = StateEffect.define();
+const setHideNotes = StateEffect.define();
+
+// What stands in for a note that is hidden: the braces stay, this replaces
+// what is between them. Pressing it opens the note by moving the cursor in.
+class FoldWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM(view) {
+    const span = document.createElement("span");
+    span.className = "ptn-fold";
+    span.textContent = "…";
+    span.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      const pos = view.posAtDOM(span);
+      view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+      view.focus();
+    });
+    return span;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+const foldDecoration = Decoration.replace({ widget: new FoldWidget() });
+
+// The notes to draw as `…`: analysis and draw notes, except one the cursor
+// is in or the selection touches
+function foldedNotes(state, notes) {
+  const { from, to, head, empty } = state.selection.main;
+  const ranges = [];
+  for (const { from: start, to: end, inner, kind } of notes) {
+    if (kind === "user" || inner.from >= inner.to) continue;
+    const cursorIn = head >= inner.from && head <= inner.to;
+    const selected = !empty && from < end && to > start;
+    if (!cursorIn && !selected) {
+      ranges.push(foldDecoration.range(inner.from, inner.to));
+    }
+  }
+  return Decoration.set(ranges, true);
+}
 
 const markFor = {};
 const mark = (className) =>
@@ -46,7 +88,7 @@ export function createEditor({
   parent,
   doc = "",
   openingSwap = true,
-  hideNotes = false,
+  hideNotes = true,
   onChange = () => {},
   onSave = () => {},
   onHistory = () => {},
@@ -62,6 +104,38 @@ export function createEditor({
     },
     provide: (field) =>
       EditorView.decorations.from(field, (v) => v.decorations),
+  });
+
+  // Whether hidden notes are folded, and the folds that follow from it
+  let hideNotesNow = hideNotes;
+  const hideField = StateField.define({
+    create: () => hideNotesNow,
+    update(value, transaction) {
+      const effect = transaction.effects.find((e) => e.is(setHideNotes));
+      return effect ? effect.value : value;
+    },
+  });
+  const folds = StateField.define({
+    create: (state) =>
+      state.field(hideField)
+        ? foldedNotes(state, state.field(analysis).notes)
+        : Decoration.none,
+    update(value, transaction) {
+      const state = transaction.state;
+      return transaction.docChanged ||
+        transaction.selection ||
+        transaction.effects.some(
+          (e) => e.is(setHideNotes) || e.is(setOpeningSwap)
+        )
+        ? state.field(hideField)
+          ? foldedNotes(state, state.field(analysis).notes)
+          : Decoration.none
+        : value;
+    },
+    provide: (field) => [
+      EditorView.decorations.from(field),
+      EditorView.atomicRanges.of((view) => view.state.field(field)),
+    ],
   });
 
   let lastHistory = { canUndo: false, canRedo: false };
@@ -100,6 +174,8 @@ export function createEditor({
       spellcheck: "false",
     }),
     analysis,
+    hideField,
+    folds,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         onChange(update.state.doc.toString());
@@ -112,8 +188,6 @@ export function createEditor({
     parent,
     state: EditorState.create({ doc, extensions }),
   });
-
-  const stored = { hideNotes };
 
   return {
     // Replace the text and forget the undo history
@@ -138,7 +212,8 @@ export function createEditor({
       }
     },
     setHideNotes(value) {
-      stored.hideNotes = Boolean(value);
+      hideNotesNow = Boolean(value);
+      view.dispatch({ effects: setHideNotes.of(hideNotesNow) });
     },
     undo: () => undo(view),
     redo: () => redo(view),

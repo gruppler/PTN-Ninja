@@ -890,6 +890,7 @@ export const UNLISTED = {
   "ui:disableUndo": "never",
   "ui:echoHostCommands": "never",
   "ui:editHeader": "never",
+  "ui:editHideNotes": "never",
   "ui:editingBranch": "never",
   "ui:embedConfig": "always",
   "ui:exportDialogSections": "never",

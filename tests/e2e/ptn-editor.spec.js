@@ -4,7 +4,12 @@ const { test, expect, openApp, loadPTN } = require("./helpers");
 const gamePTN = (page) => page.evaluate(() => window.app.$game.ptn);
 const openEditor = async (page) => {
   await page.evaluate(async () => {
-    await window.app.$router.push({ name: "edit" });
+    const router = window.app.$router;
+    // The page is shared: an editor a test left open would be kept as it is
+    if (router.currentRoute.name === "edit") {
+      await router.push({ name: "local" });
+    }
+    await router.push({ name: "edit" });
   });
   await page.locator(".ptn-editor .cm-content").waitFor();
 };
@@ -128,4 +133,106 @@ test("the editor's script loads only when it opens", async ({ browser }) => {
   await openEditor(page);
   await expect(page.locator(".cm-editor")).toHaveCount(1);
   expect((await scripts()).length).toBeGreaterThan(0);
+});
+
+const notesGame =
+  '[Size "5"]\n\n1. a1 {+0.4 pv> e5 c3} e5 {* mine}\n2. c3 {draw: c3=#8bc34a} d4';
+const count = (text, part) => text.split(part).length - 1;
+
+test("analysis notes are hidden, a person's are not", async ({ page }) => {
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  const text = await editorText(page);
+  expect(count(text, "{…}")).toBe(2);
+  expect(text).toContain("* mine");
+  expect(text).not.toContain("pv>");
+});
+
+test("hidden notes are saved", async ({ page }) => {
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" ");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect.poll(() => gamePTN(page)).toContain("{+0.4 pv> e5 c3}");
+  expect(await gamePTN(page)).toContain("{draw: c3=#8bc34a}");
+});
+
+test("a note opens while the cursor is in it", async ({ page }) => {
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  await page.locator(".ptn-editor .ptn-fold").first().click();
+  let text = await editorText(page);
+  expect(text).toContain("pv>");
+  expect(count(text, "{…}")).toBe(1);
+
+  await page.keyboard.press("Control+End");
+  text = await editorText(page);
+  expect(text).not.toContain("pv>");
+  expect(count(text, "{…}")).toBe(2);
+});
+
+test("the menu shows and hides them", async ({ page }) => {
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  await page.locator(".q-card__actions .q-btn").first().click();
+  await page.getByText("Show Analysis Notes").click();
+  await expect(page.locator(".ptn-editor .ptn-fold")).toHaveCount(0);
+  expect(await editorText(page)).toContain("pv>");
+
+  await page.locator(".q-card__actions .q-btn").first().click();
+  await page.getByText("Hide Analysis Notes").click();
+  await expect(page.locator(".ptn-editor .ptn-fold")).toHaveCount(2);
+});
+
+test("replacing everything over hidden notes", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("1. a1");
+
+  expect((await editorText(page)).trim()).toBe("1. a1");
+  expect(errors).toEqual([]);
+});
+
+test("deleting a selection that spans a hidden note", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+  await page.evaluate(() => {
+    window.savedAfterDelete = [];
+    window.app.$store.subscribeAction((action) => {
+      if (action.type === "game/SET_CURRENT_PTN") {
+        window.savedAfterDelete.push(action.payload);
+      }
+    });
+  });
+
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.press("Delete");
+
+  const first = await page.evaluate(
+    () => document.querySelector(".ptn-editor .cm-line").innerText
+  );
+  expect(first.trim()).toBe("");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.savedAfterDelete.length))
+    .toBe(1);
+  const saved = await page.evaluate(() => window.savedAfterDelete[0]);
+  expect(saved).not.toContain("pv>");
+  expect(errors).toEqual([]);
 });
