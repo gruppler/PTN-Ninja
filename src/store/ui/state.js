@@ -84,7 +84,9 @@ const defaultState = {
   disableUndo: false,
   echoHostCommands: false,
   centerStackCounts: false,
+  editFontSize: 1,
   editHeader: false,
+  editHideNotes: true,
   editingBranch: "",
   evalText: true,
   // Which groups of the image, GIF and embed dialogs are open, by dialog and

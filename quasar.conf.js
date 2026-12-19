@@ -3,6 +3,19 @@
 const fs = require("fs");
 const path = require("path");
 
+// The packages that belong to the PTN editor's own chunk: CodeMirror and what
+// it needs. Both `vendor.remove` and the build check below read this list.
+const CODEMIRROR_PACKAGES = [
+  "@codemirror",
+  "@lezer",
+  "@marijn",
+  "style-mod",
+  "w3c-keyname",
+  "crelt",
+];
+const inNodeModules = (packages) =>
+  `[\\\\/]node_modules[\\\\/](${packages.join("|")})[\\\\/]`;
+
 module.exports = function (ctx) {
   // Expose the app version (from package.json) so the client can drive the
   // in-app changelog / "What's New" dialog and version tracking.
@@ -30,7 +43,11 @@ module.exports = function (ctx) {
     // page loads first. three.js is only for the 3D board, so it's kept out
     // and travels with the scene's own chunk.
     vendor: {
-      remove: ["[\\\\/]node_modules[\\\\/]three[\\\\/]"],
+      remove: [
+        "[\\\\/]node_modules[\\\\/]three[\\\\/]",
+        // CodeMirror is for the PTN editor alone
+        inNodeModules(CODEMIRROR_PACKAGES),
+      ],
     },
 
     framework: {
@@ -76,26 +93,40 @@ module.exports = function (ctx) {
           process: require.resolve("process/browser"),
         };
 
-        // three.js is for the 3D board alone: fail the build if it ends up in
-        // a script the page loads at the start
+        // three.js is for the 3D board alone, and CodeMirror for the PTN
+        // editor: fail the build if either ends up in a script the page loads
+        // at the start
+        const lazyLibraries = [
+          {
+            name: "three.js",
+            pattern: /[\\/]node_modules[\\/]three[\\/]/,
+            chunk: "the 3D scene's own chunk",
+          },
+          {
+            name: "CodeMirror",
+            pattern: new RegExp(inNodeModules(CODEMIRROR_PACKAGES)),
+            chunk: "the PTN editor's own chunk",
+          },
+        ];
         cfg.plugins.push({
           apply(compiler) {
-            compiler.hooks.emit.tap("ThreeStaysLazy", (compilation) => {
-              const isThree = (module) =>
-                /[\\/]node_modules[\\/]three[\\/]/.test(
-                  module.resource || ""
-                ) || (module.modules || []).some(isThree);
+            compiler.hooks.emit.tap("LibrariesStayLazy", (compilation) => {
               compilation.chunks.forEach((chunk) => {
-                if (
-                  chunk.canBeInitial() &&
-                  Array.from(chunk.modulesIterable).some(isThree)
-                ) {
-                  compilation.errors.push(
-                    new Error(
-                      `three.js is in "${chunk.name}", which the page loads at the start. It must stay in the 3D scene's own chunk.`
-                    )
-                  );
+                if (!chunk.canBeInitial()) {
+                  return;
                 }
+                lazyLibraries.forEach(({ name, pattern, chunk: home }) => {
+                  const isLibrary = (module) =>
+                    pattern.test(module.resource || "") ||
+                    (module.modules || []).some(isLibrary);
+                  if (Array.from(chunk.modulesIterable).some(isLibrary)) {
+                    compilation.errors.push(
+                      new Error(
+                        `${name} is in "${chunk.name}", which the page loads at the start. It must stay in ${home}.`
+                      )
+                    );
+                  }
+                });
               });
             });
           },
