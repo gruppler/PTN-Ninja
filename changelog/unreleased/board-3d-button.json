@@ -3,7 +3,7 @@
   "changes": [
     {
       "type": "added",
-      "description": "A button over the board switches it between 2D and 3D."
+      "description": "A button over the board switches it between 2D and 3D. Right-click or long-press it to switch between 3D and 2.5D."
     },
     {
       "type": "added",

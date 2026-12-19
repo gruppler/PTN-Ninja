@@ -11,7 +11,8 @@ useWebGLArgs(test);
 /**
  * The 3D button over the board, between Board Preferences and Transform
  * Board: it switches the board between 2D and the tilted view used last
- * (2.5D or 3D, by the Board View setting), as the D hotkey does. An embed
+ * (2.5D or 3D, by the Board View setting), as the D hotkey does. A
+ * right-click or long-press switches to the other tilted view. An embed
  * shows it only with showBoard3DBtn.
  */
 
@@ -155,6 +156,55 @@ test.describe("3D button", () => {
     await hint("2D Board");
   });
 
+  test("a right-click switches to the other tilted view", async ({ page }) => {
+    const button = page.locator(".board-toggles .board-3d-btn");
+    const rightClick = () => button.click({ button: "right" });
+    // From 2D: the tilted view a click wouldn't open
+    await rightClick();
+    await expect.poll(() => boardView(page)).toBe("2.5d");
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(1);
+    await expect(page.locator(".board-space.board-scene")).toHaveCount(0);
+    // Back and forth between the two
+    await rightClick();
+    await expect.poll(() => boardView(page)).toBe("3d");
+    // (the scene's first programs compile slowly under software rendering)
+    await expect(page.locator(".board-space.board-scene")).toHaveCount(1, {
+      timeout: 240000,
+    });
+    await rightClick();
+    await expect.poll(() => boardView(page)).toBe("2.5d");
+    // A click then goes to 2D, and back to the one used last
+    await button.click();
+    await expect.poll(() => boardView(page)).toBe("2d");
+    await button.click();
+    await expect.poll(() => boardView(page)).toBe("2.5d");
+    // No menu of the browser's
+    expect(
+      await page.evaluate(() => {
+        const event = new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        });
+        document
+          .querySelector(".board-toggles .board-3d-btn")
+          .dispatchEvent(event);
+        return event.defaultPrevented;
+      })
+    ).toBe(true);
+  });
+
+  test("its hint names what a right-click switches to", async ({ page }) => {
+    const button = page.locator(".board-toggles .board-3d-btn");
+    const tooltip = page.locator(".q-tooltip").last();
+    await button.hover();
+    await expect(tooltip).toContainText("Right-click: 2.5D Board");
+    await page.mouse.move(600, 600);
+    await expect(page.locator(".q-tooltip")).toHaveCount(0);
+    await setUI(page, "board25D", true);
+    await button.hover();
+    await expect(tooltip).toContainText("Right-click: 3D Board");
+  });
+
   // Where the browser can't draw the 3D scene the board shows 2.5D for 3D
   // (Board.vue sceneUnavailable), and the hint says so, from the first
   // time it shows
@@ -184,6 +234,28 @@ test.describe("3D button", () => {
     expect(
       await page.locator(".board-container .stone").count()
     ).toBeGreaterThan(0);
+  });
+
+  test("a right-click does nothing where the browser can't draw 3D", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+      };
+    });
+    await openGame(page);
+    const button = page.locator(".board-toggles .board-3d-btn");
+    await button.click({ button: "right" });
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.webGL))
+      .toBe(false);
+    expect(await boardView(page)).toBe("2d");
+    await button.hover();
+    const tooltip = page.locator(".q-tooltip").last();
+    await expect(tooltip).toContainText("2.5D Board");
+    await expect(tooltip).not.toContainText("Right-click");
   });
 });
 
