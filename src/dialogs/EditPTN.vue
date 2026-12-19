@@ -23,7 +23,7 @@
     />
 
     <template v-slot:footer>
-      <q-card-actions align="right">
+      <q-card-actions align="left">
         <q-btn icon="menu_vertical" data-test="menu" flat>
           <q-menu
             transition-show="none"
@@ -66,7 +66,7 @@
           dense
           flat
         >
-          <hint>{{ $t("Undo") }}</hint>
+          <hint v-if="!isMobile">{{ $t("Undo") }}</hint>
         </q-btn>
         <q-btn
           @mousedown.prevent
@@ -77,7 +77,7 @@
           dense
           flat
         >
-          <hint>{{ $t("Redo") }}</hint>
+          <hint v-if="!isMobile">{{ $t("Redo") }}</hint>
         </q-btn>
         <q-btn
           @mousedown.prevent
@@ -88,7 +88,7 @@
           dense
           flat
         >
-          <hint>{{ $t("Smaller Text") }}</hint>
+          <hint v-if="!isMobile">{{ $t("Smaller Text") }}</hint>
         </q-btn>
         <q-btn
           @mousedown.prevent
@@ -99,14 +99,15 @@
           dense
           flat
         >
-          <hint>{{ $t("Larger Text") }}</hint>
+          <hint v-if="!isMobile">{{ $t("Larger Text") }}</hint>
         </q-btn>
         <div
           class="col-grow error-message q-px-sm"
           :class="{ 'no-error': !error }"
         >
-          {{ error }}
+          {{ shownError }}
         </div>
+        <q-space class="lt-sm" />
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
         <q-btn
           :label="$t(isNewGame ? 'OK' : 'Save')"
@@ -131,6 +132,8 @@ export default {
   data() {
     return {
       error: "",
+      // The last message, which stays while its row closes
+      shownError: "",
       hasChanges: false,
       history: { canUndo: false, canRedo: false },
     };
@@ -175,11 +178,23 @@ export default {
       },
     },
     maxFontSize: () => MAX_FONT_SIZE,
+    // A tooltip clears the page's selection when its button is touched,
+    // which takes the caret from the editor and closes the keyboard
+    isMobile() {
+      return this.$q.platform.is.mobile;
+    },
     isNewGame() {
       return this.$route.name === "add";
     },
     canEditCurrentPTN() {
       return this.$store.getters["game/canEditCurrentPTN"];
+    },
+  },
+  watch: {
+    error(error) {
+      if (error) {
+        this.shownError = error;
+      }
     },
   },
   methods: {
@@ -243,6 +258,10 @@ export default {
   .error-message {
     color: $negative;
     font-weight: bold;
+    transition: opacity 0.2s, max-height 0.2s, padding 0.2s;
+    &.no-error {
+      opacity: 0;
+    }
   }
 
   @media (max-width: 599px) {
@@ -252,8 +271,12 @@ export default {
     .error-message {
       order: -1;
       flex-basis: 100%;
+      max-height: 6em;
+      overflow: hidden;
       &.no-error {
-        display: none;
+        max-height: 0;
+        padding-top: 0;
+        padding-bottom: 0;
       }
     }
   }

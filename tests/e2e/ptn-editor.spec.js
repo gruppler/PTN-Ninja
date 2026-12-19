@@ -1,4 +1,5 @@
 // @ts-check
+const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN } = require("./helpers");
 
 const gamePTN = (page) => page.evaluate(() => window.app.$game.ptn);
@@ -392,6 +393,35 @@ test("the footer fits a phone", async ({ page }) => {
     ].some((el) => el.getBoundingClientRect().right > width + 1);
   });
   expect(overflow).toBe(false);
+
+  // The editing buttons sit on the left, Cancel and Save on the right
+  // (on a wider phone, where the row has room to spare)
+  await page.setViewportSize({ width: 520, height: 812 });
+  const actions = await page
+    .locator(".ptn-editor-dialog .q-card__actions")
+    .boundingBox();
+  const menu = await button(page, "menu").boundingBox();
+  const wideSave = await page
+    .getByRole("button", { name: "Save" })
+    .boundingBox();
+  expect(menu.x - actions.x).toBeLessThan(16);
+  expect(
+    actions.x + actions.width - (wideSave.x + wideSave.width)
+  ).toBeLessThan(16);
+  await page.setViewportSize({ width: 375, height: 812 });
+
+  // The message's row closes over a moment, keeping its text meanwhile
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("1. a1");
+  const message = page.locator(".error-message");
+  await expect(message).toHaveClass(/no-error/);
+  await expect(message).toHaveText(/\S/);
+  expect(
+    await message.evaluate((el) => getComputedStyle(el).transitionProperty)
+  ).toContain("max-height");
+  await expect
+    .poll(async () => (await message.boundingBox()).height)
+    .toBeLessThan(1);
   await page.setViewportSize(before);
 });
 
@@ -461,6 +491,35 @@ test("the footer buttons keep the focus in the editor", async ({ page }) => {
     expect(await inEditor()).toBe(true);
   }
   await expect.poll(() => editorText(page)).toContain("x");
+});
+
+test("tapping a footer button on a phone leaves the caret alone", async ({
+  browser,
+}) => {
+  // A touched button's tooltip clears the page's selection, which closes a
+  // phone's keyboard; only a phone's page does it
+  const context = await browser.newContext({ ...devices["Pixel 7"] });
+  const page = await context.newPage();
+  await openApp(page);
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  await openEditor(page);
+  await page.locator(".ptn-editor .cm-content").tap();
+  await page.keyboard.type(" x");
+  await page.evaluate(() => {
+    window.cleared = 0;
+    for (const method of ["empty", "removeAllRanges"]) {
+      const original = Selection.prototype[method];
+      Selection.prototype[method] = function () {
+        window.cleared++;
+        return original.apply(this, arguments);
+      };
+    }
+  });
+  for (const name of ["undo", "redo", "text-larger", "text-smaller"]) {
+    await button(page, name).tap();
+  }
+  expect(await page.evaluate(() => window.cleared)).toBe(0);
+  await context.close();
 });
 
 test("New Game opens the editor on the clipboard's text", async ({ page }) => {
