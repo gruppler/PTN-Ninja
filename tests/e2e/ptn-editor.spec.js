@@ -13,6 +13,31 @@ const openEditor = async (page) => {
   });
   await page.locator(".ptn-editor .cm-content").waitFor();
 };
+// Record what the dialog hands to the game on saving; the page is shared, so
+// stop() must be called when the test is done
+const captureSaves = async (page) => {
+  await page.evaluate(() => {
+    window.captured = [];
+    window.stopCapture = window.app.$store.subscribeAction((action) => {
+      if (action.type === "game/SET_CURRENT_PTN") {
+        window.captured.push(action.payload);
+      }
+    });
+  });
+  return {
+    saved: () => page.evaluate(() => window.captured),
+    stop: () => page.evaluate(() => window.stopCapture()),
+  };
+};
+// CodeMirror reports exceptions from view updates with console.error
+const consoleErrors = (page) => {
+  const errors = [];
+  const onMessage = (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  };
+  page.on("console", onMessage);
+  return { errors, stop: () => page.off("console", onMessage) };
+};
 const editorText = (page) =>
   page.evaluate(
     () => document.querySelector(".ptn-editor .cm-content").innerText
@@ -83,14 +108,7 @@ test("pasted Windows line ends are saved as plain ones", async ({ page }) => {
   await openEditor(page);
 
   // What the dialog hands to the game, before the game writes it its own way
-  await page.evaluate(() => {
-    window.savedPTN = [];
-    window.app.$store.subscribeAction((action) => {
-      if (action.type === "game/SET_CURRENT_PTN") {
-        window.savedPTN.push(action.payload);
-      }
-    });
-  });
+  const capture = await captureSaves(page);
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+a");
   await page.evaluate(() => {
@@ -107,7 +125,8 @@ test("pasted Windows line ends are saved as plain ones", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(() => gamePTN(page)).toContain("2. b2 c3");
-  const saved = await page.evaluate(() => window.savedPTN);
+  const saved = await capture.saved();
+  await capture.stop();
   expect(saved).toHaveLength(1);
   expect(saved[0]).toContain("2. b2 c3");
   // (the hidden header tags come from the game, which writes its own \r\n)
@@ -156,10 +175,13 @@ test("hidden notes are saved", async ({ page }) => {
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" ");
+  // The notes are hidden at the moment of saving
+  expect(count(await editorText(page), "{…}")).toBe(2);
   await page.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(() => gamePTN(page)).toContain("{+0.4 pv> e5 c3}");
   expect(await gamePTN(page)).toContain("{draw: c3=#8bc34a}");
+  expect(await gamePTN(page)).toContain("2. c3");
 });
 
 test("a note opens while the cursor is in it", async ({ page }) => {
@@ -192,8 +214,7 @@ test("the menu shows and hides them", async ({ page }) => {
 });
 
 test("replacing everything over hidden notes", async ({ page }) => {
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error));
+  const logged = consoleErrors(page);
   await loadPTN(page, notesGame);
   await openEditor(page);
 
@@ -202,37 +223,73 @@ test("replacing everything over hidden notes", async ({ page }) => {
   await page.keyboard.type("1. a1");
 
   expect((await editorText(page)).trim()).toBe("1. a1");
-  expect(errors).toEqual([]);
+  logged.stop();
+  expect(logged.errors).toEqual([]);
 });
 
 test("deleting a selection that spans a hidden note", async ({ page }) => {
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error));
+  const logged = consoleErrors(page);
   await loadPTN(page, notesGame);
   await openEditor(page);
-  await page.evaluate(() => {
-    window.savedAfterDelete = [];
-    window.app.$store.subscribeAction((action) => {
-      if (action.type === "game/SET_CURRENT_PTN") {
-        window.savedAfterDelete.push(action.payload);
-      }
-    });
-  });
+  const capture = await captureSaves(page);
 
+  // (the header tags are hidden, so line 1 is the first move line) Select
+  // all of it. A selection that overlaps a note opens it, so the whole note
+  // is deleted with its line.
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+End");
   await page.keyboard.press("Delete");
 
-  const first = await page.evaluate(
-    () => document.querySelector(".ptn-editor .cm-line").innerText
+  const lines = await page.evaluate(() =>
+    [...document.querySelectorAll(".ptn-editor .cm-line")].map(
+      (line) => line.innerText
+    )
   );
-  expect(first.trim()).toBe("");
+  expect(lines[0].trim()).toBe("");
+  expect(lines[1]).toContain("{…}");
+  // Only the editing is checked: the game logs its own errors when it takes
+  // a text that starts at move 2, which says nothing about the editor
+  logged.stop();
+  expect(logged.errors).toEqual([]);
   await page.getByRole("button", { name: "Save" }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.savedAfterDelete.length))
-    .toBe(1);
-  const saved = await page.evaluate(() => window.savedAfterDelete[0]);
+  await expect.poll(async () => (await capture.saved()).length).toBe(1);
+  const [saved] = await capture.saved();
+  await capture.stop();
   expect(saved).not.toContain("pv>");
-  expect(errors).toEqual([]);
+  expect(saved).not.toContain("mine");
+  // Nothing hidden elsewhere is dropped
+  expect(saved).toContain("{draw: c3=#8bc34a}");
+});
+
+test("deleting at the edge of a hidden note", async ({ page }) => {
+  const logged = consoleErrors(page);
+  await loadPTN(page, notesGame);
+  await openEditor(page);
+
+  // Just after the last line's note: Backspace takes only the `}`, and the
+  // other note stays hidden
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  expect(count(await editorText(page), "{…}")).toBe(2);
+  await page.keyboard.press("Backspace");
+  let text = await editorText(page);
+  expect(text).toContain("c3=#8bc34a");
+  expect(text).not.toContain("c3=#8bc34a}");
+  expect(text).toContain("{…}");
+
+  // Just before the same note's `{`: Delete takes only the `{`
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Delete");
+  text = await editorText(page);
+  expect(text).not.toContain("{draw");
+  expect(text).toContain("draw: c3=#8bc34a");
+  logged.stop();
+  expect(logged.errors).toEqual([]);
 });
