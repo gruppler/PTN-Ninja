@@ -49,8 +49,10 @@ export default {
     },
     // One undoable step, so Undo takes it back
     reset() {
+      if (this.editor && this.editor.getText() !== this.original) {
+        this.editor.replace(this.original);
+      }
       this.ptn = this.original;
-      if (this.editor) this.editor.replace(this.original);
       this.validate();
     },
     focus() {

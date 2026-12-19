@@ -36,7 +36,9 @@ const consoleErrors = (page) => {
     // The opening explorer fetches from a host that refuses localhost
     if (
       message.type() === "error" &&
-      !/takexplorer|Opening database|ERR_FAILED/.test(message.text())
+      !/takexplorer|Opening database/.test(
+        message.text() + message.location().url
+      )
     )
       errors.push(message.text());
   };
@@ -332,6 +334,10 @@ test("reset can be undone", async ({ page }) => {
   await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
   await openEditor(page);
   const loaded = await editorText(page);
+  // Reset on unchanged text isn't an undo step
+  await button(page, "menu").click();
+  await page.getByText("Reset", { exact: true }).click();
+  await expect(button(page, "undo")).toBeDisabled();
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("x");
