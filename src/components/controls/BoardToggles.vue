@@ -69,10 +69,11 @@
       </q-btn>
 
       <!-- Shows what it switches to: 2D, or the tilted view used last, as
-           its hotkey does -->
+           its hotkey does. A right-click or long-press switches to the other
+           tilted view -->
       <q-btn
         v-if="shown.includes('3d')"
-        @contextmenu.prevent
+        @contextmenu.prevent="swapTiltedView"
         @click="toggleBoard3D"
         :icon="board3D ? '2d' : '3d'"
         :disable="board3DState.disabled"
@@ -87,6 +88,9 @@
           {{ $t(board3DTarget) }}
           <div v-if="hotkeys.UI.board3D">
             {{ $t("Hotkey") }}: {{ hotkeysFormatted.UI.board3D }}
+          </div>
+          <div v-if="$store.state.ui.webGL !== false">
+            {{ $t("hint.rightClick", { action: $t(otherTiltedTarget) }) }}
           </div>
         </hint>
       </q-btn>
@@ -243,6 +247,7 @@ import SettingsLink from "../settings/SettingsLink";
 
 import { HOTKEYS, HOTKEYS_FORMATTED } from "../../keymap";
 import { byId } from "../../settings/registry";
+import { boardViewFlags } from "../../utils/boardView";
 import {
   board3DState,
   fullscreenCapable,
@@ -340,6 +345,10 @@ export default {
         : board25D || webGL === false
         ? "2.5D Board"
         : "3D Board";
+    },
+    // What a right-click switches to: the tilted view not used last
+    otherTiltedTarget() {
+      return this.$store.state.ui.board25D ? "3D Board" : "2.5D Board";
     },
     // As the Board View row's
     board3DState() {
@@ -484,6 +493,22 @@ export default {
     // As the D hotkey does
     toggleBoard3D() {
       this.$store.dispatch("ui/TOGGLE_UI", "board3D");
+    },
+    // A right-click or long-press: the tilted view not used last, from 2D
+    // as well, unless the browser can't draw the 3D scene (the board then
+    // shows 2.5D for both)
+    swapTiltedView() {
+      if (this.board3DState.disabled) {
+        return;
+      }
+      this.askWebGL();
+      if (this.$store.state.ui.webGL === false) {
+        return;
+      }
+      const view = this.$store.state.ui.board25D ? "3d" : "2.5d";
+      Object.entries(boardViewFlags(view)).forEach((flag) =>
+        this.$store.dispatch("ui/SET_UI", flag)
+      );
     },
     // Opens the mode used last, or closes the one that's on
     toggleAnnotating() {

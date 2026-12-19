@@ -797,6 +797,7 @@ export default {
     privateGame: "This game will not be listed",
     ptnColors:
       "Picked to read well on each background. Choose Custom to set your own.",
+    rightClick: "Right-click: {action}",
     ringHarmony:
       "Tints the automatic rings. The theme's harmony doesn't change them.",
     seamlessUniqueness: "One Piece is one pattern",
