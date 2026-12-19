@@ -12,6 +12,8 @@ export default ({ Vue }) => {
     prevent: [
       "input",
       "textarea",
+      // The PTN editor, which is neither
+      ".ptn-editor *",
       ".q-select *",
       ".q-dialog .q-slider *",
       ".setting-buttons *",

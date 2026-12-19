@@ -1,17 +1,5 @@
 <template>
-  <form class="fit" spellcheck="false">
-    <q-input
-      ref="input"
-      type="textarea"
-      v-model="ptn"
-      class="ptn-editor fit"
-      :rules="rules"
-      @keydown.ctrl.enter.prevent="save"
-      autofocus
-      hide-bottom-space
-      no-error-icon
-    />
-  </form>
+  <div ref="editor" class="ptn-editor fit" />
 </template>
 
 <script>
@@ -28,28 +16,6 @@ export default {
       ptn: "",
       original: "",
       header: "",
-      rules: [
-        (moves) => {
-          const result = Game.validate(
-            this.header + moves,
-            false,
-            this.isNewGame
-          );
-          if (result === true) {
-            this.$emit("error", "");
-            return true;
-          } else {
-            if (this.$te(`error["${result}"]`)) {
-              let error = this.$t(`error["${result}"]`);
-              this.$emit("error", error);
-              return error;
-            } else {
-              this.$emit("error", result);
-              return result;
-            }
-          }
-        },
-      ],
     };
   },
   computed: {
@@ -59,13 +25,55 @@ export default {
     hasChanges() {
       return this.isNewGame || this.ptn !== this.original;
     },
+    // The opening is a swap unless the hidden header tags say otherwise
+    openingSwap() {
+      return !/\[Opening\s+"no-swap"\]/i.test(this.header);
+    },
   },
   methods: {
     save() {
-      this.$emit("save", this.header + this.ptn);
+      this.$emit("save", this.header + this.editorText());
     },
     reset() {
-      this.ptn = this.original;
+      this.load(this.original);
+    },
+    undo() {
+      if (this.editor) this.editor.undo();
+    },
+    redo() {
+      if (this.editor) this.editor.redo();
+    },
+    editorText() {
+      return this.editor ? this.editor.getText() : this.ptn;
+    },
+    // Put text in the editor, if it's open yet, and check it
+    load(text) {
+      this.ptn = text;
+      if (this.editor) {
+        this.editor.setOpeningSwap(this.openingSwap);
+        this.editor.load(text);
+      }
+      this.validate();
+    },
+    validate() {
+      clearTimeout(this.validateTimer);
+      const result = Game.validate(
+        this.header + this.ptn,
+        false,
+        this.isNewGame
+      );
+      if (result === true) {
+        this.$emit("error", "");
+      } else if (this.$te(`error["${result}"]`)) {
+        this.$emit("error", this.$t(`error["${result}"]`));
+      } else {
+        this.$emit("error", result);
+      }
+    },
+    onChange(text) {
+      this.ptn = text;
+      clearTimeout(this.validateTimer);
+      this.validateTimer = setTimeout(this.validate, 150);
     },
     async init() {
       if (this.isNewGame) {
@@ -85,7 +93,7 @@ export default {
         this.original = "";
         this.header = "";
       }
-      this.ptn = this.original;
+      this.load(this.original);
     },
   },
   watch: {
@@ -96,30 +104,156 @@ export default {
       this.init();
     },
   },
-  mounted() {
-    this.init();
+  created() {
+    // Not reactive data: the editor holds the text, and the component only
+    // reads it through the callbacks below
+    this.editor = null;
+    this.validateTimer = null;
+  },
+  async mounted() {
+    await this.init();
+    const { createEditor } = await import(
+      /* webpackChunkName: "ptn-editor" */ "./ptnCodeMirror"
+    );
+    if (this._isDestroyed) {
+      return;
+    }
+    this.editor = createEditor({
+      parent: this.$refs.editor,
+      doc: this.ptn,
+      openingSwap: this.openingSwap,
+      onChange: this.onChange,
+      onSave: this.save,
+      onHistory: (state) => this.$emit("history", state),
+    });
+    this.editor.focus();
+  },
+  beforeDestroy() {
+    clearTimeout(this.validateTimer);
+    if (this.editor) {
+      this.editor.destroy();
+      this.editor = null;
+    }
   },
 };
 </script>
 
 <style lang="scss">
 .ptn-editor {
+  background: var(--q-color-panel);
+  color: var(--q-color-textDark);
   font-family: "Source Code Pro";
   font-weight: bold;
 
-  &.q-textarea {
-    .q-field__native {
-      resize: none;
-      padding: 16px;
-    }
-    .q-field__control {
-      height: 100%;
-      padding: 0;
+  body.panelDark & {
+    color: var(--q-color-textLight);
+  }
+
+  .cm-editor {
+    height: 100%;
+    background: transparent;
+    color: inherit;
+    outline: none;
+
+    &.cm-focused {
+      outline: none;
     }
   }
 
-  .q-field__bottom {
-    display: none;
+  .cm-scroller {
+    overflow: auto;
+    font-family: inherit;
+    line-height: 1.8;
+  }
+
+  .cm-content {
+    padding: 16px;
+    caret-color: currentColor;
+  }
+
+  .cm-line {
+    padding: 0;
+  }
+
+  .cm-cursor,
+  .cm-dropCursor {
+    border-left-color: currentColor;
+  }
+
+  .cm-selectionBackground,
+  .cm-editor .cm-selectionLayer .cm-selectionBackground,
+  .cm-editor.cm-focused
+    > .cm-scroller
+    > .cm-selectionLayer
+    .cm-selectionBackground {
+    background: var(--q-color-primary);
+    opacity: 0.4;
+  }
+
+  // Plies are drawn on their player's colour, as in the PTN panel
+  @each $player in 1, 2 {
+    .ptn-ply#{$player} {
+      background: var(--q-color-player#{$player});
+      border: 1px solid var(--q-color-player#{$player});
+      border-radius: 4px;
+      padding: 0 3px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      color: var(--q-color-textDark);
+
+      body.player#{$player}Dark & {
+        color: var(--q-color-textLight);
+      }
+
+      .ptn-count,
+      .ptn-direction {
+        color: var(--q-color-ptnCount#{$player});
+      }
+      .ptn-special,
+      .ptn-wallSmash,
+      .ptn-evaluation {
+        color: var(--q-color-ptnSpecial#{$player});
+      }
+      .ptn-drops {
+        color: var(--q-color-ptnDrops#{$player});
+      }
+    }
+  }
+
+  // Everything else is on the panel
+  .ptn-tagName {
+    color: var(--q-color-ptnCountPanel);
+  }
+  .ptn-tagValue {
+    color: var(--q-color-ptnDropsPanel);
+  }
+  .ptn-resultRoad {
+    color: var(--q-color-ptnRoadPanel);
+  }
+  .ptn-resultFlat,
+  .ptn-resultWin {
+    color: var(--q-color-ptnFlatPanel);
+  }
+  .ptn-resultLoss {
+    color: var(--q-color-ptnLossPanel);
+  }
+  .ptn-linenum,
+  .ptn-nop,
+  .ptn-tagBracket,
+  .ptn-brace,
+  .ptn-resultDash {
+    opacity: 0.55;
+  }
+  .ptn-note,
+  .ptn-noteMeta {
+    opacity: 0.55;
+    font-weight: normal;
+  }
+  .ptn-userNote {
+    font-weight: normal;
+  }
+  .ptn-invalid {
+    text-decoration: underline wavy $negative;
   }
 }
 </style>
