@@ -84,6 +84,7 @@ const defaultState = {
   disableUndo: false,
   echoHostCommands: false,
   centerStackCounts: false,
+  editFontSize: 1,
   editHeader: false,
   editHideNotes: true,
   editingBranch: "",

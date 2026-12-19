@@ -1,9 +1,11 @@
 <template>
-  <div ref="editor" class="ptn-editor fit" />
+  <div ref="editor" class="ptn-editor fit" :style="{ fontSize }" />
 </template>
 
 <script>
 import Game from "../../Game";
+
+const FONT_SIZES = [12, 14, 16, 19, 22];
 
 export default {
   name: "PTNEditor",
@@ -25,6 +27,9 @@ export default {
     hideNotes() {
       return this.$store.state.ui.editHideNotes;
     },
+    fontSize() {
+      return `${FONT_SIZES[this.$store.state.ui.editFontSize] || 14}px`;
+    },
     hasChanges() {
       return this.isNewGame || this.ptn !== this.original;
     },
@@ -35,10 +40,21 @@ export default {
   },
   methods: {
     save() {
-      this.$emit("save", this.header + this.editorText());
+      // The debounced check may not have caught up with the last keystroke
+      this.ptn = this.editorText();
+      if (this.validate() !== true) {
+        return;
+      }
+      this.$emit("save", this.header + this.ptn);
     },
+    // One undoable step, so Undo takes it back
     reset() {
-      this.load(this.original);
+      this.ptn = this.original;
+      if (this.editor) this.editor.replace(this.original);
+      this.validate();
+    },
+    focus() {
+      if (this.editor) this.editor.focus();
     },
     undo() {
       if (this.editor) this.editor.undo();
@@ -72,6 +88,7 @@ export default {
       } else {
         this.$emit("error", result);
       }
+      return result;
     },
     onChange(text) {
       this.ptn = text;

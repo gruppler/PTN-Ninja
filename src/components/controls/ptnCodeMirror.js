@@ -14,6 +14,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   redo,
   redoDepth,
   undo,
@@ -199,6 +200,8 @@ export function createEditor({
     replace(text) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: text },
+        // Typed text just before must not merge into the same undo step
+        annotations: isolateHistory.of("full"),
       });
     },
     getText: () => view.state.doc.toString(),

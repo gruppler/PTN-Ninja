@@ -33,7 +33,12 @@ const captureSaves = async (page) => {
 const consoleErrors = (page) => {
   const errors = [];
   const onMessage = (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    // The opening explorer fetches from a host that refuses localhost
+    if (
+      message.type() === "error" &&
+      !/takexplorer|Opening database|ERR_FAILED/.test(message.text())
+    )
+      errors.push(message.text());
   };
   page.on("console", onMessage);
   return { errors, stop: () => page.off("console", onMessage) };
@@ -233,11 +238,13 @@ test("deleting a selection that spans a hidden note", async ({ page }) => {
   await openEditor(page);
   const capture = await captureSaves(page);
 
-  // (the header tags are hidden, so line 1 is the first move line) Select
-  // all of it. A selection that overlaps a note opens it, so the whole note
-  // is deleted with its line.
+  // (the header tags are hidden) Select all of move 2's line. A selection
+  // that overlaps a note opens it, so the whole note is deleted with its
+  // line; move 1's notes stay hidden.
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");
   await page.keyboard.press("Delete");
 
@@ -246,20 +253,18 @@ test("deleting a selection that spans a hidden note", async ({ page }) => {
       (line) => line.innerText
     )
   );
-  expect(lines[0].trim()).toBe("");
-  expect(lines[1]).toContain("{…}");
-  // Only the editing is checked: the game logs its own errors when it takes
-  // a text that starts at move 2, which says nothing about the editor
+  expect(lines[0]).toContain("{…}");
+  expect(lines[1].trim()).toBe("");
   logged.stop();
   expect(logged.errors).toEqual([]);
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(async () => (await capture.saved()).length).toBe(1);
   const [saved] = await capture.saved();
   await capture.stop();
-  expect(saved).not.toContain("pv>");
-  expect(saved).not.toContain("mine");
+  expect(saved).not.toContain("draw");
   // Nothing hidden elsewhere is dropped
-  expect(saved).toContain("{draw: c3=#8bc34a}");
+  expect(saved).toContain("{+0.4 pv> e5 c3}");
+  expect(saved).toContain("{* mine}");
 });
 
 test("deleting at the edge of a hidden note", async ({ page }) => {
@@ -292,4 +297,108 @@ test("deleting at the edge of a hidden note", async ({ page }) => {
   expect(text).toContain("draw: c3=#8bc34a");
   logged.stop();
   expect(logged.errors).toEqual([]);
+});
+
+const fontSize = (page) =>
+  page.evaluate(
+    () => getComputedStyle(document.querySelector(".ptn-editor")).fontSize
+  );
+const setFontSize = (page, size) =>
+  page.evaluate(
+    (size) => window.app.$store.dispatch("ui/SET_UI", ["editFontSize", size]),
+    size
+  );
+const button = (page, name) => page.locator(`[data-test="${name}"]`);
+
+test("undo and redo", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
+  await openEditor(page);
+  const loaded = await editorText(page);
+  await expect(button(page, "undo")).toBeDisabled();
+  await expect(button(page, "redo")).toBeDisabled();
+
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("x");
+  await expect(button(page, "undo")).toBeEnabled();
+  await button(page, "undo").click();
+  await expect.poll(() => editorText(page)).toBe(loaded);
+  await expect(button(page, "redo")).toBeEnabled();
+  await button(page, "redo").click();
+  await expect.poll(() => editorText(page)).toBe(loaded + "x");
+});
+
+test("reset can be undone", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
+  await openEditor(page);
+  const loaded = await editorText(page);
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("x");
+  await button(page, "menu").click();
+  await page.getByText("Reset", { exact: true }).click();
+  await expect.poll(() => editorText(page)).toBe(loaded);
+  await button(page, "undo").click();
+  await expect.poll(() => editorText(page)).toBe(loaded + "x");
+});
+
+test("text size", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  await setFontSize(page, 1);
+  await openEditor(page);
+  expect(await fontSize(page)).toBe("14px");
+  await button(page, "text-larger").click();
+  await expect.poll(() => fontSize(page)).toBe("16px");
+
+  // The size is kept for the next time the dialog opens
+  await openEditor(page);
+  expect(await fontSize(page)).toBe("16px");
+  expect(
+    await page.evaluate(() => window.app.$store.state.ui.editFontSize)
+  ).toBe(2);
+
+  for (let i = 0; i < 2; i++) await button(page, "text-smaller").click();
+  await expect.poll(() => fontSize(page)).toBe("12px");
+  await expect(button(page, "text-smaller")).toBeDisabled();
+  await setFontSize(page, 1);
+});
+
+test("the footer fits a phone", async ({ page }) => {
+  const before = page.viewportSize();
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openEditor(page);
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("xyz");
+  await expect(page.locator(".error-message")).toHaveText(/\S/);
+
+  const error = await page.locator(".error-message").boundingBox();
+  const save = await page.getByRole("button", { name: "Save" }).boundingBox();
+  expect(error.y + error.height).toBeLessThanOrEqual(save.y + 1);
+  const overflow = await page.evaluate(() => {
+    const dialog = document.querySelector(".ptn-editor-dialog");
+    const width = dialog.getBoundingClientRect().right;
+    return [
+      ...document.querySelectorAll(
+        ".ptn-editor-dialog .q-card__actions > *, .ptn-editor-dialog .q-card__actions .q-btn"
+      ),
+    ].some((el) => el.getBoundingClientRect().right > width + 1);
+  });
+  expect(overflow).toBe(false);
+  await page.setViewportSize(before);
+});
+
+test("invalid text can't be saved right after typing it", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
+  await openEditor(page);
+  const capture = await captureSaves(page);
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" xyz");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".error-message")).toHaveText(/\S/);
+  expect(await capture.saved()).toEqual([]);
+  await expect(page.locator(".ptn-editor")).toBeVisible();
+  await capture.stop();
 });

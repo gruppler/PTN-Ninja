@@ -18,12 +18,13 @@
       @save="save"
       @hasChanges="hasChanges = $event"
       @error="error = $event"
+      @history="history = $event"
       :is-new-game="isNewGame"
     />
 
     <template v-slot:footer>
       <q-card-actions align="right">
-        <q-btn icon="menu_vertical" flat>
+        <q-btn icon="menu_vertical" data-test="menu" flat>
           <q-menu
             transition-show="none"
             transition-hide="none"
@@ -49,14 +50,57 @@
               </q-item>
               <q-item clickable @click="reset">
                 <q-item-section side>
-                  <q-icon name="undo" />
+                  <q-icon name="reset" />
                 </q-item-section>
                 <q-item-section>{{ $t("Reset") }}</q-item-section>
               </q-item>
             </q-list>
           </q-menu>
         </q-btn>
-        <div class="col-grow error-message q-px-sm">
+        <q-btn
+          @click="act('undo')"
+          :disable="!history.canUndo"
+          icon="undo"
+          data-test="undo"
+          dense
+          flat
+        >
+          <hint>{{ $t("Undo") }}</hint>
+        </q-btn>
+        <q-btn
+          @click="act('redo')"
+          :disable="!history.canRedo"
+          icon="redo"
+          data-test="redo"
+          dense
+          flat
+        >
+          <hint>{{ $t("Redo") }}</hint>
+        </q-btn>
+        <q-btn
+          @click="fontSize--"
+          :disable="fontSize <= 0"
+          icon="text_smaller"
+          data-test="text-smaller"
+          dense
+          flat
+        >
+          <hint>{{ $t("Smaller Text") }}</hint>
+        </q-btn>
+        <q-btn
+          @click="fontSize++"
+          :disable="fontSize >= 4"
+          icon="text_larger"
+          data-test="text-larger"
+          dense
+          flat
+        >
+          <hint>{{ $t("Larger Text") }}</hint>
+        </q-btn>
+        <div
+          class="col-grow error-message q-px-sm"
+          :class="{ 'no-error': !error }"
+        >
           {{ error }}
         </div>
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
@@ -83,6 +127,7 @@ export default {
     return {
       error: "",
       hasChanges: false,
+      history: { canUndo: false, canRedo: false },
     };
   },
   computed: {
@@ -113,6 +158,18 @@ export default {
         this.$store.dispatch("ui/SET_UI", ["editHideNotes", Boolean(value)]);
       },
     },
+    fontSize: {
+      get() {
+        return this.$store.state.ui.editFontSize;
+      },
+      set(value) {
+        this.$store.dispatch("ui/SET_UI", [
+          "editFontSize",
+          Math.min(4, Math.max(0, value)),
+        ]);
+        this.refocus();
+      },
+    },
     isNewGame() {
       return this.$route.name === "add";
     },
@@ -124,8 +181,18 @@ export default {
     close() {
       this.$refs.dialog.hide();
     },
+    // A phone's keyboard shouldn't pop up from a button tap
+    refocus() {
+      if (!this.$q.platform.is.mobile) {
+        this.$refs.editor.focus();
+      }
+    },
+    act(action) {
+      this.$refs.editor[action]();
+      this.refocus();
+    },
     reset() {
-      this.$refs.editor.reset();
+      this.act("reset");
     },
     save(notation) {
       if (this.isNewGame) {
@@ -161,6 +228,19 @@ export default {
   .error-message {
     color: $negative;
     font-weight: bold;
+  }
+
+  @media (max-width: 599px) {
+    .q-card__actions {
+      flex-wrap: wrap;
+    }
+    .error-message {
+      order: -1;
+      flex-basis: 100%;
+      &.no-error {
+        display: none;
+      }
+    }
   }
 }
 </style>

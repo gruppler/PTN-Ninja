@@ -889,6 +889,7 @@ export const UNLISTED = {
   "ui:disableText": "never",
   "ui:disableUndo": "never",
   "ui:echoHostCommands": "never",
+  "ui:editFontSize": "never",
   "ui:editHeader": "never",
   "ui:editHideNotes": "never",
   "ui:editingBranch": "never",
