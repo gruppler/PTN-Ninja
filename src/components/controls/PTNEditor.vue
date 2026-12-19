@@ -5,7 +5,7 @@
 <script>
 import Game from "../../Game";
 
-const FONT_SIZES = [12, 14, 16, 19, 22];
+import { FONT_SIZES } from "./ptnEditorSizes";
 
 export default {
   name: "PTNEditor",
@@ -95,16 +95,24 @@ export default {
     onChange(text) {
       this.ptn = text;
       clearTimeout(this.validateTimer);
-      this.validateTimer = setTimeout(this.validate, 150);
+      this.validateTimer = setTimeout(this.validate, 300);
     },
-    async init() {
+    async init(first = false) {
       if (this.isNewGame) {
-        try {
-          this.original =
-            this.value || (await this.$store.dispatch("ui/PASTE"));
-        } catch (error) {
-          console.error(error);
+        let original = this.value;
+        if (!original) {
+          try {
+            original = await this.$store.dispatch("ui/PASTE");
+          } catch (error) {
+            console.error(error);
+          }
         }
+        // The editor can open before the clipboard answers; don't overwrite
+        // what has been typed in the meantime
+        if (first && this.editor && this.editor.getText()) {
+          return;
+        }
+        this.original = original || "";
         this.header = "";
       } else if (this.$game) {
         this.original = (
@@ -136,10 +144,24 @@ export default {
     this.validateTimer = null;
   },
   async mounted() {
-    await this.init();
-    const { createEditor } = await import(
-      /* webpackChunkName: "ptn-editor" */ "./ptnCodeMirror"
-    );
+    // The clipboard (New Game) may take a while; the editor needn't wait
+    const ready = this.init(true);
+    let createEditor;
+    try {
+      ({ createEditor } = await import(
+        /* webpackChunkName: "ptn-editor" */ "./ptnCodeMirror"
+      ));
+    } catch (error) {
+      console.error(error);
+      if (!this._isDestroyed) {
+        this.$emit("error", this.$t('error["Unable to load editor"]'));
+      }
+      return;
+    }
+    // Other games have their text by now; a new game's may still come
+    if (!this.isNewGame) {
+      await ready;
+    }
     if (this._isDestroyed) {
       return;
     }
@@ -206,14 +228,11 @@ export default {
     border-left-color: currentColor;
   }
 
-  .cm-selectionBackground,
-  .cm-editor .cm-selectionLayer .cm-selectionBackground,
-  .cm-editor.cm-focused
-    > .cm-scroller
-    > .cm-selectionLayer
-    .cm-selectionBackground {
+  // The native selection, which shows on the plies' own backgrounds as well
+  // as on the panel; CodeMirror's drawn one would sit behind them
+  ::selection {
     background: var(--q-color-primary);
-    opacity: 0.4;
+    background: color-mix(in srgb, var(--q-color-primary) 45%, transparent);
   }
 
   // Plies are drawn on their player's colour, as in the PTN panel
@@ -274,6 +293,9 @@ export default {
   .ptn-noteMeta {
     opacity: 0.55;
     font-weight: normal;
+  }
+  .ptn-branchName {
+    font-weight: bold;
   }
   .ptn-userNote {
     font-weight: normal;

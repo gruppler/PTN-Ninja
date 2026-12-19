@@ -408,3 +408,99 @@ test("invalid text can't be saved right after typing it", async ({ page }) => {
   await expect(page.locator(".ptn-editor")).toBeVisible();
   await capture.stop();
 });
+
+test("a branch's name is shown, not hidden like a note", async ({ page }) => {
+  await loadPTN(
+    page,
+    '[Size "6"]\n\n1. a1 f6 {+0.4 pv> c3}\n2. b1 f5\n3. c1 e5\n4. d1 d5\n\n{3w1}\n3. c2 e4\n4. c3 e3\n'
+  );
+  await openEditor(page);
+
+  const text = await editorText(page);
+  expect(text).toContain("{3w1}");
+  expect(count(text, "{…}")).toBe(1);
+  expect(text).not.toContain("pv>");
+  await expect(page.locator(".ptn-editor .ptn-branchName")).toHaveText("3w1");
+  expect(
+    await page
+      .locator(".ptn-editor .ptn-branchName")
+      .evaluate((el) => getComputedStyle(el).fontWeight)
+  ).toBe("700");
+});
+
+test("a selection shows on the plies", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
+  await openEditor(page);
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+a");
+
+  // The browser's own selection, which paints over the plies' backgrounds
+  expect(await page.evaluate(() => getSelection().toString())).toContain("a1");
+  for (const selector of [".ptn-ply1", ".ptn-ply2", ".ptn-linenum"]) {
+    const background = await page
+      .locator(`.ptn-editor ${selector}`)
+      .first()
+      .evaluate((el) => getComputedStyle(el, "::selection").backgroundColor);
+    expect(background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background).not.toBe("transparent");
+  }
+  // No second, drawn selection behind the text
+  await expect(page.locator(".ptn-editor .cm-selectionLayer")).toHaveCount(0);
+});
+
+test("the footer buttons keep the focus in the editor", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 d4');
+  await openEditor(page);
+  const inEditor = () =>
+    page.evaluate(() => Boolean(document.activeElement.closest(".ptn-editor")));
+  await page.locator(".ptn-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("x");
+  for (const name of ["undo", "redo", "text-larger", "text-smaller"]) {
+    await button(page, name).click();
+    expect(await inEditor()).toBe(true);
+  }
+  await expect.poll(() => editorText(page)).toContain("x");
+});
+
+test("New Game opens the editor on the clipboard's text", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const text =
+    '[Size "5"]\n\n1. a1 e5\n2. c3 d4\n\n[Size "5"]\n\n1. b1 e4\n2. c2 d3\n';
+  await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+  await page.evaluate(async () => {
+    const router = window.app.$router;
+    if (router.currentRoute.name === "add") {
+      await router.push({ name: "local" });
+    }
+    window.created = [];
+    window.stopCreate = window.app.$store.subscribeAction((action) => {
+      if (action.type === "game/ADD_GAMES") {
+        window.created = action.payload.games.map((game) => game.ptn);
+      }
+    });
+    await router.push({ name: "add", params: { tab: "load", type: "ptn" } });
+  });
+  await page.locator(".ptn-editor .cm-content").waitFor();
+  await expect.poll(() => editorText(page)).toContain("b1");
+
+  // Colours start again at the second game's header: its first ply is the
+  // swapped colour, like the first game's
+  const plies = page.locator(".ptn-editor .ptn-ply");
+  await expect(plies).toHaveCount(8);
+  await expect(plies.nth(0)).toHaveClass(/ptn-ply2/);
+  await expect(plies.nth(4)).toHaveClass(/ptn-ply2/);
+  await expect(plies.nth(5)).toHaveClass(/ptn-ply1/);
+
+  await page
+    .locator(".ptn-editor-dialog")
+    .getByRole("button", { name: "OK", exact: true })
+    .click();
+  await expect.poll(() => page.evaluate(() => window.created.length)).toBe(2);
+  const created = await page.evaluate(() => window.created);
+  expect(created[0]).toContain("a1");
+  expect(created[0]).toContain("d4");
+  expect(created[1]).toContain("b1");
+  expect(created[1]).toContain("d3");
+  await page.evaluate(() => window.stopCreate());
+});

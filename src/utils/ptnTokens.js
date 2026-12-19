@@ -17,6 +17,31 @@ const RESULT_TYPES = {
   "1/2": "resultDraw",
 };
 
+// The parser's rule for a branch name (src/Game/base.js): a note after a blank
+// line, once the game has a ply, and followed directly by a line number
+const startsBlankLine = (text, pos) => {
+  let breaks = 0;
+  let i = pos - 1;
+  while (i >= 0 && isSpace(text.charCodeAt(i))) {
+    const c = text.charCodeAt(i);
+    if (c === 10) {
+      breaks++;
+      if (text.charCodeAt(i - 1) === 13) i--;
+    } else if (c === 13) {
+      breaks++;
+    }
+    i--;
+  }
+  return breaks >= 2 && i >= 0;
+};
+const isBranchName = (text, pos, end) => {
+  if (!startsBlankLine(text, pos)) return false;
+  let next = end;
+  while (next < text.length && isSpace(text.charCodeAt(next))) next++;
+  LINENUM.lastIndex = next;
+  return LINENUM.test(text);
+};
+
 const isSpace = (c) =>
   c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 0xfeff;
 
@@ -30,6 +55,7 @@ export function tokenize(text, { openingSwap = true } = {}) {
   let moveNumber = null; // null: no line number seen yet
   let slot = 0;
   let hasMoveText = false;
+  let pliesSeen = 0; // in this game, passes included
 
   const push = (from, to, type) => {
     if (to > from) tokens.push({ from, to, type });
@@ -85,8 +111,13 @@ export function tokenize(text, { openingSwap = true } = {}) {
         note.kind = "user";
         push(bodyStart, bodyEnd, "userNote");
       } else {
-        if (text.startsWith("draw:", bodyStart)) note.kind = "draw";
-        push(bodyStart, bodyEnd, "note");
+        if (close >= 0 && pliesSeen && isBranchName(text, pos, end)) {
+          note.kind = "branch";
+          push(bodyStart, bodyEnd, "branchName");
+        } else {
+          if (text.startsWith("draw:", bodyStart)) note.kind = "draw";
+          push(bodyStart, bodyEnd, "note");
+        }
       }
       if (close >= 0) push(close, close + 1, "brace");
       pos = end;
@@ -103,6 +134,7 @@ export function tokenize(text, { openingSwap = true } = {}) {
           moveNumber = null;
           slot = 0;
           hasMoveText = false;
+          pliesSeen = 0;
         }
         const nameStart = pos + 1 + m[1].length;
         const valueStart = nameStart + m[2].length + m[3].length;
@@ -170,6 +202,7 @@ export function tokenize(text, { openingSwap = true } = {}) {
       if (m) {
         hasMoveText = true;
         takeSlot();
+        pliesSeen++;
         push(pos, pos + m[0].length, "nop");
         pos += m[0].length;
         continue;
@@ -200,6 +233,7 @@ export function tokenize(text, { openingSwap = true } = {}) {
           part(m[5], "drops");
           part(m[6], "wallSmash");
           if (evaluation) push(end, evalEnd, "evaluation");
+          pliesSeen++;
           plies.push({ from: pos, to: evalEnd, color: takeSlot() });
           pos = evalEnd;
           continue;

@@ -32,7 +32,7 @@
             square
           >
             <q-list>
-              <q-item clickable @click="showHeader = !showHeader">
+              <q-item clickable @click="toggleHeader">
                 <q-item-section side>
                   <q-icon name="header" />
                 </q-item-section>
@@ -40,7 +40,7 @@
                   $t(showHeader ? "Hide Header Tags" : "Show Header Tags")
                 }}</q-item-section>
               </q-item>
-              <q-item clickable @click="hideNotes = !hideNotes">
+              <q-item clickable @click="toggleNotes">
                 <q-item-section side>
                   <q-icon name="notes" />
                 </q-item-section>
@@ -58,6 +58,7 @@
           </q-menu>
         </q-btn>
         <q-btn
+          @mousedown.prevent
           @click="act('undo')"
           :disable="!history.canUndo"
           icon="undo"
@@ -68,6 +69,7 @@
           <hint>{{ $t("Undo") }}</hint>
         </q-btn>
         <q-btn
+          @mousedown.prevent
           @click="act('redo')"
           :disable="!history.canRedo"
           icon="redo"
@@ -78,6 +80,7 @@
           <hint>{{ $t("Redo") }}</hint>
         </q-btn>
         <q-btn
+          @mousedown.prevent
           @click="fontSize--"
           :disable="fontSize <= 0"
           icon="text_smaller"
@@ -88,8 +91,9 @@
           <hint>{{ $t("Smaller Text") }}</hint>
         </q-btn>
         <q-btn
+          @mousedown.prevent
           @click="fontSize++"
-          :disable="fontSize >= 4"
+          :disable="fontSize >= maxFontSize"
           icon="text_larger"
           data-test="text-larger"
           dense
@@ -118,6 +122,7 @@
 
 <script>
 import PTNEditor from "../components/controls/PTNEditor.vue";
+import { MAX_FONT_SIZE } from "../components/controls/ptnEditorSizes";
 
 export default {
   name: "EditPTN",
@@ -165,11 +170,11 @@ export default {
       set(value) {
         this.$store.dispatch("ui/SET_UI", [
           "editFontSize",
-          Math.min(4, Math.max(0, value)),
+          Math.min(MAX_FONT_SIZE, Math.max(0, value)),
         ]);
-        this.refocus();
       },
     },
+    maxFontSize: () => MAX_FONT_SIZE,
     isNewGame() {
       return this.$route.name === "add";
     },
@@ -187,12 +192,22 @@ export default {
         this.$refs.editor.focus();
       }
     },
+    // Undo and redo: the buttons keep focus where it was (mousedown is
+    // prevented), so the keyboard stays up on a phone
     act(action) {
       this.$refs.editor[action]();
+    },
+    toggleHeader() {
+      this.showHeader = !this.showHeader;
+      this.refocus();
+    },
+    toggleNotes() {
+      this.hideNotes = !this.hideNotes;
       this.refocus();
     },
     reset() {
-      this.act("reset");
+      this.$refs.editor.reset();
+      this.refocus();
     },
     save(notation) {
       if (this.isNewGame) {

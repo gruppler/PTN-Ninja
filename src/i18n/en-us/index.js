@@ -685,6 +685,8 @@ export default {
     Offline: "Offline",
     "Player exists": "That name is already taken",
     "Unable to download": "Unable to download files",
+    "Unable to load editor":
+      "Unable to load the editor. Check your connection and try again.",
     "Unable to read clipboard": "Unable to read clipboard",
     unknown: "An unknown error occurred",
     "Unrecognized tag": "Unrecognized tag",

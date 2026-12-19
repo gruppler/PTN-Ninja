@@ -3,6 +3,19 @@
 const fs = require("fs");
 const path = require("path");
 
+// The packages that belong to the PTN editor's own chunk: CodeMirror and what
+// it needs. Both `vendor.remove` and the build check below read this list.
+const CODEMIRROR_PACKAGES = [
+  "@codemirror",
+  "@lezer",
+  "@marijn",
+  "style-mod",
+  "w3c-keyname",
+  "crelt",
+];
+const inNodeModules = (packages) =>
+  `[\\\\/]node_modules[\\\\/](${packages.join("|")})[\\\\/]`;
+
 module.exports = function (ctx) {
   // Expose the app version (from package.json) so the client can drive the
   // in-app changelog / "What's New" dialog and version tracking.
@@ -33,7 +46,7 @@ module.exports = function (ctx) {
       remove: [
         "[\\\\/]node_modules[\\\\/]three[\\\\/]",
         // CodeMirror is for the PTN editor alone
-        "[\\\\/]node_modules[\\\\/](@codemirror|@marijn|style-mod|w3c-keyname|crelt)[\\\\/]",
+        inNodeModules(CODEMIRROR_PACKAGES),
       ],
     },
 
@@ -91,7 +104,7 @@ module.exports = function (ctx) {
           },
           {
             name: "CodeMirror",
-            pattern: /[\\/]node_modules[\\/]@codemirror[\\/]/,
+            pattern: new RegExp(inNodeModules(CODEMIRROR_PACKAGES)),
             chunk: "the PTN editor's own chunk",
           },
         ];

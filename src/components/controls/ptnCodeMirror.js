@@ -3,13 +3,7 @@
 // loads at the start.
 
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import {
-  Decoration,
-  EditorView,
-  WidgetType,
-  drawSelection,
-  keymap,
-} from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import {
   defaultKeymap,
   history,
@@ -56,7 +50,9 @@ function foldedNotes(state, notes) {
   const { from, to, head, empty } = state.selection.main;
   const ranges = [];
   for (const { from: start, to: end, inner, kind } of notes) {
-    if (kind === "user" || inner.from >= inner.to) continue;
+    if ((kind !== "analysis" && kind !== "draw") || inner.from >= inner.to) {
+      continue;
+    }
     const cursorIn = head >= inner.from && head <= inner.to;
     const selected = !empty && from < end && to > start;
     if (!cursorIn && !selected) {
@@ -156,7 +152,6 @@ export function createEditor({
 
   const extensions = [
     history(),
-    drawSelection(),
     EditorView.lineWrapping,
     keymap.of([
       {

@@ -134,3 +134,36 @@ test("a large game tokenizes quickly", () => {
   tokenize(text);
   assert.ok(performance.now() - start < 200);
 });
+test("a note on its own after a blank line, before a line number, is a branch name", () => {
+  const text = "1. a1 b2\n\n{my branch}\n1. c3";
+  const { notes, tokens } = tokenize(text);
+  assert.equal(notes[0].kind, "branch");
+  assert.ok(
+    tokens.some(
+      (t) => t.type === "branchName" && text.slice(t.from, t.to) === "my branch"
+    )
+  );
+  assert.equal(
+    tokenize("1. a1 b2\r\n\r\n{b}\r\n1. c3").notes[0].kind,
+    "branch"
+  );
+});
+test("a note mid-line, or without a blank line or a line number, stays analysis", () => {
+  assert.equal(tokenize("1. a1 {x} b2").notes[0].kind, "analysis");
+  assert.equal(tokenize("1. a1 b2\n{x}\n1. c3").notes[0].kind, "analysis");
+  assert.equal(tokenize("1. a1 b2\n\n{x} c3").notes[0].kind, "analysis");
+  // Before any ply it is a comment too
+  assert.equal(tokenize("\n\n{x}\n1. a1").notes[0].kind, "analysis");
+});
+test("an unclosed note runs to the next } or the end", () => {
+  const text = "1. a1 {x 2. b2 {y} c3";
+  const { notes, plies } = tokenize(text);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].from, 6);
+  assert.equal(notes[0].to, text.indexOf("}") + 1);
+  assert.equal(
+    text.slice(notes[0].inner.from, notes[0].inner.to),
+    "x 2. b2 {y"
+  );
+  assert.equal(plies.length, 2); // a1 and c3
+});
