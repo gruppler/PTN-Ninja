@@ -19,12 +19,26 @@ test("the editor colours PTN", async ({ page }) => {
   await openEditor(page);
   await page.locator(".ptn-editor .cm-content").click();
   await page.keyboard.press("Control+a");
-  await page.keyboard.type('[Size "5"]\n\n1. a1 e5\n2. Cc3 xyz');
+  await page.keyboard.type('[Size "5"]\n\n1. a1 e5\n2. Cc3 xyz\n3. 2c3+ d4');
 
   await expect(page.locator(".ptn-editor .ptn-ply2").first()).toHaveText("a1");
   await expect(page.locator(".ptn-editor .ptn-ply1").first()).toHaveText("e5");
   await expect(page.locator(".ptn-editor .ptn-special")).toHaveText("C");
   await expect(page.locator(".ptn-editor .ptn-invalid")).toHaveText("xyz");
+
+  // A ply is one element around all of its tokens, first token included
+  await expect(page.locator(".ptn-editor .ptn-ply1 > .ptn-special")).toHaveText(
+    "C"
+  );
+  await expect(
+    page.locator(".ptn-editor .ptn-ply1:has(> .ptn-special)")
+  ).toHaveText("Cc3");
+  await expect(page.locator(".ptn-editor .ptn-ply1 > .ptn-count")).toHaveText(
+    "2"
+  );
+  await expect(
+    page.locator(".ptn-editor .ptn-ply1:has(> .ptn-count)")
+  ).toHaveText("2c3+");
   await expect(page.locator(".error-message")).toHaveText(/\S/);
 });
 

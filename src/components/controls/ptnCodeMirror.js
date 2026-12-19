@@ -31,11 +31,13 @@ const mark = (className) =>
 // What the tokenizer found in the text, and the marks that colour it
 function analyse(text, openingSwap) {
   const { tokens, plies, notes } = tokenize(text, { openingSwap });
+  // Plies first: with equal starts the sort keeps this order, and the ply
+  // must be the outer element around its first token
   const ranges = [
-    ...tokens.map(({ from, to, type }) => mark(`ptn-${type}`).range(from, to)),
     ...plies.map(({ from, to, color }) =>
       mark(`ptn-ply ptn-ply${color}`).range(from, to)
     ),
+    ...tokens.map(({ from, to, type }) => mark(`ptn-${type}`).range(from, to)),
   ];
   return { tokens, plies, notes, decorations: Decoration.set(ranges, true) };
 }
