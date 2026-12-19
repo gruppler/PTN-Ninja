@@ -142,8 +142,8 @@ test("notes: analysis, a person's, drawn", () => {
   );
   assert.deepEqual(notes[0], {
     from: 6,
-    to: 23,
-    inner: { from: 7, to: 22 },
+    to: 22,
+    inner: { from: 7, to: 21 },
     kind: "analysis",
   });
   assert.equal(tokens.filter((t) => t.type === "userNote").length, 1);
