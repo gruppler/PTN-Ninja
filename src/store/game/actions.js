@@ -1434,7 +1434,12 @@ export const SET_PLAYTAK_LAST_MAINLINE_RESULT = function (
   });
 };
 
-export const SET_PLAYER = function ({ commit }, player) {
+// Whether a game is in the list of games yet. A new game is the current one
+// a moment before ADD_GAME lists it (with the config it has by then), and
+// until it does there is no listed game to save to.
+const isListed = (state, game) => state.list.some((g) => g.name === game.name);
+
+export const SET_PLAYER = function ({ commit, state }, player) {
   const game = Vue.prototype.$game;
   if (!game) {
     return;
@@ -1442,7 +1447,7 @@ export const SET_PLAYER = function ({ commit }, player) {
   player = Number(player) || null;
   const config = { ...game.config, player };
   Object.assign(game.config, config);
-  if (!this.state.ui.embed) {
+  if (!this.state.ui.embed && isListed(state, game)) {
     commit("SAVE_CONFIG", { game, config });
   }
 };
@@ -1451,7 +1456,7 @@ export const SET_PLAYER = function ({ commit }, player) {
 // preferSavedResults) into the current game's config so it is restored when
 // the game is loaded again. Called (throttled) from analysis/SET.
 export const SAVE_ANALYSIS_SELECTION = function (
-  { commit, dispatch },
+  { commit, dispatch, state },
   selection
 ) {
   const game = Vue.prototype.$game;
@@ -1477,6 +1482,9 @@ export const SAVE_ANALYSIS_SELECTION = function (
   };
   const config = { ...game.config, analysis };
   Object.assign(game.config, config);
+  if (!isListed(state, game)) {
+    return;
+  }
   commit("SAVE_CONFIG", { game, config });
   dispatch("SAVE_CURRENT_GAME", false);
 };
