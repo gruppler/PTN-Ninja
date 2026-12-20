@@ -10,7 +10,7 @@
       :tps="activePreview.tps"
       :plies="activePreview.plies"
       :hl="activePreview.hl"
-      :config="thumbnailConfig"
+      :config="previewConfig"
       :width="thumbnailSize.width"
       :height="thumbnailSize.height"
     />
@@ -67,9 +67,13 @@
 import GameThumbnail from "../controls/GameThumbnail";
 import Ply from "../PTN/Ply";
 import PlyModel from "../../Game/PTN/Ply";
-import { heights as thumbnailHeights } from "../controls/PlyPreview";
+import {
+  heights as thumbnailHeights,
+  highlight as thumbnailHighlight,
+} from "../controls/PlyPreview";
 import { warmThumbnailWorker } from "../../workers/thumbnail";
 import { isObject, pickBy } from "lodash";
+import { wheelDeltaY } from "../../utilities";
 
 const THUMBNAIL_WIDTH = 270;
 const LONG_PRESS_DELAY = 250;
@@ -162,6 +166,7 @@ export default {
           plies: this.pvNav.pv.slice(0, idx),
           hl: this.pvNav.pv[idx - 1],
           note: null,
+          annotations: null,
         };
       }
       return this.hoveredPly;
@@ -173,11 +178,29 @@ export default {
         flatCounts: this.$store.state.ui.flatCounts,
         centerStackCounts: this.$store.state.ui.centerStackCounts,
         unplayedPieces: true,
+        ...thumbnailHighlight,
         ...pickBy(
           this.$store.state.game.config,
           (v) => v !== null && v !== undefined
         ),
       };
+    },
+    // The thumbnail's options, with the highlights and arrows drawn on the
+    // previewed position
+    previewConfig() {
+      const annotations = this.activePreview && this.activePreview.annotations;
+      if (!annotations) {
+        return this.thumbnailConfig;
+      }
+      const config = { ...this.thumbnailConfig };
+      if (Object.keys(annotations.squares || {}).length) {
+        config.highlighter = annotations.squares;
+      }
+      if ((annotations.arrows || []).length) {
+        config.arrows = annotations.arrows;
+        config.arrowOpacity = this.$store.state.ui.arrowOpacity;
+      }
+      return config;
     },
     thumbnailSize() {
       const size = this.$store.state.game.config?.size;
@@ -273,6 +296,14 @@ export default {
       if (!el || !el.dataset) return null;
       const pliesAttr = el.dataset.plies;
       let note = el.dataset.note || null;
+      let annotations = null;
+      if (el.dataset.annotations) {
+        try {
+          annotations = JSON.parse(el.dataset.annotations);
+        } catch (error) {
+          annotations = null;
+        }
+      }
       if (!note) {
         const noteEl = el.querySelector("[data-note]");
         if (noteEl) {
@@ -307,6 +338,7 @@ export default {
         plies: pliesAttr ? JSON.parse(pliesAttr) : null,
         hl: el.dataset.plyText,
         note,
+        annotations,
         pv,
         pvIndex,
         pvTps,
@@ -510,6 +542,7 @@ export default {
           "data-tps-after",
           "data-plies",
           "data-note",
+          "data-annotations",
           "data-pv",
           "data-pv-index",
           "data-pv-moves",
@@ -592,7 +625,7 @@ export default {
       const scrollThreshold =
         this.$store.state.ui.scrollThreshold || window.devicePixelRatio * 100;
 
-      this.pvWheelDeltaY += event.deltaY;
+      this.pvWheelDeltaY += wheelDeltaY(event);
       if (Math.abs(this.pvWheelDeltaY) >= scrollThreshold) {
         const times = Math.floor(
           Math.abs(this.pvWheelDeltaY) / scrollThreshold

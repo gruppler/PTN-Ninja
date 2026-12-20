@@ -65,17 +65,15 @@ const synced = (page) =>
 
 async function startFollowing(page) {
   await page.goto("/");
-  // Wait for startup to add and switch to its first game: a switch that
-  // lands after FOLLOW_PLAYTAK_GAME would stop the follow
+  // Following saves the game's config, which needs the app's first game to be
+  // in the list: the store exists a moment before that
   await page.waitForFunction(
     () =>
       window.app &&
       window.app.$store &&
       window.app.$store.state.game.list.length > 0,
     null,
-    {
-      timeout: 30000,
-    }
+    { timeout: 30000 }
   );
   await page.evaluate((id) => {
     window.app.$store.dispatch("game/FOLLOW_PLAYTAK_GAME", { id });

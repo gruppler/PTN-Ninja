@@ -1,0 +1,17 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The Opening Explorer covers Double Black Stack games on 5x5 and 6x6, with its own statistics separate from standard games."
+    },
+    {
+      "type": "fixed",
+      "description": "The Opening Explorer includes recent games again. Its 5x5 and 6x6 databases had stopped updating."
+    },
+    {
+      "type": "fixed",
+      "description": "The Opening Explorer leaves out games against newer bots when bot games are turned off."
+    }
+  ]
+}

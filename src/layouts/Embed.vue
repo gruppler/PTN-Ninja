@@ -95,6 +95,7 @@
     <q-drawer
       v-if="!$store.state.ui.disablePTN"
       id="left-drawer"
+      ref="leftDrawer"
       v-model="showPTN"
       side="left"
       :width="panelWidth"
@@ -121,6 +122,7 @@
     <q-drawer
       v-if="!$store.state.ui.disableText"
       id="right-drawer"
+      ref="rightDrawer"
       v-model="showText"
       side="right"
       :width="panelWidth"
@@ -181,12 +183,18 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { isModalRoute } from "../utils/seamlessDialogs";
+import { embedUIOptions } from "../store/ui/state";
+import { APP_VERSION } from "../utils/changelog";
+import { postMessage, withoutEcho } from "../utilities";
 
 import { Platform } from "quasar";
-import { forEach, isEqual } from "lodash";
+import drawersToWidth from "./drawersToWidth";
+import { forEach, isEqual, pick } from "lodash";
 
 export default {
   name: "EmbedLayout",
+  mixins: [drawersToWidth],
   components: {
     Board,
     CurrentMove,
@@ -281,9 +289,7 @@ export default {
       return this.$store.getters["game/disabledOptions"];
     },
     isDialogShowing() {
-      return !["localGame", "publicGame", "privateGame"].includes(
-        this.$route.name
-      );
+      return isModalRoute(this.$route);
     },
     panelWidth() {
       const largeWidth = 1600;
@@ -297,11 +303,10 @@ export default {
   methods: {
     getGame() {
       if (!this.ptn) {
-        this.$store.dispatch(
+        return this.$store.dispatch(
           "game/SET_GAME",
           new Game({ tags: { size: this.$store.state.ui.size } })
         );
-        return;
       }
       let game;
       try {
@@ -317,9 +322,14 @@ export default {
         }
         console.error(error);
         this.errors.push(this.$t(`error["${error.message}"]`));
+        // The host hears nothing else: there is no game, so no GAME_STATE
+        // and no READY
+        postMessage("ERROR", { message: error.message });
       }
-      this.$store.dispatch("game/SET_GAME", game);
-      this.$router.replace("/");
+      // The address keeps the game and settings it came with: an embed
+      // reloads itself when a release replaces its files, and has nowhere
+      // else to get them back from
+      return this.$store.dispatch("game/SET_GAME", game);
     },
     clickNotification(event) {
       if (
@@ -406,14 +416,35 @@ export default {
   },
   created() {
     this.$store.commit("ui/SET_EMBED_GAME", Object.keys(this.state));
-    forEach(this.state, (value, key) => {
-      if (!isEqual(value, this.$store.state[key])) {
-        this.$store.commit("ui/SET_UI", [key, value]);
-      }
-    });
-    this.$store.dispatch("ui/SET_THEME", this.$store.state.ui.theme);
-    this.getGame();
+    const load = () => {
+      forEach(this.state, (value, key) => {
+        if (!isEqual(value, this.$store.state[key])) {
+          this.$store.commit("ui/SET_UI", [key, value]);
+        }
+      });
+      this.$store.dispatch("ui/SET_THEME", this.$store.state.ui.theme);
+      return this.getGame();
+    };
+    // The URL is the host's too: its settings and game load without a message
+    // each, unless it asks for them. The store doesn't have the option yet.
+    if (this.state && this.state.echoHostCommands === true) {
+      load();
+    } else {
+      withoutEcho(load);
+    }
     this.title = this.name || this.$game.generateName();
+
+    // After the first GAME_STATE
+    this.$nextTick(() => {
+      postMessage("READY", {
+        version: APP_VERSION,
+        ui: pick(this.$store.state.ui, [
+          ...embedUIOptions,
+          "boardTransform",
+          "perspective",
+        ]),
+      });
+    });
   },
   mounted() {
     const lists = document.querySelectorAll(

@@ -100,24 +100,16 @@ export default {
       transition: background-color $generic-hover-transition;
     }
   }
-  .result-R {
-    color: $green-dark;
-  }
-  .result-F {
-    color: $blue-dark;
-  }
-  .result-0 {
-    color: $red-dark;
-  }
-  body.panelDark &:not(.done) {
-    .result-R {
-      color: $green-light;
-    }
-    .result-F {
-      color: $blue-light;
-    }
-    .result-0 {
-      color: $red-light;
+  // A road win, a flat win and a loss in the theme's colours for them on
+  // the panel; done, on the player's own colour (utils/ptnColors.js)
+  $outcomes: (
+    "R": "Road",
+    "F": "Flat",
+    "0": "Loss",
+  );
+  @each $outcome, $role in $outcomes {
+    .result-#{$outcome} {
+      color: var(--q-color-ptn#{$role}Panel);
     }
   }
 
@@ -143,14 +135,10 @@ export default {
   &.done {
     .player1 {
       background-color: var(--q-color-player1);
-      &.result-R {
-        color: $green-dark;
-      }
-      &.result-F {
-        color: $blue-dark;
-      }
-      &.result-0 {
-        color: $red-dark;
+      @each $outcome, $role in $outcomes {
+        &.result-#{$outcome} {
+          color: var(--q-color-ptn#{$role}1);
+        }
       }
       &.result-tie,
       &.result-1 {
@@ -162,14 +150,10 @@ export default {
     }
     .player2 {
       background-color: var(--q-color-player2);
-      &.result-R {
-        color: $green-light;
-      }
-      &.result-F {
-        color: $blue-light;
-      }
-      &.result-0 {
-        color: $red-light;
+      @each $outcome, $role in $outcomes {
+        &.result-#{$outcome} {
+          color: var(--q-color-ptn#{$role}2);
+        }
       }
       &.result-tie,
       &.result-1 {

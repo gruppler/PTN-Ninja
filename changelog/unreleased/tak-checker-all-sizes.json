@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Auto-Mark Tak now works on 3x3 and 8x8 boards."
+    },
+    {
+      "type": "fixed",
+      "description": "Auto-Mark Tak no longer marks a placement threat for a player with no pieces left to place, in games with custom piece counts."
+    }
+  ]
+}

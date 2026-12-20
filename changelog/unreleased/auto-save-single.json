@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Auto-save is now a single setting that covers both interactive analysis and completed searches."
+    }
+  ]
+}

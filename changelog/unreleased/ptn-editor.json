@@ -1,0 +1,17 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The PTN editor shows PTN in color, like the PTN panel, and underlines anything that isn't valid PTN."
+    },
+    {
+      "type": "added",
+      "description": "Analysis notes are hidden in the PTN editor until you tap one; `Show Analysis Notes` in its menu shows them all."
+    },
+    {
+      "type": "added",
+      "description": "The PTN editor has undo, redo and text size buttons."
+    }
+  ]
+}

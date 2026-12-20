@@ -40,3 +40,9 @@ $dim: rgba(#000, 0.1);
 $transition-duration: 0.3s;
 $transition-easing: cubic-bezier(0.3, 0.3, 0.5, 1);
 $transition: $transition-duration $transition-easing;
+// A board's transitions (pieces, squares' highlights and roads, the turn
+// indicator) at Animation Speed: --animation-speed is set on the board's
+// root (Board.vue), 1 outside it
+$board-transition-duration: calc(
+  #{$transition-duration} / var(--animation-speed, 1)
+);

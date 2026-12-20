@@ -10,6 +10,13 @@ export function normalizeBoardTransform(transform = [0, 0]) {
   return [rotate, flip];
 }
 
+// The transform that undoes `transform`. A turn is undone by turning back;
+// a turn and a flip together make a reflection, which undoes itself.
+export function inverseBoardTransform(transform = [0, 0]) {
+  const [rotate, flip] = normalizeBoardTransform(transform);
+  return flip ? [rotate, 1] : [mod(4 - rotate, 4), 0];
+}
+
 export function transformBoardXY(x, y, size, transform = [0, 0]) {
   let [rotate, flip] = normalizeBoardTransform(transform);
 

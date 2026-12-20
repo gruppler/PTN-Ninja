@@ -2,17 +2,39 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="embed">{{ $t("Embed") }}</dialog-header>
+      <dialog-header icon="embed">
+        {{ $t("Embed") }}
+        <template v-slot:buttons>
+          <q-btn
+            class="collapse-all"
+            icon="less"
+            @click="setAllSectionsOpen(false)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Collapse All") }}</hint>
+          </q-btn>
+          <q-btn
+            class="expand-all"
+            icon="more"
+            @click="setAllSectionsOpen(true)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Expand All") }}</hint>
+          </q-btn>
+        </template>
+      </dialog-header>
     </template>
 
     <div :class="{ 'config-layout': wideLayout }">
       <div
+        ref="previewContainer"
         :class="{
           'config-preview': wideLayout,
           'config-preview-sticky': stickyPreview,
@@ -79,473 +101,36 @@
           edit-button
           filled
         />
+        <ImportButton
+          :label="$t('Import Theme')"
+          :placeholder="$t('hint.pasteThemeCode')"
+          :handler="importTheme"
+          :copy-text="customThemeCode"
+          :copy-label="$t('Copy Theme')"
+        />
 
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Start from Current Position") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.state" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Disable Board") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.disableBoard" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableBoard"
-          v-ripple="!config.ui.disableBoard"
+        <settings-section
+          v-for="group in groups"
+          :key="group.key"
+          category="embed"
+          :section="group.key"
+          :title="$t('settings.sections.export.' + group.key)"
+          :open="isSectionOpen('embed/' + group.key)"
+          @update:open="setSectionOpen('embed/' + group.key, $event)"
+          collapsible
         >
-          <q-item-section>
-            <q-item-label>{{ $t("Disable Stone Cycling") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.disableStoneCycling"
-              :disable="config.ui.disableBoard"
-            />
-          </q-item-section>
-        </q-item>
+          <setting-row
+            v-for="entry in group.entries"
+            :key="entry.id"
+            :entry="entry"
+          />
+        </settings-section>
 
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Disable Navigation") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.disableNavigation" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableNavigation"
-          v-ripple="!config.ui.disableNavigation"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Disable Undo") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.disableUndo"
-              :disable="config.ui.disableNavigation"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableNavigation"
-          :rippl="!config.ui.disableNavigation"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Nav Controls") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showControls"
-              :disable="config.ui.disableNavigation"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableNavigation || !config.ui.showControls"
-          v-ripple="!config.ui.disableNavigation && config.ui.showControls"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Play Button") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showPlayButton"
-              :disable="config.ui.disableNavigation || !config.ui.showControls"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="
-            config.ui.disableNavigation ||
-            !config.ui.showControls ||
-            !config.ui.showPlayButton
-          "
-          v-ripple="
-            !config.ui.disableNavigation &&
-            config.ui.showControls &&
-            config.ui.showPlayButton
-          "
-        >
-          <q-item-section>
-            {{ $t("Play Speed") }}
-            <q-slider
-              v-model="config.ui.playSpeed"
-              :min="30"
-              :max="160"
-              :label-value="config.ui.playSpeed + ' ' + $t('FPM')"
-              :step="10"
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableNavigation"
-          v-ripple="!config.ui.disableNavigation"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Scrub Bar") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showScrubber"
-              :disable="config.ui.disableNavigation"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Disable Notes") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.disableText" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disableText"
-          v-ripple="!config.ui.disableText"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Show Notes") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showText"
-              :disable="config.ui.disableText"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Game Notifications") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.notifyGame" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Note Notifications") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.notifyNotes" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.notifyNotes"
-          v-ripple="config.ui.notifyNotes"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Analysis Note Notifications") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.notifyAnalysisNotes"
-              :disable="!config.ui.notifyNotes"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Disable PTN") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.disablePTN" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disablePTN"
-          v-ripple="!config.ui.disablePTN"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Show PTN") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showPTN"
-              :disable="config.ui.disablePTN"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disablePTN"
-          v-ripple="!config.ui.disablePTN"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Current Move") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showMove"
-              :disable="config.ui.disablePTN"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disablePTN"
-          v-ripple="!config.ui.disablePTN"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Show All Branches") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.showAllBranches"
-              :disable="config.ui.disablePTN"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="config.ui.disablePTN"
-          v-ripple="!config.ui.disablePTN"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Disable PTN Tools") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.disablePTNTools"
-              :disable="config.ui.disablePTN"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Axis Labels") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.axisLabels" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.axisLabels"
-          v-ripple="config.ui.axisLabels"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Axis Labels Small") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.axisLabelsSmall"
-              :disable="!config.ui.axisLabels"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Road Connections") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.showRoads" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Turn Indicator") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.turnIndicator" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.turnIndicator"
-          v-ripple="config.ui.turnIndicator"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Player Names") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.includeNames"
-              :disable="!config.ui.turnIndicator"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.turnIndicator"
-          v-ripple="config.ui.turnIndicator"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Flat Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.flatCounts"
-              :disable="!config.ui.turnIndicator"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Move Number") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.moveNumber" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.moveNumber"
-          v-ripple="config.ui.moveNumber"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Evaluation Text") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.evalText"
-              :disable="!config.ui.moveNumber"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Stack Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.stackCounts" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="centerStackCountsDisabled"
-          v-ripple="!centerStackCountsDisabled"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Center Stack Counts") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="centerStackCountsToggle"
-              :disable="centerStackCountsDisabled"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Highlight Squares") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.highlightSquares" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Flat Win Highlights") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.flatWinHighlights" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Unplayed Pieces") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.unplayedPieces" />
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          tag="label"
-          :disable="!config.ui.unplayedPieces"
-          v-ripple="config.ui.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Vertical Layout") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.verticalLayout"
-              :disable="!config.ui.unplayedPieces"
-            />
-          </q-item-section>
-        </q-item>
-        <q-item
-          tag="label"
-          :disable="!config.ui.unplayedPieces || !config.ui.verticalLayout"
-          v-ripple="config.ui.unplayedPieces"
-        >
-          <q-item-section>
-            <q-item-label>{{ $t("Vertical Layout Auto") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle
-              v-model="config.ui.verticalLayoutAuto"
-              :disable="!config.ui.unplayedPieces || !config.ui.verticalLayout"
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Board Preferences Button") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.showBoardPrefsBtn" />
-          </q-item-section>
-        </q-item>
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Board Transform Button") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="config.ui.showBoardTransformBtn" />
-          </q-item-section>
-        </q-item>
+        <settings-sections
+          :is-open="isSectionOpen"
+          @update:open="setSectionOpen"
+          collapsible
+        />
       </q-list>
     </div>
 
@@ -567,13 +152,38 @@
 </template>
 
 <script>
+import ImportButton from "../components/controls/ImportButton";
+import SettingsSections from "../components/settings/SettingsSections";
 import ThemeSelector from "../components/controls/ThemeSelector";
+import { configScope } from "../settings/scope";
+import dialogViewHeight from "./dialogViewHeight";
+import { exportSections } from "./exportSections";
+import {
+  EMBED_ENTRIES,
+  EMBED_GROUPS,
+  EMBED_IDS,
+  EMBED_OVERRIDES,
+  playerNames,
+} from "../settings/exportScopes";
 import { cloneDeep } from "lodash";
+import { themeForExport } from "../themes";
 import { generateName } from "../Game/base";
 
 export default {
   name: "EmbedConfig",
-  components: { ThemeSelector },
+  components: { ImportButton, SettingsSections, ThemeSelector },
+  mixins: [exportSections("embed"), dialogViewHeight],
+  // The rows edit this dialog's config, not the live settings
+  provide() {
+    return {
+      settingsScope: configScope({
+        state: () => ({ ui: this.config.ui, export: this.config }),
+        ids: EMBED_IDS,
+        overrides: EMBED_OVERRIDES,
+        local: [playerNames, ...EMBED_ENTRIES],
+      }),
+    };
+  },
   data() {
     return {
       name: "",
@@ -585,6 +195,16 @@ export default {
     };
   },
   computed: {
+    groups() {
+      return EMBED_GROUPS;
+    },
+    // The embed's theme code, if it's a custom one
+    customThemeCode() {
+      const theme = this.$store.getters["ui/theme"](this.config.ui.themeID);
+      return theme && !theme.isBuiltIn
+        ? JSON.stringify(themeForExport(theme))
+        : "";
+    },
     dialogContentHeight() {
       if (this.$q.screen.lt.sm) {
         return this.$q.screen.height - 116;
@@ -598,26 +218,13 @@ export default {
       }
       return "333px";
     },
-    centerStackCountsDisabled() {
-      return this.config.ui.axisLabels && this.config.ui.axisLabelsSmall;
-    },
-    centerStackCountsToggle: {
-      get() {
-        return (
-          this.centerStackCountsDisabled || this.config.ui.centerStackCounts
-        );
-      },
-      set(value) {
-        this.config.ui.centerStackCounts = value;
-      },
-    },
     wideLayout() {
       return this.$q.screen.width >= 800;
     },
     stickyPreview() {
       if (this.wideLayout) return true;
       const height = parseInt(this.previewHeight) || 333;
-      return this.$q.screen.height >= 2 * height;
+      return (this.dialogViewHeight || this.$q.screen.height) >= 2 * height;
     },
     gameName() {
       return this.$store.state.game.name;
@@ -663,6 +270,11 @@ export default {
           this.config = config;
         },
       });
+    },
+    // Saves theme code and embeds with it, without opening the theme editor
+    async importTheme(json) {
+      const theme = await this.$store.dispatch("ui/IMPORT_THEME", json);
+      this.config.ui.themeID = theme.id;
     },
     share() {
       this.$store.dispatch("ui/SHARE", {
@@ -720,12 +332,17 @@ export default {
     });
     this.updateURL();
     if (!this.config.includeNames) {
-      const hideNames = () => {
-        this.postMessage("SHOW_NAMES", false);
-        this.$refs.preview.contentWindow.removeEventListener("load", hideNames);
-      };
       this.$nextTick(() => {
-        this.$refs.preview.contentWindow.addEventListener("load", hideNames);
+        // The dialog may be closed before the preview has loaded
+        const frame = this.$refs.preview && this.$refs.preview.contentWindow;
+        if (!frame) {
+          return;
+        }
+        const hideNames = () => {
+          this.postMessage("SHOW_NAMES", false);
+          frame.removeEventListener("load", hideNames);
+        };
+        frame.addEventListener("load", hideNames);
       });
     }
   },

@@ -195,7 +195,7 @@ $radius: 0.35em;
     > .player2 {
       width: 50%;
       will-change: width;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing;
       transition-property: width;
       .content {
@@ -265,7 +265,7 @@ $radius: 0.35em;
       opacity: 0.13;
       background: #000;
       will-change: width;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing;
       transition-property: width;
       z-index: 1;
@@ -292,7 +292,7 @@ $radius: 0.35em;
       top: 0;
       bottom: 0;
       background: var(--q-color-primary);
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing;
       transition-property: opacity;
       .board-container.eog & {

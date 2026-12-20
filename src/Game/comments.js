@@ -1,7 +1,44 @@
-import Comment, { setBotName } from "./PTN/Comment";
+import Comment, {
+  formatAnnotation,
+  parseAnnotation,
+  setBotName,
+} from "./PTN/Comment";
 import Evaluation from "./PTN/Evaluation";
+import Ply from "./PTN/Ply";
+import { inverseBoardTransform } from "../utils/boardTransform";
 
 import { isFunction, omit } from "lodash";
+
+const isEmptyAnnotation = (annotation) =>
+  !annotation ||
+  (!Object.keys(annotation.squares || {}).length &&
+    !(annotation.arrows || []).length);
+
+const freezeAnnotation = ({ squares = {}, arrows = [] }) =>
+  Object.freeze({
+    squares: Object.freeze({ ...squares }),
+    arrows: Object.freeze(arrows.map((arrow) => Object.freeze({ ...arrow }))),
+  });
+
+const plainAnnotation = ({ squares, arrows }) => ({
+  squares: { ...squares },
+  arrows: arrows.map((arrow) => ({ ...arrow })),
+});
+
+// Stored annotations with the `index` side (0 before, 1 after) of each of
+// `changes` ({ [key]: [before, after] }) applied
+const applyAnnotationChanges = (stored, changes, index) => {
+  const result = { ...stored };
+  Object.keys(changes).forEach((key) => {
+    const value = changes[key][index];
+    if (value) {
+      result[key] = value;
+    } else {
+      delete result[key];
+    }
+  });
+  return result;
+};
 
 export default class GameComments {
   // Detect PV format from existing comments
@@ -121,6 +158,13 @@ export default class GameComments {
   }
 
   removePlyComments(plyID) {
+    if (plyID in this.annotationsByPly) {
+      // Kept by its line, should the ply come back
+      this.annotationsElsewhere[this._annotationKey(plyID)] =
+        this.annotationsByPly[plyID];
+      this.annotationsByPly = Object.freeze(omit(this.annotationsByPly, plyID));
+      this.board.updateCommentsOutput();
+    }
     if (this.notes[plyID]) {
       this.notes = omit(this.notes, plyID);
       this.board.dirtyComment("notes", plyID);
@@ -250,6 +294,219 @@ export default class GameComments {
     }
     this._updatePTN(true);
     this.board.updateCommentsOutput();
+  }
+
+  // The moves leading to a ply, joined by spaces ("" for the position before
+  // the first ply). Annotations are stored by this key, which stays the same
+  // when the game is parsed again and its plies get new ids.
+  _annotationKey(plyID) {
+    const texts = [];
+    let ply = plyID >= 0 ? this.plies[plyID] : null;
+    while (ply) {
+      texts.unshift(ply.toString(true));
+      ply = ply.parent;
+    }
+    return texts.join(" ");
+  }
+
+  // The drawn annotations of the game, by line key ({ [key]: { squares,
+  // arrows } }), as they're stored with the game
+  get annotations() {
+    const result = { ...this.annotationsElsewhere };
+    Object.keys(this.annotationsByPly).forEach((plyID) => {
+      const { squares, arrows } = this.annotationsByPly[plyID];
+      result[this._annotationKey(Number(plyID))] = {
+        squares: { ...squares },
+        arrows: arrows.map((arrow) => ({ ...arrow })),
+      };
+    });
+    return result;
+  }
+
+  // Sets annotationsByPly from the stored annotations (by line key), or, when
+  // the game has none stored, from the annotation notes in its PTN. Those of
+  // lines the game doesn't have are kept for when it does again, as after
+  // undoing the removal of a ply.
+  _loadAnnotations(stored) {
+    const byPly = {};
+    const elsewhere = {};
+    if (stored === undefined || stored === null) {
+      Object.keys(this.notes).forEach((plyID) => {
+        const note = this.notes[plyID].find((note) => note.isAnnotation);
+        if (note && !isEmptyAnnotation(note.annotation)) {
+          byPly[plyID] = note.annotation;
+        }
+      });
+    } else {
+      const keys = { "": -1 };
+      this.plies.forEach((ply) => {
+        if (ply) {
+          keys[this._annotationKey(ply.id)] = ply.id;
+        }
+      });
+      Object.keys(stored).forEach((key) => {
+        if (isEmptyAnnotation(stored[key])) {
+          return;
+        }
+        if (key in keys) {
+          byPly[keys[key]] = freezeAnnotation(stored[key]);
+        } else {
+          elsewhere[key] = stored[key];
+        }
+      });
+    }
+    this.annotationsByPly = Object.freeze(byPly);
+    this.annotationsElsewhere = elsewhere;
+  }
+
+  // Stored annotations (by line key; the game's unless given) as `transform`
+  // turns them
+  _transformAnnotations(transform, stored = this.annotations) {
+    const mapCoord = (coord) =>
+      String(Ply.parse(coord).transform(this.size, transform));
+    const mapText = (text) =>
+      Ply.parse(Ply.parse(text).transform(this.size, transform)).toString(true);
+    const result = {};
+    Object.keys(stored).forEach((key) => {
+      const { squares, arrows } = stored[key];
+      const newSquares = {};
+      Object.keys(squares).forEach((coord) => {
+        newSquares[mapCoord(coord)] = squares[coord];
+      });
+      result[key ? key.split(" ").map(mapText).join(" ") : ""] = {
+        squares: newSquares,
+        arrows: arrows.map(({ from, to, color }) => ({
+          from: mapCoord(from),
+          to: mapCoord(to),
+          color,
+        })),
+      };
+    });
+    return result;
+  }
+
+  // The annotation notes in the PTN, by line key ({ [key]: message })
+  _noteAnnotations() {
+    const result = {};
+    Object.keys(this.notes).forEach((plyID) => {
+      const note = this.notes[plyID].find((note) => note.isAnnotation);
+      if (note) {
+        result[this._annotationKey(Number(plyID))] = note.message;
+      }
+    });
+    return result;
+  }
+
+  // Parses the game again from `params`, as an edit to its PTN does, and
+  // takes in the annotation notes the edit added, changed or removed.
+  // Returns those changes, as { [key]: [before, after] } (null for none),
+  // for undo and redo, or null when there are none.
+  _initKeepingNoteAnnotations(params) {
+    const notesBefore = this._noteAnnotations();
+    const stored = this.annotations;
+    this.init({ ...params, annotations: stored });
+    const notesAfter = this._noteAnnotations();
+    const changes = {};
+    Object.keys({ ...notesBefore, ...notesAfter }).forEach((key) => {
+      if (notesBefore[key] === notesAfter[key]) {
+        return;
+      }
+      const parsed = notesAfter[key] ? parseAnnotation(notesAfter[key]) : null;
+      changes[key] = [
+        stored[key] || null,
+        isEmptyAnnotation(parsed) ? null : plainAnnotation(parsed),
+      ];
+    });
+    if (!Object.keys(changes).length) {
+      return null;
+    }
+    this._loadAnnotations(applyAnnotationChanges(stored, changes, 1));
+    this.board.updateCommentsOutput();
+    return changes;
+  }
+
+  // The stored annotations as undoing (or redoing) a history entry leaves
+  // them: turned back with the board, or with the changes an edit of their
+  // notes made taken back. Others drawn since stay as they are.
+  _annotationsForHistory(entry, isUndo) {
+    let stored = this.annotations;
+    const meta = entry.meta && entry.meta.annotations;
+    if (!meta) {
+      return stored;
+    }
+    if (meta.transform) {
+      stored = this._transformAnnotations(
+        isUndo ? inverseBoardTransform(meta.transform) : meta.transform,
+        stored
+      );
+    }
+    if (meta.changes) {
+      stored = applyAnnotationChanges(stored, meta.changes, isUndo ? 0 : 1);
+    }
+    return stored;
+  }
+
+  // Replaces the drawn annotations of a position (by its ply id, -1 before
+  // the first ply) with `annotations` ({ squares, arrows }). They're kept
+  // with the game, not in its PTN, so this isn't a change to undo.
+  setAnnotations(plyID, annotations) {
+    plyID = Number(plyID);
+    if (!(plyID in this.plies) && plyID !== -1) {
+      throw "Invalid plyID";
+    }
+    if (isEmptyAnnotation(annotations)) {
+      if (!(plyID in this.annotationsByPly)) {
+        return;
+      }
+      this.annotationsByPly = Object.freeze(omit(this.annotationsByPly, plyID));
+    } else {
+      this.annotationsByPly = Object.freeze({
+        ...this.annotationsByPly,
+        [plyID]: freezeAnnotation(annotations),
+      });
+    }
+    this.board.updateCommentsOutput();
+  }
+
+  // Writes the drawn annotations into the PTN as annotation notes, replacing
+  // any there already, as one undoable change, with `meta` for its history
+  saveAnnotationsToNotes(meta) {
+    let changed = false;
+    const plyIDs = new Set(
+      Object.keys(this.notes)
+        .filter((plyID) => this.notes[plyID].some((note) => note.isAnnotation))
+        .concat(Object.keys(this.annotationsByPly))
+    );
+    plyIDs.forEach((plyID) => {
+      const message = formatAnnotation(this.annotationsByPly[plyID]);
+      const notes = this.notes[plyID] ? this.notes[plyID].concat() : [];
+      const index = notes.findIndex((note) => note.isAnnotation);
+      if (index >= 0 && message && notes[index].message === message) {
+        return;
+      }
+      if (message) {
+        const note = Comment.parse("{" + message + "}");
+        if (index >= 0) {
+          notes[index] = note;
+        } else {
+          notes.push(note);
+        }
+      } else {
+        notes.splice(index, 1);
+      }
+      if (notes.length) {
+        this.notes = { ...this.notes, [plyID]: notes };
+      } else {
+        this.notes = omit(this.notes, plyID);
+      }
+      this.board.dirtyComment("notes", plyID);
+      changed = true;
+    });
+    if (changed) {
+      this._updatePTN(true, meta);
+      this.board.updateCommentsOutput();
+    }
+    return changed;
   }
 
   editNote(plyID, index, message) {

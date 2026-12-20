@@ -22,6 +22,7 @@ export default class GameUndo {
         ptn: history.beforePTN,
         state: history.state,
         ptnUI: this.ptnUI,
+        annotations: this._annotationsForHistory(history, true),
       });
     }
     this.board.updateOutput();
@@ -39,6 +40,7 @@ export default class GameUndo {
         ptn: history.afterPTN,
         state: history.afterState || history.state,
         ptnUI: this.ptnUI,
+        annotations: this._annotationsForHistory(history, false),
       });
     }
     this.board.updateOutput();
@@ -76,7 +78,8 @@ export default class GameUndo {
         beforePTN: before.ptn,
         afterPTN: this.ptn,
       };
-      if (meta) {
+      // Empty when the change had nothing to note
+      if (meta && Object.keys(meta).length) {
         historyEntry.meta = meta;
       }
       this.history.push(Object.freeze(historyEntry));

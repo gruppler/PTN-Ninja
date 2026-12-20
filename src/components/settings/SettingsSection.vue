@@ -16,7 +16,10 @@
       :key="entry.id"
       :entry="entry"
       :dark="dark"
+      :omit="omit"
     />
+    <!-- A dialog's own rows, for a group of its own -->
+    <slot />
   </q-expansion-item>
 
   <div v-else class="settings-section" :data-section="category + '/' + section">
@@ -31,20 +34,27 @@
       :key="entry.id"
       :entry="entry"
       :dark="dark"
+      :omit="omit"
     />
+    <slot />
   </div>
 </template>
 
 <script>
-import { CATEGORIES, entriesIn } from "../../settings/registry";
+import { CATEGORIES } from "../../settings/registry";
+import { storeScope } from "../../settings/scope";
 
 export default {
   name: "SettingsSection",
+  // The entries a dialog's own config offers, or else the registry's
+  inject: { settingsScope: { default: null } },
   props: {
     category: { type: String, required: true },
     section: { type: String, required: true },
     // Only these top-level entries, with their children
     ids: Array,
+    // Ids of rows to leave out, at any depth
+    omit: Array,
     // For panels with their own dark or light background; see SettingRow
     dark: { type: Boolean, default: null },
     // Overrides the section's own label
@@ -65,7 +75,11 @@ export default {
       return section ? this.$t(section.label) : "";
     },
     entries() {
-      return entriesIn(this.category, this.section, this.ids);
+      const scope = this.settingsScope || storeScope(this.$store);
+      const entries = scope.entriesIn(this.category, this.section, this.ids);
+      return this.omit
+        ? entries.filter((entry) => !this.omit.includes(entry.id))
+        : entries;
     },
   },
 };

@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "What's New shows formatting such as code and bold text."
+    }
+  ]
+}

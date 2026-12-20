@@ -1,0 +1,25 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Ongoing PlayTak games open more quickly."
+    },
+    {
+      "type": "changed",
+      "description": "The list of ongoing PlayTak games appears without waiting for players' ratings, which fill in as they arrive."
+    },
+    {
+      "type": "fixed",
+      "description": "A PlayTak game that ended just before you opened it loads its final moves at once, instead of after a timeout."
+    },
+    {
+      "type": "fixed",
+      "description": "Opening the list of PlayTak games no longer disconnects the game you're watching."
+    },
+    {
+      "type": "fixed",
+      "description": "Players' ratings no longer go missing from the PlayTak games list when PlayTak is busy."
+    }
+  ]
+}

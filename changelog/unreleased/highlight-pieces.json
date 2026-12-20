@@ -1,0 +1,14 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The last move's pieces are outlined as well as its squares highlighted. Turn either off in Board Preferences."
+    },
+    {
+      "type": "fixed",
+      "description": "Images and image links highlight the last move correctly when it hasn't been played yet."
+    }
+  ],
+  "deploy": "Deploy the functions too, so image links draw the outline: yarn deploy:functions"
+}

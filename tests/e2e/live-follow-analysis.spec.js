@@ -186,6 +186,27 @@ const lockState = (page) =>
     };
   });
 
+// The warning a sweep with nothing left to analyze shows
+const fullyAnalyzedWarning = (page) =>
+  page
+    .locator(".q-notification")
+    .filter({ hasText: "There's nothing left to analyze." });
+
+// What the sweep searched, where the lock is, and the game's positions
+const sweepState = (page) =>
+  page.evaluate(() => {
+    const plies = window.app.$game.plies;
+    return {
+      swept: window.__swept,
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      lastID: plies[plies.length - 1].id,
+      frontierTPS: plies[plies.length - 1].tpsAfter,
+      plies: [
+        ...new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])),
+      ],
+    };
+  });
+
 test.describe("Live-follow analysis", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
@@ -339,7 +360,7 @@ test.describe("Live-follow analysis", () => {
     expect(s.lockedPlyID).toBe(s.lastID);
   });
 
-  test("lock on a finished game jumps immediately", async ({ page }) => {
+  test("lock on a finished game stays where it is", async ({ page }) => {
     await page.evaluate(() =>
       window.app.$store.commit("game/MARK_PLAYTAK_ENDED")
     );
@@ -348,9 +369,168 @@ test.describe("Live-follow analysis", () => {
     await page.evaluate(() =>
       window.app.$store.dispatch("game/APPEND_PLY", "e1")
     );
-    const s = await lockState(page);
-    expect(s.lockedPlyID).toBe(s.lastID);
+    const s = await page.evaluate(() => ({
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      follows: window.__bot.state.lockedFollowsMainline,
+      queue: [...window.__bot.state.lockedQueue],
+      ids: window.app.$game.plies.map((p) => p.id),
+    }));
+    expect(s.follows).toBe(false);
+    expect(s.lockedPlyID).toBe(s.ids[7]);
     expect(s.queue).toEqual([]);
+  });
+
+  test("lock at the end of a game that isn't live stays where it is", async ({
+    page,
+  }) => {
+    await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn: `[Size "6"]
+[Opening "swap"]
+
+1. a1 f6
+2. b1 f5
+`,
+        name: "Offline Lock Test",
+      });
+    });
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name === "Offline Lock Test"
+    );
+    await setUpBot(page);
+    await lockFrontier(page);
+    await reportNodes(page, 1000);
+    const lockedID = await page.evaluate(() => window.__bot.state.lockedPlyID);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/APPEND_PLY", "c1")
+    );
+    await reportNodes(page, 1000);
+    const s = await page.evaluate(() => ({
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      follows: window.__bot.state.lockedFollowsMainline,
+      queue: [...window.__bot.state.lockedQueue],
+      plies: window.app.$game.plies.length,
+    }));
+    expect(s).toEqual({
+      lockedPlyID: lockedID,
+      follows: false,
+      queue: [],
+      plies: 5,
+    });
+  });
+
+  test("a lock lets go once its line ends the game", async ({ page }) => {
+    // Black holds d5, e5 and f5: three more make a road along rank 5
+    for (const ply of ["a2", "c5", "b2", "b5", "e1"]) {
+      await appendLive(page, ply);
+    }
+    await lockFrontier(page);
+    await reportNodes(page, 100);
+    // The move that completes the road
+    await appendLive(page, "a5");
+    const result = await page.evaluate(() => {
+      const plies = window.app.$game.plies;
+      const last = plies[plies.length - 1];
+      return last.result && last.result.text;
+    });
+    expect(result).toBe("0-R");
+    // The position before it still gets its search
+    let s = await lockState(page);
+    expect(s.lockedPlyID).toBe(s.ids[s.ids.length - 2]);
+    expect(s.queue).toEqual([s.lastID]);
+    const started = await page.evaluate(() => window.__interactive.length);
+    await reportNodes(page, 1000);
+    // then the lock is released, and interactive analysis stays on
+    const after = await page.evaluate(() => ({
+      lockedTPS: window.__bot.state.lockedTPS,
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      queue: [...window.__bot.state.lockedQueue],
+      enabled: window.__bot.isInteractiveEnabled,
+      started: window.__interactive.length,
+    }));
+    expect(after.lockedTPS).toBeNull();
+    expect(after.lockedPlyID).toBeNull();
+    expect(after.queue).toEqual([]);
+    expect(after.enabled).toBe(true);
+    expect(after.started).toBe(started + 1);
+  });
+
+  test("lock on the end of a branch stays where it is", async ({ page }) => {
+    await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn: `[Size "6"]
+[Opening "swap"]
+
+1. a1 f6
+2. b1 f5
+3. c1 e5
+
+{3w1}
+3. c2 e4
+`,
+        name: "Branch Follow Test",
+      });
+    });
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name === "Branch Follow Test"
+    );
+    await setUpBot(page);
+    const branch = () =>
+      page.evaluate(() => {
+        const s = window.__bot.state;
+        const plies = window.app.$game.plies;
+        const own = plies.filter((p) => p.branch === "3w1");
+        return {
+          lockedPlyID: s.lockedPlyID,
+          follows: s.lockedFollowsMainline,
+          queue: [...s.lockedQueue],
+          branchIDs: own.map((p) => p.id),
+        };
+      });
+    // Lock on the last move of the branch
+    await page.evaluate(async () => {
+      const bot = window.__bot;
+      const plies = window.app.$game.plies.filter((p) => p.branch === "3w1");
+      await window.app.$store.dispatch("game/GO_TO_PLY", {
+        plyID: plies[plies.length - 1].id,
+        isDone: true,
+      });
+      bot.isInteractiveEnabled = true;
+      bot.toggleInteractiveLock(true);
+    });
+    let s = await branch();
+    expect(s.follows).toBe(false);
+    expect(s.lockedPlyID).toBe(s.branchIDs[1]);
+    await reportNodes(page, 1000);
+
+    // A move on the branch leaves the lock where it is
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "c3")
+    );
+    await reportNodes(page, 1000);
+    s = await branch();
+    expect(s.branchIDs.length).toBe(3);
+    expect(s.lockedPlyID).toBe(s.branchIDs[1]);
+    expect(s.queue).toEqual([]);
+  });
+
+  test("lock in the middle of a line stays where it is", async ({ page }) => {
+    await page.evaluate(async () => {
+      const bot = window.__bot;
+      await window.app.$store.dispatch("game/GO_TO_PLY", {
+        plyID: window.app.$game.plies[3].id,
+        isDone: true,
+      });
+      bot.isInteractiveEnabled = true;
+      bot.toggleInteractiveLock(true);
+    });
+    await appendLive(page, "e1");
+    const s = await page.evaluate(() => ({
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      follows: window.__bot.state.lockedFollowsMainline,
+      queue: [...window.__bot.state.lockedQueue],
+    }));
+    expect(s).toEqual({ lockedPlyID: 3, follows: false, queue: [] });
   });
 
   test("unlocking clears the queue", async ({ page }) => {
@@ -490,24 +670,292 @@ test.describe("Live-follow analysis", () => {
     expect(result.swept).not.toContain(result.savedTPS);
   });
 
-  test("fully analysed live game hands off immediately", async ({ page }) => {
-    const result = await page.evaluate(async () => {
-      const bot = window.__bot;
-      const plies = window.app.$game.plies;
-      bot.getSavedResultFilter = () => () => false; // everything saved
-      window.__warnings = [];
-      bot.onWarning = (w) => window.__warnings.push(w);
-      await bot.analyzeBranch();
-      return {
-        warnings: window.__warnings,
-        swept: window.__swept,
-        lockedPlyID: bot.state.lockedPlyID,
-        lastID: plies[plies.length - 1].id,
-      };
+  for (const sweep of ["analyzeBranch", "analyzeGame"]) {
+    test(`fully analysed live game asks before analysing again (${sweep})`, async ({
+      page,
+    }) => {
+      await page.evaluate((sweep) => {
+        const bot = window.__bot;
+        bot.getSavedResultFilter = () => () => false; // everything saved
+        bot[sweep]();
+      }, sweep);
+      // The warning, and nothing swept or locked until it's answered
+      await expect(
+        fullyAnalyzedWarning(page).getByRole("button", {
+          name: "Analyze Anyway",
+        })
+      ).toBeVisible();
+      expect(await sweepState(page)).toMatchObject({
+        swept: [],
+        lockedPlyID: null,
+      });
     });
-    expect(result.warnings).toEqual([]);
+  }
+
+  test("Analyze Anyway sweeps every saved position but the frontier, then hands off", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    await fullyAnalyzedWarning(page)
+      .getByRole("button", { name: "Analyze Anyway" })
+      .click();
+    await expect
+      .poll(async () => (await sweepState(page)).lockedPlyID)
+      .not.toBeNull();
+    const result = await sweepState(page);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    expect([...result.swept].sort()).toEqual(
+      result.plies.filter((tps) => tps !== result.frontierTPS).sort()
+    );
+  });
+
+  test("dismissing the fully analysed warning hands off without a sweep", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    // Its last button, the close icon
+    await fullyAnalyzedWarning(page).locator(".q-btn").last().click();
+    await expect
+      .poll(async () => (await sweepState(page)).lockedPlyID)
+      .not.toBeNull();
+    const result = await sweepState(page);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    expect(result.swept).toEqual([]);
+  });
+
+  test("dismissing the warning after switching to another live game doesn't lock on it", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    const close = fullyAnalyzedWarning(page).locator(".q-btn").last();
+    await expect(close).toBeVisible();
+    await page.evaluate(async (ptn) => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn,
+        name: "Other Live Game",
+        config: {
+          playtakID: "888888",
+          playtakLive: true,
+          playtakSyncedMainline: 8,
+        },
+      });
+    }, LIVE_PTN);
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name === "Other Live Game"
+    );
+    await close.click();
+    // onDismiss runs as the warning is dismissed
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => ({
+        lockedPlyID: window.__bot.state.lockedPlyID,
+        isInteractiveEnabled: window.__bot.state.isInteractiveEnabled,
+      }))
+    ).toEqual({ lockedPlyID: null, isInteractiveEnabled: false });
+  });
+
+  test("dismissing the warning after a different live game takes the same name doesn't lock on it", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    const close = fullyAnalyzedWarning(page).locator(".q-btn").last();
+    await expect(close).toBeVisible();
+    // Close the game, freeing its name, and open another live game under it
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/REMOVE_GAME", 0)
+    );
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name !== "Live Follow Test"
+    );
+    await page.evaluate(async (ptn) => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn,
+        name: "Live Follow Test",
+        config: {
+          playtakID: "888888",
+          playtakLive: true,
+          playtakSyncedMainline: 8,
+        },
+      });
+    }, LIVE_PTN);
+    await page.waitForFunction(() => {
+      const { name, config } = window.app.$store.state.game;
+      return name === "Live Follow Test" && config.playtakID === "888888";
+    });
+    await close.click();
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => ({
+        lockedPlyID: window.__bot.state.lockedPlyID,
+        isInteractiveEnabled: window.__bot.state.isInteractiveEnabled,
+      }))
+    ).toEqual({ lockedPlyID: null, isInteractiveEnabled: false });
+  });
+
+  test("a live game covered by unsaved results warns too", async ({ page }) => {
+    // Every position, the frontier included, has an unsaved result as deep
+    // as the sweep would go, and nothing is saved
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      const hash = bot.getSettingsHash();
+      const plies = window.app.$game.plies;
+      new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])).forEach(
+        (tps) => bot.setPosition(tps, [{ nodes: 1000, time: 10, pv: [], hash }])
+      );
+      bot.getSavedResultFilter = () => () => true; // nothing saved
+      bot.analyzeBranch();
+    });
+    await expect(
+      fullyAnalyzedWarning(page).getByRole("button", {
+        name: "Analyze Anyway",
+      })
+    ).toBeVisible();
+    expect(await sweepState(page)).toMatchObject({
+      swept: [],
+      lockedPlyID: null,
+    });
+  });
+
+  test("a live game covered by unsaved results but for its frontier locks on it", async ({
+    page,
+  }) => {
+    await page.evaluate(async () => {
+      const bot = window.__bot;
+      const hash = bot.getSettingsHash();
+      const plies = window.app.$game.plies;
+      const frontierTPS = plies[plies.length - 1].tpsAfter;
+      new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])).forEach(
+        (tps) =>
+          tps === frontierTPS ||
+          bot.setPosition(tps, [{ nodes: 1000, time: 10, pv: [], hash }])
+      );
+      bot.getSavedResultFilter = () => () => true; // nothing saved
+      await bot.analyzeBranch();
+    });
+    const result = await sweepState(page);
     expect(result.swept).toEqual([]);
     expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+  });
+
+  for (const answer of ["Analyze Anyway", "close"]) {
+    test(`a non-interactive engine on a live game never locks (${answer})`, async ({
+      page,
+    }) => {
+      // An engine that can't follow a game (Tiltak Cloud and Topaz, while
+      // they shipped): a forced run takes the frontier too, and dismissing
+      // the warning does nothing
+      await page.evaluate(() => {
+        const bot = window.__bot;
+        // Tiltak freezes setMeta, so through the store
+        window.app.$store.commit("analysis/SET_BOT_META", {
+          botID: bot.id,
+          changes: { isInteractive: false },
+        });
+        bot.getSavedResultFilter = () => () => false; // everything saved
+        bot.analyzeBranch();
+      });
+      const warning = fullyAnalyzedWarning(page);
+      if (answer === "close") {
+        await warning.locator(".q-btn").last().click();
+        await expect(warning).toHaveCount(0);
+        expect(await sweepState(page)).toMatchObject({
+          swept: [],
+          lockedPlyID: null,
+        });
+      } else {
+        await warning.getByRole("button", { name: "Analyze Anyway" }).click();
+        await expect
+          .poll(async () => (await sweepState(page)).swept.length)
+          .toBe((await sweepState(page)).plies.length);
+        const result = await sweepState(page);
+        expect([...result.swept].sort()).toEqual([...result.plies].sort());
+        await expect
+          .poll(() => page.evaluate(() => window.__bot.state.isRunning))
+          .toBe(false);
+        expect(result.lockedPlyID).toBeNull();
+      }
+      expect(
+        await page.evaluate(() => window.__bot.state.isInteractiveEnabled)
+      ).toBeFalsy();
+    });
+  }
+
+  test("a sweep with only an unsearched frontier left locks on it without a warning", async ({
+    page,
+  }) => {
+    // The lock follows the game and keeps each frontier's result; the
+    // person turns interactive mode off, one more move arrives, and they
+    // click Analyze Branch. Everything before the new move is covered,
+    // the earlier positions by saved notes and the old frontier in memory.
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      const plies = window.app.$game.plies;
+      const frontierTPS = plies[plies.length - 1].tpsAfter;
+      const saved = new Set(
+        plies
+          .flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])
+          .filter((tps) => tps !== frontierTPS)
+      );
+      bot.getSavedResultFilter =
+        () =>
+        ({ tps }) =>
+          !saved.has(tps);
+    });
+    await lockFrontier(page);
+    // A stored result carries the settings it was searched with
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.setPosition(bot.state.lockedTPS, [
+        { nodes: 1100, time: 10, pv: [], hash: bot.getSettingsHash() },
+      ]);
+    });
+    await page.evaluate(() => {
+      window.__bot.isInteractiveEnabled = false;
+      window.__bot.setState({ isRunning: false });
+    });
+    await appendLive(page, "e1");
+    await page.evaluate(() => window.__bot.analyzeBranch());
+    const result = await sweepState(page);
+    expect(result.swept).toEqual([]);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+  });
+
+  test("a live sweep with positions left sweeps them without a warning", async ({
+    page,
+  }) => {
+    const savedTPS = await page.evaluate(async () => {
+      const bot = window.__bot;
+      const savedTPS = window.app.$game.plies[3].tpsAfter;
+      bot.getSavedResultFilter =
+        () =>
+        ({ tps }) =>
+          tps !== savedTPS;
+      await bot.analyzeBranch();
+      return savedTPS;
+    });
+    const result = await sweepState(page);
+    expect(result.swept.length).toBeGreaterThan(0);
+    expect(result.swept).not.toContain(savedTPS);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
   });
 
   test("sweep on a finished game ends as before", async ({ page }) => {
@@ -536,6 +984,19 @@ test.describe("Live-follow analysis", () => {
     );
     expect(text).toBe("2 moves queued");
   });
+  test("the tinue solver sweeps a live game forward, but a finished one backward", async ({
+    page,
+  }) => {
+    await setUpTinue(page);
+    const order = () => page.evaluate(() => window.__bot.analyzesBackward());
+    expect(await order()).toBe(false);
+
+    await page.evaluate(() =>
+      window.app.$store.commit("game/MARK_PLAYTAK_ENDED")
+    );
+    expect(await order()).toBe(true);
+  });
+
   test("tinue-style lock advances on live nodes when nothing is stored", async ({
     page,
   }) => {

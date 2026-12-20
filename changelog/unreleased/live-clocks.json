@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "In a live game, the clocks run once the players reach the move you're on, and the board keeps following from there, even with your own moves after it."
+    }
+  ]
+}

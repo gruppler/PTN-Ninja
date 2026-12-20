@@ -98,7 +98,7 @@
               {{ $t("No notes for this position") }}
             </q-item>
 
-            <q-separator />
+            <q-separator :dark="$store.state.ui.theme.panelDark" />
             <NoteInput
               ref="noteInput"
               @added="onNoteAdded"
@@ -173,7 +173,8 @@ export default {
             note.pv === null &&
             note.pvAfter === null &&
             note.clock1 === null &&
-            note.clock2 === null
+            note.clock2 === null &&
+            !note.annotation
           ) {
             filteredNotes.push(
               Object.freeze({ ...note, _originalIndex: originalIndex })

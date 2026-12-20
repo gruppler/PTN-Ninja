@@ -41,45 +41,47 @@
               :data-pv-tps="hasContinuation ? tps : undefined"
               :data-pv-moves="hasContinuation ? pvMovesJson : undefined"
             />
-            <span
-              class="player-numbers"
-              v-if="
-                middleNumber !== null ||
-                player1Number !== null ||
-                player2Number !== null
-              "
-            >
+            <span v-if="numberGroups.length" class="player-numbers-stack">
               <span
-                class="player1 first"
-                v-if="player1Number !== null"
-                :class="{
-                  single: player2Number === null && middleNumber === null,
-                }"
-                >{{ player1Number }}</span
+                v-for="(numbers, i) in numberGroups"
+                :key="i"
+                class="player-numbers"
               >
-              <span
-                class="middle"
-                v-if="middleNumber !== null"
-                :class="{
-                  single: player1Number === null && player2Number === null,
-                  first: player1Number === null,
-                  last: player2Number === null,
-                }"
-                >{{ middleNumber }}</span
-              >
-              <span
-                class="player2"
-                v-if="player2Number !== null"
-                :class="{
-                  single: player1Number === null && middleNumber === null,
-                  first: player1Number === null && middleNumber === null,
-                  last: true,
-                }"
-                >{{ player2Number }}</span
-              >
-              <tooltip v-if="playerNumbersTooltip">
-                <span style="white-space: pre">{{ playerNumbersTooltip }}</span>
-              </tooltip>
+                <span
+                  class="player1 first"
+                  v-if="numbers.player1 !== null"
+                  :class="{
+                    single: numbers.player2 === null && numbers.middle === null,
+                  }"
+                  >{{ numbers.player1 }}</span
+                >
+                <span
+                  class="middle"
+                  v-if="numbers.middle !== null"
+                  :class="{
+                    single:
+                      numbers.player1 === null && numbers.player2 === null,
+                    first: numbers.player1 === null,
+                    last: numbers.player2 === null,
+                  }"
+                  >{{ numbers.middle }}</span
+                >
+                <span
+                  class="player2"
+                  v-if="numbers.player2 !== null"
+                  :class="{
+                    single: numbers.player1 === null && numbers.middle === null,
+                    first: numbers.player1 === null && numbers.middle === null,
+                    last: true,
+                  }"
+                  >{{ numbers.player2 }}</span
+                >
+                <tooltip v-if="i === 0 && playerNumbersTooltip">
+                  <span style="white-space: pre">{{
+                    playerNumbersTooltip
+                  }}</span>
+                </tooltip>
+              </span>
             </span>
           </q-item-label>
         </q-item-section>
@@ -111,12 +113,10 @@
             caption
           >
             <template>{{
-              $tc(displayCountLabel, displayCount, {
-                count: $n(displayCount, "n0"),
-              })
+              $tc(displayCountLabel, count, { count: displayCountText })
             }}</template>
             <tooltip v-if="seconds && !hideSeconds && !hideCount">
-              {{ $n(displayNps, "n0") }} {{ $t(displayNpsLabel) }}
+              {{ displayNpsText }} {{ $t(displayNpsLabel) }}
             </tooltip>
           </q-item-label>
         </q-item-section>
@@ -186,6 +186,7 @@
 import Ply from "../PTN/Ply";
 import WdlBar from "../WdlBar";
 import { normalizeWDL } from "../../bots/wdl";
+import { formatCount, NODES_LABELS, NPS_LABELS } from "../../utilities";
 
 export default {
   name: "AnalysisItem",
@@ -228,6 +229,11 @@ export default {
     },
     player2Number: {
       type: [Number, String],
+      default: null,
+    },
+    // { player1, middle, player2 }, shown after the numbers above
+    secondaryNumbers: {
+      type: Object,
       default: null,
     },
     playerNumbersTooltip: {
@@ -393,31 +399,68 @@ export default {
       const position = this.$store.state.game.position;
       return position ? position.tps : null;
     },
+    // The evaluation's numbers, then a second set where the engine gave the
+    // evaluation in another form too (centipieces beside WDL)
+    numberGroups() {
+      const given = (numbers) =>
+        numbers &&
+        [numbers.player1, numbers.middle, numbers.player2].some(
+          (number) => number !== null && number !== undefined
+        );
+      const group = (numbers) => ({
+        player1: numbers.player1 ?? null,
+        middle: numbers.middle ?? null,
+        player2: numbers.player2 ?? null,
+      });
+      return [
+        {
+          player1: this.player1Number,
+          middle: this.middleNumber,
+          player2: this.player2Number,
+        },
+        this.secondaryNumbers,
+      ]
+        .filter(given)
+        .map(group);
+    },
     evalBarWdl() {
       return normalizeWDL(this.wdl, this.evaluation);
     },
     isNodeCount() {
       return this.countLabel === "analysis.nodes";
     },
-    displayCount() {
-      if (this.count === null) {
-        return null;
-      }
-      return this.isNodeCount ? this.count / 1e3 : this.count;
+    // Node counts and speeds scale with their size (842, 12.4 k, 1.50 M)
+    scaledCount() {
+      return this.isNodeCount && this.count !== null
+        ? formatCount(this.count)
+        : null;
+    },
+    displayCountText() {
+      return this.scaledCount
+        ? this.scaledCount.text
+        : this.$n(this.count, "n0");
     },
     displayCountLabel() {
-      return this.isNodeCount ? "analysis.knodes" : this.countLabel;
+      return this.scaledCount
+        ? NODES_LABELS[this.scaledCount.tier]
+        : this.countLabel;
     },
-    displayNps() {
+    scaledNps() {
       if (this.count === null || !this.seconds) {
         return null;
       }
-      return this.isNodeCount
-        ? this.count / this.seconds / 1e3
-        : this.count / this.seconds;
+      return this.isNodeCount ? formatCount(this.count / this.seconds) : null;
+    },
+    displayNpsText() {
+      if (this.count === null || !this.seconds) {
+        return "";
+      }
+      return this.scaledNps
+        ? this.scaledNps.text
+        : this.$n(this.count / this.seconds, "n0");
     },
     displayNpsLabel() {
-      return this.isNodeCount ? "analysis.knps" : "analysis.nps";
+      return this.scaledNps ? NPS_LABELS[this.scaledNps.tier] : "analysis.nps";
     },
   },
   methods: {
@@ -677,6 +720,25 @@ export default {
     height: 1.5em;
     display: inline-block;
     vertical-align: middle;
+  }
+  // Small enough that an evaluation given in two forms fits one over the
+  // other; a single one is the same size, so the list reads evenly
+  .player-numbers-stack {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    .player-numbers {
+      font-size: 0.8em;
+      height: auto;
+      line-height: 1.2;
+      .player1,
+      .middle,
+      .player2 {
+        padding: 1px 4px;
+        display: inline-block;
+      }
+    }
   }
 
   .count {

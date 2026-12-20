@@ -3,6 +3,7 @@ import { Loading } from "quasar";
 import Game from "../../Game";
 import { pliesEqual } from "../../Game/PTN/Ply";
 import Tag from "../../Game/PTN/Tag";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 
 const PLAYTAK_WS_HOST = process.env.PLAYTAK_BETA
   ? "beta.playtak.com"
@@ -744,7 +745,13 @@ const getPlaytakPlayerRating = async (playerName) => {
     `${PLAYTAK_API_BASE_URL}/ratings/${encodeURIComponent(name)}`
   )
     .then(async (response) => {
-      if (!response || !response.ok) {
+      // PlayTak's API allows each address so many requests a minute, shared
+      // with the games history. A player asked about over that limit has a
+      // rating all the same, so it's asked for again next time.
+      if (!response || response.status === 429) {
+        return null;
+      }
+      if (!response.ok) {
         return 0;
       }
 
@@ -752,8 +759,11 @@ const getPlaytakPlayerRating = async (playerName) => {
       const rating = parseInteger(data && data.rating, 0);
       return rating > 0 ? rating : 0;
     })
-    .catch(() => 0)
+    .catch(() => null)
     .then((rating) => {
+      if (rating === null) {
+        return 0;
+      }
       playtakRatingsCache.set(name, rating);
       return rating;
     })
@@ -765,60 +775,59 @@ const getPlaytakPlayerRating = async (playerName) => {
   return request;
 };
 
+const toSortedPlaytakGames = (session) =>
+  Array.from(session.games.values()).sort((a, b) => b.id - a.id);
+
+const resolvePlaytakGameListWaiters = (session) => {
+  const waiters = session.listWaiters;
+  session.listWaiters = [];
+  waiters.forEach((waiter) => waiter());
+};
+
+// Keep a follow connection's copy of the game list. Returns whether `line`
+// was about the list.
+const trackPlaytakGameList = (session, line) => {
+  if (line.startsWith("GameList Add ")) {
+    const game = parsePlaytakGameListAddLine(line);
+    if (game && game.id) {
+      session.games.set(game.id, game);
+    }
+    return true;
+  }
+  if (line.startsWith("GameList Remove ")) {
+    const id = parsePlaytakGameListRemoveLine(line);
+    if (id) {
+      session.games.delete(id);
+    }
+    return true;
+  }
+  // The whole list comes after the welcome, then the count online
+  if (line.startsWith("Online ")) {
+    if (session.loggedIn && !session.hasReceivedGameList) {
+      session.hasReceivedGameList = true;
+      resolvePlaytakGameListWaiters(session);
+    }
+    return true;
+  }
+  return false;
+};
+
 const enrichOngoingGamesWithRatings = async (games) => {
   const list = Array.isArray(games) ? games : [];
   if (!list.length) {
     return [];
   }
 
-  const playersNeedingRatings = new Set();
   list.forEach((game) => {
-    if (!parseInteger(game && game.rating1, 0)) {
-      playersNeedingRatings.add(
-        String(game && game.player1 ? game.player1 : "")
-      );
-    }
-    if (!parseInteger(game && game.rating2, 0)) {
-      playersNeedingRatings.add(
-        String(game && game.player2 ? game.player2 : "")
-      );
+    for (const n of [1, 2]) {
+      const key = `rating${n}`;
+      if (game[key]) continue;
+      getPlaytakPlayerRating(game[`player${n}`]).then((rating) => {
+        game[key] = rating;
+      });
     }
   });
-
-  const names = Array.from(playersNeedingRatings)
-    .map((name) => name.trim())
-    .filter(Boolean);
-  if (!names.length) {
-    return list;
-  }
-
-  const ratingEntries = await Promise.all(
-    names.map(async (name) => [name, await getPlaytakPlayerRating(name)])
-  );
-  const ratingsByName = new Map(ratingEntries);
-
-  return list.map((game) => {
-    const player1Name = String(game && game.player1 ? game.player1 : "").trim();
-    const player2Name = String(game && game.player2 ? game.player2 : "").trim();
-    const rating1 =
-      parseInteger(game && game.rating1, 0) ||
-      ratingsByName.get(player1Name) ||
-      0;
-    const rating2 =
-      parseInteger(game && game.rating2, 0) ||
-      ratingsByName.get(player2Name) ||
-      0;
-
-    if (rating1 === game.rating1 && rating2 === game.rating2) {
-      return game;
-    }
-
-    return {
-      ...game,
-      rating1,
-      rating2,
-    };
-  });
+  return list;
 };
 
 const convertPlaytakMoveToPTN = (command, args) => {
@@ -886,7 +895,7 @@ const getPlaytakMainlinePlies = (game) => {
     return [];
   }
 
-  return game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+  return getMainlinePlies(game.plies);
 };
 
 const isPlaytakMainlineEnded = (game) => {
@@ -1034,16 +1043,16 @@ export const mergeEndedPlaytakGame = async (dispatch, id, finalGame) => {
 // Record the remaining clock for the player who just moved.
 // After a move it's the opponent's turn, so the mover's clock is frozen; its
 // post-increment value is therefore the high-water mark across the Time
-// messages received while their ply is the last mainline ply. Tracking the max
-// (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier pre-increment
-// reading and ignores a coarser Time value arriving after a finer Timems one,
-// without depending on message ordering. removePlyComments drops the note on
-// undo, and the ply-id change handles re-recording the next move cleanly.
+// messages received while their ply is the last synced mainline ply. Tracking
+// the max (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier
+// pre-increment reading and ignores a coarser Time value arriving after a
+// finer Timems one, without depending on message ordering. removePlyComments
+// drops the note on undo, and the ply-id change handles re-recording the next
+// move cleanly.
 //
 // Callers must only invoke this when no move is mid-flight — see
-// recordOrDeferPlaytakClock. The ply this attributes to is whichever one is
-// currently last in the mainline, which is only the mover's ply once
-// APPEND_PLY has resolved.
+// recordOrDeferPlaytakClock. The ply this attributes to is the last synced
+// mainline ply, which is only the mover's ply once APPEND_PLY has resolved.
 const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!session.gameReady || !isCurrentGamePlaytakID(session.id)) {
     return;
@@ -1052,8 +1061,10 @@ const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!game) {
     return;
   }
-  const mainline = getPlaytakMainlinePlies(game);
-  const lastPly = mainline.length ? mainline[mainline.length - 1] : null;
+  // The move just played: the last synced one, which a spectator's own moves
+  // past the live position may follow on the main line
+  const synced = getPlaytakSyncedMainlineCount(game);
+  const lastPly = synced ? getPlaytakMainlinePlies(game)[synced - 1] : null;
   if (!lastPly) {
     return;
   }
@@ -1355,7 +1366,7 @@ export const followPlaytakGame = ({
       resyncCount,
       isResyncing: false,
       guestToken: getPlaytakGuestToken(),
-      loginSentCount: 0,
+      greeted: false,
       retriedGuestToken: false,
       isStopping: false,
       startupDone: false,
@@ -1381,6 +1392,12 @@ export const followPlaytakGame = ({
       lastClockedPlyID: null,
       lastClockedMs: 0,
       pendingClock: null,
+      // PlayTak sends the game list to every connection it has logged in,
+      // this one included; the list of ongoing games is read from it while
+      // this game is followed (see fetchPlaytakOngoingGames).
+      games: new Map(),
+      hasReceivedGameList: false,
+      listWaiters: [],
     };
 
     playtakFollowSession = session;
@@ -1419,7 +1436,6 @@ export const followPlaytakGame = ({
       send(`Client ${PLAYTAK_CLIENT_NAME}`);
       send("Protocol 4");
       send(`Login Guest ${session.guestToken}`);
-      session.loginSentCount += 1;
     };
 
     const startKeepAlive = () => {
@@ -1437,8 +1453,8 @@ export const followPlaytakGame = ({
       }
 
       if (line.startsWith("Login or Register")) {
-        if (!session.loginSentCount) {
-          sendLogin();
+        if (!session.greeted) {
+          session.greeted = true;
           return;
         }
 
@@ -1450,6 +1466,10 @@ export const followPlaytakGame = ({
 
         rejectStartup("Could not login to PlayTak");
         return;
+      }
+
+      if (line === "NOK" && session.loggedIn && !session.observeReceived) {
+        return rejectStartup("Game does not exist");
       }
 
       if (line.startsWith("Error")) {
@@ -1472,6 +1492,7 @@ export const followPlaytakGame = ({
       }
 
       if (line.startsWith("Welcome ")) {
+        session.loggedIn = true;
         send(`Observe ${session.id}`);
         return;
       }
@@ -1525,7 +1546,7 @@ export const followPlaytakGame = ({
             // append into the already-mounted game via APPEND_PLY rather
             // than rebuilding via ADD_GAME.
             session.burstLoadingShown = true;
-            Loading.show();
+            Loading.show({ delay: PLAYTAK_INITIAL_BURST_QUIET_MS });
 
             const runInitialCommitForExisting = async () => {
               session.initialCommitTimer = null;
@@ -1649,7 +1670,7 @@ export const followPlaytakGame = ({
               }
               session.initialCommitTimer = setTimeout(
                 runInitialCommitForExisting,
-                PLAYTAK_INITIAL_BURST_QUIET_MS
+                session.lastTimeUpdate ? 0 : PLAYTAK_INITIAL_BURST_QUIET_MS
               );
             };
             session.scheduleInitialCommit();
@@ -1783,10 +1804,14 @@ export const followPlaytakGame = ({
           }
           session.initialCommitTimer = setTimeout(
             runInitialCommit,
-            PLAYTAK_INITIAL_BURST_QUIET_MS
+            session.lastTimeUpdate ? 0 : PLAYTAK_INITIAL_BURST_QUIET_MS
           );
         };
         session.scheduleInitialCommit();
+        return;
+      }
+
+      if (trackPlaytakGameList(session, line)) {
         return;
       }
 
@@ -1837,6 +1862,7 @@ export const followPlaytakGame = ({
         session.lastTime2 = time2;
         session.lastTimeUpdate = performance.now();
 
+        if (session.pendingInitialCommit) session.scheduleInitialCommit();
         if (session.gameReady) {
           dispatch("SET_GAME_TIME", {
             time1,
@@ -1908,9 +1934,10 @@ export const followPlaytakGame = ({
       ) {
         session.lastTimerTurn = session.lastTimerTurn === 1 ? 2 : 1;
         dispatch("SET_GAME_TIMER_TURN", session.lastTimerTurn);
-        // The undone ply (and its clock note) is removed; reset clock tracking
-        // so the next move records cleanly against the new last ply. Any
-        // deferred reading described the ply being removed, so drop it too.
+        // The undone ply is removed, or, with the spectator's moves after it,
+        // kept unplayed; either way its clock note goes. Reset clock tracking
+        // so the next move records cleanly against the new last synced ply.
+        // Any deferred reading described the undone ply, so drop it too.
         session.lastClockedPlyID = null;
         session.lastClockedMs = 0;
         session.pendingClock = null;
@@ -1922,9 +1949,7 @@ export const followPlaytakGame = ({
           // The undone ply is the last *synced* main-line ply, which is not
           // the last main-line ply when the user has scratch moves after the
           // live position.
-          const mainline = game.plies.filter(
-            (ply) => ply && !ply.branch && ply.text !== "--"
-          );
+          const mainline = getPlaytakMainlinePlies(game);
           const synced = Math.min(
             Math.max(0, parseInteger(session.syncedMainlineCount, 0)),
             mainline.length
@@ -1943,11 +1968,24 @@ export const followPlaytakGame = ({
               });
             } else {
               // Keep the scratch moves: the undone ply becomes unsynced, and
-              // the next live move displaces it into a branch.
+              // the next live move displaces it into a branch. A board at
+              // the live position stays there: on the undone ply, undone.
+              const board = game.board;
+              const wasAtLive =
+                getLiveFrontierPlace(
+                  mainline,
+                  synced,
+                  board.ply && board.ply.id,
+                  board.plyIsDone
+                ) === "at";
               dispatch("SET_PLAYTAK_LIVE_CONFIG", {
                 playtakID: session.id,
                 syncedMainlineCount: session.syncedMainlineCount,
               });
+              dispatch("REMOVE_PLAYTAK_CLOCK_NOTES", undonePly.id);
+              if (wasAtLive) {
+                dispatch("GO_TO_PLY", { plyID: undonePly.id, isDone: false });
+              }
             }
           }
         }
@@ -1964,8 +2002,19 @@ export const followPlaytakGame = ({
       }
     }, PLAYTAK_START_TIMEOUT_MS);
 
+    const ongoing = playtakOngoingSession;
+    const socket = ongoing?.hasReceivedGameList && ongoing.socket;
     try {
-      session.socket = new WebSocket(PLAYTAK_WS_URL, PLAYTAK_WS_PROTOCOL);
+      if (socket?.readyState === WebSocket.OPEN) {
+        session.socket = socket;
+        session.loggedIn = true;
+        session.games = new Map(ongoing.games);
+        session.hasReceivedGameList = true;
+        ongoing.socket = null;
+        stopPlaytakOngoingGamesSession();
+      } else {
+        session.socket = new WebSocket(PLAYTAK_WS_URL, PLAYTAK_WS_PROTOCOL);
+      }
     } catch (error) {
       rejectStartup(error);
       return;
@@ -1978,7 +2027,8 @@ export const followPlaytakGame = ({
 
     session.socket.onopen = () => {
       setPlaytakConnectionState("follow", true);
-      sendLogin();
+      if (session.loggedIn) send(`Observe ${session.id}`);
+      else sendLogin();
       startKeepAlive();
     };
 
@@ -2025,9 +2075,9 @@ export const followPlaytakGame = ({
       const wasActive = playtakFollowSession === session;
       if (wasActive) {
         playtakFollowSession = null;
+        setPlaytakConnectionState("follow", false);
       }
-
-      setPlaytakConnectionState("follow", false);
+      resolvePlaytakGameListWaiters(session);
 
       if (session.isStopping) {
         return;
@@ -2046,6 +2096,8 @@ export const followPlaytakGame = ({
         schedulePlaytakResync(session);
       }
     };
+
+    if (session.loggedIn) session.socket.onopen();
   });
 };
 
@@ -2054,13 +2106,37 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     return Promise.resolve([]);
   }
 
-  const toSortedGames = (session) =>
-    Array.from(session.games.values()).sort((a, b) => b.id - a.id);
+  // PlayTak lets a guest be logged in on one connection at a time: logging
+  // in again disconnects the other. While a game is followed, its connection
+  // already gets the game list, so the list is read from there.
+  const follow = playtakFollowSession;
+  if (
+    follow &&
+    !follow.isStopping &&
+    follow.socket &&
+    follow.socket.readyState <= WebSocket.OPEN
+  ) {
+    if (follow.hasReceivedGameList) {
+      return enrichOngoingGamesWithRatings(toSortedPlaytakGames(follow));
+    }
+    return new Promise((resolve) => {
+      const waiter = () => {
+        clearTimeout(timeout);
+        resolve(enrichOngoingGamesWithRatings(toSortedPlaytakGames(follow)));
+      };
+      const timeout = setTimeout(() => {
+        follow.listWaiters = follow.listWaiters.filter((w) => w !== waiter);
+        waiter();
+      }, timeoutMs);
+      follow.listWaiters.push(waiter);
+    });
+  }
+
+  const toSortedGames = toSortedPlaytakGames;
 
   const createOngoingSession = () => ({
     socket: null,
     guestToken: getPlaytakGuestToken(),
-    loginSentCount: 0,
     retriedGuestToken: false,
     games: new Map(),
     keepAliveTimer: null,
@@ -2123,7 +2199,6 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     session.socket.send(`Client ${PLAYTAK_CLIENT_NAME}`);
     session.socket.send("Protocol 4");
     session.socket.send(`Login Guest ${session.guestToken}`);
-    session.loginSentCount += 1;
   };
 
   const ensureOngoingSession = () => {
@@ -2139,8 +2214,11 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     }
 
     session.isStopping = false;
-    session.loginSentCount = 0;
     session.retriedGuestToken = false;
+    session.greeted = false;
+    session.loggedIn = false;
+    session.hasReceivedGameList = false;
+    session.games.clear();
 
     try {
       session.socket = new WebSocket(PLAYTAK_WS_URL, PLAYTAK_WS_PROTOCOL);
@@ -2162,16 +2240,14 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
     session.socket.onmessage = async ({ data }) => {
       try {
         const message = await decodePlaytakMessage(data);
-        let hasChanges = false;
-
         message
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean)
           .forEach((line) => {
             if (line.startsWith("Login or Register")) {
-              if (!session.loginSentCount) {
-                sendOngoingLogin(session);
+              if (!session.greeted) {
+                session.greeted = true;
                 return;
               }
 
@@ -2205,12 +2281,23 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
               return;
             }
 
+            if (line.startsWith("Welcome ")) {
+              session.loggedIn = true;
+              return;
+            }
+
+            // PlayTak sends the whole game list on login, then the count
+            // of players online: the list is all here once that comes. A
+            // count can come before the welcome too, when logging in has
+            // just logged this guest out of another connection.
+            if (line.startsWith("Online ") && session.loggedIn) {
+              session.hasReceivedGameList = true;
+            }
+
             if (line.startsWith("GameList Add ")) {
               const game = parsePlaytakGameListAddLine(line);
               if (game && game.id) {
                 session.games.set(game.id, game);
-                session.hasReceivedGameList = true;
-                hasChanges = true;
               }
               return;
             }
@@ -2219,13 +2306,11 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
               const id = parsePlaytakGameListRemoveLine(line);
               if (id) {
                 session.games.delete(id);
-                session.hasReceivedGameList = true;
-                hasChanges = true;
               }
             }
           });
 
-        if (hasChanges || session.hasReceivedGameList) {
+        if (session.hasReceivedGameList) {
           await resolveWaiters(session);
         }
       } catch (error) {
@@ -2295,7 +2380,7 @@ export const fetchPlaytakOngoingGames = ({ timeoutMs = 2200 } = {}) => {
       session.waiters = session.waiters.filter(
         (candidate) => candidate !== waiter
       );
-      resolve(toSortedGames(session));
+      resolve(enrichOngoingGamesWithRatings(toSortedGames(session)));
     }, timeoutMs);
   });
 };

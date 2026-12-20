@@ -3,6 +3,19 @@
 const fs = require("fs");
 const path = require("path");
 
+// The packages that belong to the PTN editor's own chunk: CodeMirror and what
+// it needs. Both `vendor.remove` and the build check below read this list.
+const CODEMIRROR_PACKAGES = [
+  "@codemirror",
+  "@lezer",
+  "@marijn",
+  "style-mod",
+  "w3c-keyname",
+  "crelt",
+];
+const inNodeModules = (packages) =>
+  `[\\\\/]node_modules[\\\\/](${packages.join("|")})[\\\\/]`;
+
 module.exports = function (ctx) {
   // Expose the app version (from package.json) so the client can drive the
   // in-app changelog / "What's New" dialog and version tracking.
@@ -13,11 +26,29 @@ module.exports = function (ctx) {
   return {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
-    boot: ["i18n", "shortkey", "globalComponents", "utilities", "longPress"],
+    boot: [
+      "i18n",
+      "shortkey",
+      "globalComponents",
+      "utilities",
+      "longPress",
+      "sound",
+    ],
 
     css: ["app.scss"],
 
     extras: ["roboto-font", "mdi-v5"],
+
+    // Quasar puts everything from node_modules in the vendor script, which the
+    // page loads first. three.js is only for the 3D board, so it's kept out
+    // and travels with the scene's own chunk.
+    vendor: {
+      remove: [
+        "[\\\\/]node_modules[\\\\/]three[\\\\/]",
+        // CodeMirror is for the PTN editor alone
+        inNodeModules(CODEMIRROR_PACKAGES),
+      ],
+    },
 
     framework: {
       importStrategy: "auto",
@@ -41,6 +72,11 @@ module.exports = function (ctx) {
         PLAYTAK_BETA: ctx.dev || ctx.debug,
         PLAYTAK_USE_PROXY: ctx.dev,
         APP_VERSION: appVersion,
+        // Show changelog/unreleased/ entries in What's New: always on the dev
+        // server, and in a build made with SHOW_UNRELEASED=1 (preview
+        // deploys). Without it a build doesn't bundle those files at all.
+        SHOW_UNRELEASED:
+          ctx.dev || ["1", "true"].includes(process.env.SHOW_UNRELEASED),
       },
       scopeHoisting: true,
       vueRouterMode: "history",
@@ -57,6 +93,45 @@ module.exports = function (ctx) {
           process: require.resolve("process/browser"),
         };
 
+        // three.js is for the 3D board alone, and CodeMirror for the PTN
+        // editor: fail the build if either ends up in a script the page loads
+        // at the start
+        const lazyLibraries = [
+          {
+            name: "three.js",
+            pattern: /[\\/]node_modules[\\/]three[\\/]/,
+            chunk: "the 3D scene's own chunk",
+          },
+          {
+            name: "CodeMirror",
+            pattern: new RegExp(inNodeModules(CODEMIRROR_PACKAGES)),
+            chunk: "the PTN editor's own chunk",
+          },
+        ];
+        cfg.plugins.push({
+          apply(compiler) {
+            compiler.hooks.emit.tap("LibrariesStayLazy", (compilation) => {
+              compilation.chunks.forEach((chunk) => {
+                if (!chunk.canBeInitial()) {
+                  return;
+                }
+                lazyLibraries.forEach(({ name, pattern, chunk: home }) => {
+                  const isLibrary = (module) =>
+                    pattern.test(module.resource || "") ||
+                    (module.modules || []).some(isLibrary);
+                  if (Array.from(chunk.modulesIterable).some(isLibrary)) {
+                    compilation.errors.push(
+                      new Error(
+                        `${name} is in "${chunk.name}", which the page loads at the start. It must stay in ${home}.`
+                      )
+                    );
+                  }
+                });
+              });
+            });
+          },
+        });
+
         cfg.module.rules.push(
           {
             enforce: "pre",
@@ -70,6 +145,22 @@ module.exports = function (ctx) {
           {
             test: /\.js$/,
             loader: require.resolve("@open-wc/webpack-import-meta-loader"),
+          },
+          // three.js uses class syntax that webpack 4 can't parse
+          {
+            test: /\.js$/,
+            include: /[\\/]node_modules[\\/]three[\\/]/,
+            loader: "babel-loader",
+            options: {
+              babelrc: false,
+              configFile: false,
+              compact: false,
+              plugins: [
+                "@babel/plugin-transform-class-static-block",
+                "@babel/plugin-transform-private-methods",
+                "@babel/plugin-transform-class-properties",
+              ],
+            },
           }
         );
       },
@@ -122,6 +213,11 @@ module.exports = function (ctx) {
         // can handle deep links offline. Must match the precache manifest
         // key exactly — createHandlerBoundToURL throws if it isn't precached.
         navigateFallback: "/index.html",
+        // Workbox leaves a file of more than 2 MB out of the precache unless
+        // told otherwise, and the vendor script is bigger than that. The
+        // page can't start without it (see the check below). The Syntaks
+        // engines, at 27.8 MB each, stay out and are fetched when used.
+        maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         // Worker scripts must carry the COEP header once the page is
         // cross-origin isolated, or the browser blocks them. Copies cached
         // before those headers were sent don't, and an unchanged file isn't
@@ -134,6 +230,30 @@ module.exports = function (ctx) {
                 : entry
             ),
           }),
+          // Everything the page needs to start must be in the precache. The
+          // precached page asks for its scripts by name, and a release
+          // replaces them, so one that was left out is gone by the time the
+          // page is next opened, and the page stays blank. Fail the build
+          // rather than ship that.
+          (entries, compilation) => {
+            const precached = new Set(entries.map((entry) => entry.url));
+            const missing = [];
+            compilation.entrypoints.forEach((entrypoint) =>
+              entrypoint.getFiles().forEach((file) => {
+                if (/\.(js|css)$/.test(file) && !precached.has("/" + file)) {
+                  missing.push(file);
+                }
+              })
+            );
+            if (missing.length) {
+              throw new Error(
+                "Not precached, though the page can't start without them: " +
+                  missing.join(", ") +
+                  ". Raise maximumFileSizeToCacheInBytes in quasar.conf.js."
+              );
+            }
+            return { manifest: entries };
+          },
         ],
       },
       manifest: {

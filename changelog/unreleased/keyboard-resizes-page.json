@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "On Android, dialogs now fit the space above the on-screen keyboard, with the browser's bars showing or in fullscreen."
+    }
+  ]
+}
