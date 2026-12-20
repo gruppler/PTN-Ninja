@@ -1995,14 +1995,22 @@ export const LAST = function ({ commit, dispatch, state }) {
   return !state.error;
 };
 
-export const PREV = function ({ commit, dispatch, state }, { half, times }) {
-  commit("PREV", { half, times });
+// `quiet`: a step passed over without being shown, which makes no sound
+// (boot/sound.js)
+export const PREV = function (
+  { commit, dispatch, state },
+  { half, times, quiet }
+) {
+  commit("PREV", { half, times, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };
 
-export const NEXT = function ({ commit, dispatch, state }, { half, times }) {
-  commit("NEXT", { half, times });
+export const NEXT = function (
+  { commit, dispatch, state },
+  { half, times, quiet }
+) {
+  commit("NEXT", { half, times, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };
@@ -2015,9 +2023,9 @@ export const SET_TARGET = function ({ commit, dispatch, state }, ply) {
 
 export const GO_TO_PLY = function (
   { commit, dispatch, state },
-  { plyID, isDone }
+  { plyID, isDone, quiet }
 ) {
-  commit("GO_TO_PLY", { plyID, isDone });
+  commit("GO_TO_PLY", { plyID, isDone, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };

@@ -1,5 +1,5 @@
 import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
-import { landingsOf, player } from "../sound";
+import { landingsOf, player, returnOf } from "../sound";
 // The developer's sound tuning (a hidden panel), while it is on
 import {
   applySoundTuning,
@@ -169,13 +169,58 @@ const takenOf = (before, after) =>
       : before.pieces
     : [];
 
+// Where the board is in the game, done or not, and the ply before it
+const placeOf = (state) => {
+  const position = state.game.position;
+  return {
+    game: state.game.name,
+    plyID: position ? position.plyID : -1,
+    isDone: Boolean(position && position.plyIsDone),
+    prevID: position && position.prevPly ? position.prevPly.id : -1,
+  };
+};
+
 // Where the game stands, as each kind of move is told from the last mutation
 const seenOf = (state) => ({
   signature: signatureOf(state),
   synced: syncedOf(state),
   position: positionOf(state),
+  place: placeOf(state),
   hand: handOf(state),
 });
+
+// The mutations that move the board through the game
+const NAVIGATION = [
+  "game/FIRST",
+  "game/LAST",
+  "game/PREV",
+  "game/NEXT",
+  "game/GO_TO_PLY",
+  "game/SET_TARGET",
+];
+
+// The one ply a step through the game did or took back, with `back` for one
+// taken back, or null for anything else: no step, a jump of more than one
+// ply, or another game. A ply not done is where the board is before it, as
+// the ply before it done is.
+const stepOf = (before, after, state) => {
+  if (before.game !== after.game) return null;
+  const same = (a, plyID, isDone) => a.plyID === plyID && a.isDone === isDone;
+  const plies = state.game.ptn.allPlies;
+  if (
+    after.isDone &&
+    (same(before, after.plyID, false) || same(before, after.prevID, true))
+  ) {
+    return { ply: plies[after.plyID], back: false };
+  }
+  if (
+    before.isDone &&
+    (same(after, before.plyID, false) || same(after, before.prevID, true))
+  ) {
+    return { ply: plies[before.plyID], back: true };
+  }
+  return null;
+};
 
 // The gain the stored volume (0 to 100) asks for, from 0 to 1. An embed's URL
 // gives it as a string, which may not be a number at all.
@@ -375,6 +420,7 @@ export default ({ store }) => {
       // just before the move's own mutation is seen. Where the board was
       // before the move is still where it was before SET_GAME.
       seen.position = before.position;
+      seen.place = before.place;
       seen.hand = before.hand;
     }
     seen.hand.taken = takenOf(before.hand, seen.hand);
@@ -427,6 +473,44 @@ export default ({ store }) => {
           held: sceneHoldsSounds(),
         });
       }
+      return;
+    }
+
+    // A step through the game, animated and not passed over without being
+    // shown (`quiet`: the scrub bar, a wheel's steps before its last), with
+    // Navigation Sounds: the pieces land as they do in a move, or taken back
+    if (NAVIGATION.includes(type)) {
+      if (
+        !on ||
+        state.ui.sound !== "moves" ||
+        !state.ui.soundNavigation ||
+        !state.ui.animateBoard ||
+        (payload && payload.quiet)
+      ) {
+        return;
+      }
+      const step = stepOf(before.place, seen.place, state);
+      if (!step || !step.ply || !step.ply.tpsBefore) return;
+      const config = state.game.config || {};
+      const landings = step.back
+        ? returnOf(step.ply, {
+            piled: Boolean(state.ui.board3D),
+            size: config.size,
+            counts: config.pieceCounts && config.pieceCounts[step.ply.color],
+          })
+        : landingsOf(step.ply);
+      const sounds = landings.map(({ name, player: owner }) => ({
+        name,
+        material: materialOf(state, owner, kindOfSound(name)),
+      }));
+      if (!sounds.length) return;
+      const slowed = stretchOf(state);
+      player.play(sounds, {
+        delay: PIECE_TRANSITION * slowed,
+        gap: DROP_GAP * slowed,
+        volume: gainOf(state.ui.soundVolume),
+        held: sceneHoldsSounds(),
+      });
       return;
     }
 

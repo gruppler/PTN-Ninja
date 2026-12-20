@@ -367,6 +367,75 @@ test("each move makes the sounds of its landings", async ({ page }) => {
   ]);
 });
 
+// Taken back, a spread's pieces land together on the square they left; a
+// placement's piece goes back to its reserve, flat, onto its pile if anything
+// lies under it there
+test("each move taken back makes the sound of its pieces returning", async ({
+  page,
+}) => {
+  await loadPTN(page, GAME);
+  const returns = await page.evaluate(() =>
+    window.app.$store.state.game.ptn.allPlies
+      .filter((ply) => ply.direction)
+      .map(
+        (ply) =>
+          `${ply.text}: ` +
+          window.app.$sound
+            .returnOf(ply)
+            .map(({ name, player }) => `${name}(${player})`)
+            .join(" ")
+      )
+  );
+  expect(returns).toEqual([
+    "d3<: cap(1)", // back to an empty square
+    "2c3<11: cap(1)", // the whole stack, with the capstone on top
+    "b2+: flat(2)",
+    "a3>: cap(1)",
+    "c4-: wall(2)",
+    "b3>*: capStack(1)", // the capstone back onto the stack it left
+    "a2+: flat(2)",
+    "d1>: wall(1)",
+    "2c3>11: cap(1)",
+  ]);
+  const placements = (piled) =>
+    page.evaluate((piled) => {
+      const { config, ptn } = window.app.$store.state.game;
+      return ptn.allPlies
+        .filter((ply) => !ply.direction)
+        .slice(0, 5)
+        .map(
+          (ply) =>
+            `${ply.text}: ` +
+            window.app.$sound
+              .returnOf(ply, {
+                piled,
+                size: config.size,
+                counts: config.pieceCounts[ply.color],
+              })
+              .map(({ name, player }) => `${name}(${player})`)
+              .join(" ")
+        );
+    }, piled);
+  // Laid out in a line, onto the panel
+  expect(await placements(false)).toEqual([
+    "a1: flat(2)",
+    "e5: flat(1)",
+    "c3: flat(1)",
+    "Sc4: flat(2)", // a wall goes back lying flat
+    "Cd3: cap(1)",
+  ]);
+  // Piled in fives on a 5x5 board, the last to be played lowest: of 21
+  // flats, the first to be played lies alone on the fifth pile, the next on
+  // top of a full one
+  expect(await placements(true)).toEqual([
+    "a1: flat(2)",
+    "e5: flat(1)",
+    "c3: flatStack(1)",
+    "Sc4: flatStack(2)",
+    "Cd3: cap(1)", // its player's only capstone
+  ]);
+});
+
 const requests = (page) =>
   page.evaluate(() =>
     window.app.$sound.player.history.map(
@@ -2267,6 +2336,136 @@ test.describe("playing on moves", () => {
     };
     expect(await heard(page, quiet)).toEqual([]);
     expect(await heard(page, () => loadPTN(page, GAME))).toEqual([]);
+  });
+
+  test.describe("with Navigation Sounds", () => {
+    // One ply back or forward, as the arrow keys step
+    const back = (page, payload = {}) =>
+      dispatch(page, "game/PREV", { half: false, times: 1, ...payload });
+    const forward = (page, payload = {}) =>
+      dispatch(page, "game/NEXT", { half: false, times: 1, ...payload });
+    test.beforeEach(async ({ page }) => {
+      await setUI(page, "soundNavigation", true);
+    });
+    test.afterEach(async ({ page }) => {
+      await setUI(page, "soundNavigation", false);
+    });
+
+    test("a step forward sounds the move's landings", async ({ page }) => {
+      await back(page);
+      await back(page);
+      expect(await heard(page, () => forward(page))).toEqual([
+        "capStack 0.30 true",
+      ]);
+      expect(await heard(page, () => forward(page))).toEqual([
+        "flat 0.30 true",
+      ]);
+    });
+
+    test("a step back sounds the pieces returning", async ({ page }) => {
+      // b2, a placement taken back: its piece back to its reserve, laid out
+      // in a line on the 2D board
+      expect(await heard(page, () => back(page))).toEqual(["flat 0.30 true"]);
+      // d3<: the capstone back on d3, empty
+      expect(await heard(page, () => back(page))).toEqual(["cap 0.30 true"]);
+    });
+
+    test("a placement taken back lands on its pile in 2.5D", async ({
+      page,
+    }) => {
+      const view = (tilted) =>
+        page.evaluate(async (tilted) => {
+          const { state, dispatch } = window.app.$store;
+          for (const key of ["board25D", "board3D"]) {
+            await dispatch("ui/SET_UI", [
+              key,
+              tilted ? true : state.ui.defaults[key],
+            ]);
+          }
+        }, tilted);
+      await view(true);
+      try {
+        // b2, Black's fourth flat: on top of the pile of five it came from
+        expect(await heard(page, () => back(page))).toEqual([
+          "flatStack 0.30 true",
+        ]);
+      } finally {
+        await view(false);
+      }
+    });
+
+    test("a step to a ply by its ID sounds as a step does", async ({
+      page,
+    }) => {
+      await back(page);
+      await back(page);
+      const d3 = await page.evaluate(
+        () =>
+          window.app.$store.state.game.ptn.allPlies.find(
+            (ply) => ply.text === "d3<"
+          ).id
+      );
+      expect(
+        await heard(page, () =>
+          dispatch(page, "game/GO_TO_PLY", { plyID: d3, isDone: true })
+        )
+      ).toEqual(["capStack 0.30 true"]);
+    });
+
+    test("a jump of more than one ply is silent", async ({ page }) => {
+      expect(await heard(page, () => dispatch(page, "game/FIRST"))).toEqual([]);
+      expect(await heard(page, () => dispatch(page, "game/LAST"))).toEqual([]);
+      expect(
+        await heard(page, () =>
+          dispatch(page, "game/PREV", { half: false, times: 3 })
+        )
+      ).toEqual([]);
+    });
+
+    test("a step passed over without being shown is silent", async ({
+      page,
+    }) => {
+      await back(page);
+      await back(page);
+      expect(await heard(page, () => forward(page, { quiet: true }))).toEqual(
+        []
+      );
+      expect(await heard(page, () => back(page, { quiet: true }))).toEqual([]);
+    });
+
+    test("a wheel's steps sound only the last, the one shown", async ({
+      page,
+    }) => {
+      const { scrollNavigation, scrollThreshold } = await page.evaluate(
+        () => window.app.$store.state.ui
+      );
+      await setUI(page, "scrollNavigation", true);
+      await setUI(page, "scrollThreshold", 100);
+      // Not while the loading screen (as the first tilted view shows) is
+      // still fading out over the board, to catch the wheel itself
+      await expect(page.locator(".q-loading")).toHaveCount(0);
+      const box = await page.locator(".board-container").boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      // Two plies back at once: b2, then d3<, the one shown
+      const sounds = await heard(page, () => page.mouse.wheel(0, -200));
+      await setUI(page, "scrollNavigation", scrollNavigation);
+      await setUI(page, "scrollThreshold", scrollThreshold);
+      expect(sounds).toEqual(["cap 0.30 true"]);
+    });
+
+    test("is silent without board animation, in Live Games and off", async ({
+      page,
+    }) => {
+      await back(page);
+      await setUI(page, "animateBoard", false);
+      expect(await heard(page, () => back(page))).toEqual([]);
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "sound", "live");
+      expect(await heard(page, () => forward(page))).toEqual([]);
+      await setUI(page, "sound", "moves");
+      await setUI(page, "soundNavigation", false);
+      expect(await heard(page, () => back(page))).toEqual([]);
+    });
   });
 
   test("an illegal move is silent", async ({ page, pageErrors }) => {

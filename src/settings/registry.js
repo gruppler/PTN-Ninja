@@ -561,6 +561,20 @@ export const SETTINGS = [
     disabledWhen: (rootState) => rootState.ui.sound === "off",
     sync: "always",
   }),
+  // A step back or forward through the game sounds its landings, as the
+  // board animates it
+  ui("soundNavigation", {
+    label: "Navigation Sounds",
+    keywords: ["navigate", "step", "back", "forward", "play"],
+    category: "board",
+    section: "sound",
+    dependsOn: "ui:sound",
+    disabledWhen: (rootState) =>
+      rootState.ui.sound !== "moves" || !rootState.ui.animateBoard,
+    disabledHint: (rootState) =>
+      rootState.ui.sound === "moves" ? "settings.requiresAnimateBoard" : null,
+    sync: "always",
+  }),
 
   // Analysis / On the board
   // The suggestions from one source, under the board

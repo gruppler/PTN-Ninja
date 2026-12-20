@@ -1,3 +1,3 @@
 export * as clack from "./clack";
-export { landingsOf } from "./landings";
+export { landingsOf, returnOf } from "./landings";
 export { player } from "./player";
