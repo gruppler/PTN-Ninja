@@ -153,6 +153,9 @@ const defaultState = {
   showToolbarAnalysisBtn: true,
   size: "6",
   sound: "moves",
+  // Whether a step back or forward through the game, animated, sounds its
+  // landings as a move made does
+  soundNavigation: false,
   soundVolume: 80,
   stackCounts: false,
   textTab: "openings",

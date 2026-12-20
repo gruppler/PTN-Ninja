@@ -58,9 +58,11 @@ export default {
       requestAnimationFrame(() => {
         if (this.plies && this.plies.length) {
           const ply = this.plies[Math.floor(position)];
+          // Too fast to animate each position, or sound it
           this.$store.dispatch("game/GO_TO_PLY", {
             plyID: ply.id,
             isDone: position > ply.index,
+            quiet: true,
           });
         }
       });

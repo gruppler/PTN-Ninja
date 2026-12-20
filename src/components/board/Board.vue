@@ -3537,7 +3537,8 @@ export default {
     // anything is shown, so the plies passed over never appear.
     wheelStep(action, half, times) {
       const { state } = this.$store;
-      const step = () => this.$store.dispatch(action, { half, times: 1 });
+      const step = (quiet) =>
+        this.$store.dispatch(action, { half, times: 1, quiet });
       if (times === 1) {
         step();
         return;
@@ -3553,7 +3554,7 @@ export default {
       try {
         for (let i = 0; i < times; i++) {
           const from = at();
-          step();
+          step(true);
           const to = at();
           if (to.plyID === from.plyID && to.isDone === from.isDone) {
             break;
@@ -3561,7 +3562,10 @@ export default {
           taken.push(from);
         }
         if (taken.length) {
-          this.$store.dispatch("game/GO_TO_PLY", taken[taken.length - 1]);
+          this.$store.dispatch("game/GO_TO_PLY", {
+            ...taken[taken.length - 1],
+            quiet: true,
+          });
         }
         stepped = true;
       } finally {
