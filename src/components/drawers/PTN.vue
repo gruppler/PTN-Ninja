@@ -432,7 +432,7 @@ export default {
       return this.getDefaultExpanded(ply);
     },
     toggleBranchExpanded(ply) {
-      if (!ply || !ply.id) {
+      if (!ply || ply.id == null) {
         return;
       }
 
@@ -502,7 +502,12 @@ export default {
       this.$nextTick(() => this.scroll());
     },
     "$store.state.ui.expandBranchRequest"(request) {
-      if (!request || !request.plyID || !this.ptn || !this.ptn.allPlies) {
+      if (
+        !request ||
+        request.plyID == null ||
+        !this.ptn ||
+        !this.ptn.allPlies
+      ) {
         return;
       }
       if (!this.inlineBranches) {
@@ -520,7 +525,12 @@ export default {
       this.$store.commit("ui/SET_EXPAND_BRANCH_REQUEST", null);
     },
     "$store.state.ui.collapseBranchRequest"(request) {
-      if (!request || !request.plyID || !this.ptn || !this.ptn.allPlies) {
+      if (
+        !request ||
+        request.plyID == null ||
+        !this.ptn ||
+        !this.ptn.allPlies
+      ) {
         return;
       }
       if (!this.inlineBranches) {
