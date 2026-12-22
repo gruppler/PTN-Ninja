@@ -234,6 +234,7 @@ export default {
       if (!this.config.includeNames) {
         tags.player1 = "";
         tags.player2 = "";
+        tags.playtakid = "";
       }
       return generateName(tags);
     },

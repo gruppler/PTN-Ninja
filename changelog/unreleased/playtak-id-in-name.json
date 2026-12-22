@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "A PlayTak game's default name ends with its PlayTak ID."
+    }
+  ]
+}
