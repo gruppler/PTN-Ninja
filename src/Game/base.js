@@ -41,6 +41,7 @@ export const generateName = (tags = {}) => {
   const date = tag("date");
   const time = tag("time").replace(/\D/g, ".");
   const size = tag("size");
+  const playtakID = tag("playtakid");
   if (result && !isString(result)) {
     result = result.text;
   }
@@ -50,12 +51,13 @@ export const generateName = (tags = {}) => {
     `${size}x${size}` +
     (result ? " " + result : "") +
     (date ? " " + date : "") +
-    (time ? (date ? "-" : " ") + time : "")
+    (time ? (date ? "-" : " ") + time : "") +
+    (playtakID ? " #" + playtakID : "")
   );
 };
 
 export const isDefaultName = (name) => {
-  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?$/.test(
+  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?( #\d+)?$/.test(
     name
   );
 };

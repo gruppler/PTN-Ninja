@@ -708,6 +708,8 @@ export async function FETCH_PLAYTAK_GAME({}, { id, state = null }) {
     const idStr = String(id);
     if (idStr && game.tag("playtakid") !== idStr) {
       game.setTags({ playtakid: idStr }, false, true);
+      // Its default name includes the ID
+      game.setName();
     }
     return game;
   } else {
@@ -833,6 +835,8 @@ export async function FETCH_TAKEXPLORER_GAME({}, { id, state = null }) {
     const idStr = String(id);
     if (idStr && game.tag("playtakid") !== idStr) {
       game.setTags({ playtakid: idStr }, false, true);
+      // Its default name includes the ID
+      game.setName();
     }
     return game;
   } else {
