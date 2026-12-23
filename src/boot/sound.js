@@ -1,11 +1,13 @@
 import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
-import { landingsOf, player, returnOf } from "../sound";
-// The developer's sound tuning (a hidden panel), while it is on
+import { changesOf, landingsOf, player, returnOf, varied } from "../sound";
+import { DROP_GAP, PIECE_TRANSITION } from "../sound/timing";
+// What each landing lands on
 import {
-  applySoundTuning,
-  soundTuningEnabled,
-  storedSoundTuning,
-} from "../sound/tuning";
+  looksInUse,
+  pieceMaterial,
+  squareMaterial,
+  surfaceOf,
+} from "../sound/surfaces";
 // The 3D board's slow motion (a developer's tool), while its scene shows
 import {
   motionFactor,
@@ -15,20 +17,14 @@ import {
   soundFactor,
 } from "../scene3d/slowMotion";
 import { animationSpeedOf } from "../utils/animationSpeed";
-import { parseHexRgba } from "../themes";
-import {
-  resolveMaterials,
-  shownMaterialSet,
-  soundMaterial,
-} from "../utils/materials";
 
 // How long a piece takes to travel to its square, in seconds. Mirrors
 // $transition-duration in src/css/quasar.variables.scss. The 3D arcs are
 // timed to it and to DROP_GAP (src/scene3d/motion.js).
-export const PIECE_TRANSITION = 0.3;
+export { PIECE_TRANSITION };
 
 // Seconds between the landings of one move's pieces
-export const DROP_GAP = 0.09;
+export { DROP_GAP };
 
 // How far through its motion a piece looks landed. Every view moves pieces
 // on $transition-easing, which comes to rest gently, and a piece's sound
@@ -52,35 +48,9 @@ const landingStretch = (rate, inScene) => {
 const stretchOf = (state) =>
   landingStretch(animationSpeedOf(state.ui) / soundFactor(), sceneShown());
 
-// The alpha of a theme colour, 1 if it has none
-const alphaOf = (color) => {
-  const rgba = parseHexRgba(color);
-  return rgba && typeof rgba.a === "number" && !Number.isNaN(rgba.a)
-    ? rgba.a
-    : 1;
-};
-
-// The look a player's piece of `kind` ("flat", "wall" or "cap") sounds, as
-// 3D would show it now, in every board view: its material, or glass if its
-// colour is see-through (a wall sounds as a flat of the same player)
-export const materialOf = (state, player, kind = "flat") => {
-  const ui = state.ui;
-  const colors = (ui.theme && ui.theme.colors) || {};
-  return soundMaterial(
-    resolveMaterials(
-      shownMaterialSet(
-        ui,
-        state.themeEditor && state.themeEditor.materialsTarget
-      )
-    ),
-    player,
-    kind,
-    {
-      flat: alphaOf(colors[`player${player}flat`]),
-      special: alphaOf(colors[`player${player}special`]),
-    }
-  );
-};
+// The look a player's piece of `kind` sounds, as the board shows it now
+// (sound/surfaces.js's pieceMaterial)
+export const materialOf = pieceMaterial;
 
 // The kind of piece a sound is of: a flattened wall is the capstone's
 const SOUND_KIND = {
@@ -91,17 +61,6 @@ const SOUND_KIND = {
   wallStack: "wall",
 };
 const kindOfSound = (name) => SOUND_KIND[name] || "flat";
-
-// The looks both players' flats, walls and capstones sound now
-const materialsInUse = (state) => {
-  const looks = new Set();
-  [1, 2].forEach((player) =>
-    ["flat", "wall", "cap"].forEach((kind) =>
-      looks.add(materialOf(state, player, kind))
-    )
-  );
-  return looks;
-};
 
 // Identifies the newest ply, so that a plain APPEND_PLY, which adds one at the
 // end of the game, can be told from one that added nothing.
@@ -177,6 +136,7 @@ const placeOf = (state) => {
     plyID: position ? position.plyID : -1,
     isDone: Boolean(position && position.plyIsDone),
     prevID: position && position.prevPly ? position.prevPly.id : -1,
+    tps: position ? position.tps : "",
   };
 };
 
@@ -221,6 +181,25 @@ const stepOf = (before, after, state) => {
   }
   return null;
 };
+
+// A jump of several plies lands every piece at once. All of their sounds
+// together would be one loud crash: at most this many are heard, as unlike
+// each other as there are, this many seconds apart from when they land.
+const JUMP_SOUNDS = 6;
+const JUMP_GAP = 0.025;
+// How much quieter each is, by how many there are (a power of it), so that
+// the clatter is little louder than a move
+const JUMP_FADE = -0.35;
+
+// What a jump through the game lands, or none if it wasn't one: the same
+// place, or another game
+const jumpOf = (before, after) =>
+  before.game === after.game &&
+  before.tps &&
+  after.tps &&
+  before.tps !== after.tps
+    ? changesOf(before.tps, after.tps)
+    : [];
 
 // The gain the stored volume (0 to 100) asks for, from 0 to 1. An embed's URL
 // gives it as a string, which may not be a number at all.
@@ -327,9 +306,20 @@ const landingOf = (state, ids) => {
   if (!group.length) return null;
   const top = group[group.length - 1];
   const kind = top.isCapstone ? "cap" : top.isStanding ? "wall" : "flat";
+  // What they are set down on: the piece under the lowest of them, or the
+  // square
+  const lowest = group[0];
+  const under =
+    lowest.z > 0 &&
+    Object.values(pieces).find(
+      (piece) => piece.square === lowest.square && piece.z === lowest.z - 1
+    );
   return {
-    name: group[0].z > 0 ? kind + "Stack" : kind,
+    name: lowest.z > 0 ? kind + "Stack" : kind,
     material: materialOf(state, top.color, kind),
+    surface: under
+      ? materialOf(state, under.color, "flat")
+      : squareMaterial(state, lowest.square),
   };
 };
 
@@ -338,21 +328,15 @@ const isOn = (state) =>
   state.ui.sound !== "off" && gainOf(state.ui.soundVolume) > 0;
 
 export default ({ store }) => {
-  // The sound tuning panel's saved numbers take effect before any sound is
-  // made ahead; the panel itself loads with the board
-  if (soundTuningEnabled()) {
-    applySoundTuning(storedSoundTuning());
-  }
   let seen = seenOf(store.state);
   // Sounds are made ahead of need only for someone who will hear them, in
   // the looks in use: each new one as it comes into use
-  let inUse = new Set();
+  let inUse = "";
   const primeInUse = (state) => {
-    const looks = materialsInUse(state);
-    looks.forEach((look) => {
-      if (!inUse.has(look)) player.prime(look);
-    });
-    inUse = looks;
+    const looks = looksInUse(state);
+    const key = JSON.stringify(looks);
+    if (key !== inUse) player.primeLooks(looks);
+    inUse = key;
   };
   let on = isOn(store.state);
   if (on) primeInUse(store.state);
@@ -382,7 +366,9 @@ export default ({ store }) => {
   onSlowMotion((factor) => {
     if (sceneShown()) player.retime(factor / slowed);
     slowed = factor;
+    player.spread(stretchOf(store.state));
   });
+  player.spread(stretchOf(store.state));
 
   // Runs inside the commit of the move: a failure here must not undo it
   store.subscribe((mutation, state) => {
@@ -399,11 +385,14 @@ export default ({ store }) => {
       if (sceneShown()) player.retime(speed / nextSpeed);
       speed = nextSpeed;
     }
+    // (the scene shown or hidden changes it too: slow motion is the 3D
+    // board's alone)
+    player.spread(stretchOf(state));
 
     const wasOn = on;
     on = isOn(state);
     if (on && !wasOn) {
-      inUse = new Set();
+      inUse = "";
       primeInUse(state);
     } else if (
       on &&
@@ -478,7 +467,8 @@ export default ({ store }) => {
 
     // A step through the game, animated and not passed over without being
     // shown (`quiet`: the scrub bar, a wheel's steps before its last), with
-    // Navigation Sounds: the pieces land as they do in a move, or taken back
+    // Navigation Sounds: the pieces land as they do in a move, or taken back;
+    // a jump of several plies, as a short clatter of what it lands
     if (NAVIGATION.includes(type)) {
       if (
         !on ||
@@ -489,8 +479,38 @@ export default ({ store }) => {
       ) {
         return;
       }
+      const slowed = stretchOf(state);
+      const volume = gainOf(state.ui.soundVolume);
+      const timing = {
+        delay: PIECE_TRANSITION * slowed,
+        held: sceneHoldsSounds(),
+      };
+      // (a piece back in its reserve, or a move taken back, sounds alone:
+      // the board no longer has what it lands on)
+      const soundOf = (landing, onBoard) => ({
+        name: landing.name,
+        material: materialOf(state, landing.player, kindOfSound(landing.name)),
+        ...(onBoard ? surfaceOf(state, landing) : {}),
+      });
+
       const step = stepOf(before.place, seen.place, state);
-      if (!step || !step.ply || !step.ply.tpsBefore) return;
+      if (!step) {
+        const sounds = varied(
+          jumpOf(before.place, seen.place).map((landing) =>
+            soundOf(landing, Boolean(landing.square))
+          ),
+          JUMP_SOUNDS,
+          (sound) => Object.values(sound).join("|")
+        );
+        if (!sounds.length) return;
+        player.play(sounds, {
+          ...timing,
+          gap: JUMP_GAP * slowed,
+          volume: volume * sounds.length ** JUMP_FADE,
+        });
+        return;
+      }
+      if (!step.ply || !step.ply.tpsBefore) return;
       const config = state.game.config || {};
       const landings = step.back
         ? returnOf(step.ply, {
@@ -499,18 +519,9 @@ export default ({ store }) => {
             counts: config.pieceCounts && config.pieceCounts[step.ply.color],
           })
         : landingsOf(step.ply);
-      const sounds = landings.map(({ name, player: owner }) => ({
-        name,
-        material: materialOf(state, owner, kindOfSound(name)),
-      }));
+      const sounds = landings.map((landing) => soundOf(landing, !step.back));
       if (!sounds.length) return;
-      const slowed = stretchOf(state);
-      player.play(sounds, {
-        delay: PIECE_TRANSITION * slowed,
-        gap: DROP_GAP * slowed,
-        volume: gainOf(state.ui.soundVolume),
-        held: sceneHoldsSounds(),
-      });
+      player.play(sounds, { ...timing, gap: DROP_GAP * slowed, volume });
       return;
     }
 
@@ -524,9 +535,10 @@ export default ({ store }) => {
     if (state.ui.sound === "live" && !live) return;
     const volume = gainOf(state.ui.soundVolume);
 
-    const sounds = landingsOf(ply).map(({ name, player: owner }) => ({
-      name,
-      material: materialOf(state, owner, kindOfSound(name)),
+    const sounds = landingsOf(ply).map((landing) => ({
+      name: landing.name,
+      material: materialOf(state, landing.player, kindOfSound(landing.name)),
+      ...surfaceOf(state, landing),
     }));
     if (!sounds.length) return;
 

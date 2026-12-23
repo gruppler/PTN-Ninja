@@ -117,6 +117,7 @@
     <!-- Slider -->
     <q-item
       v-else-if="entry.control === 'slider'"
+      class="setting-slider-row"
       :data-setting="entry.id"
       :style="itemIndent"
       :disable="state.disabled"
@@ -484,6 +485,13 @@ export default {
 </script>
 
 <style lang="scss">
+// A slider's bubble keeps to the track's ends, but the unseen box around it
+// stays centered on the thumb, and at the end is wide enough to make a menu
+// scroll sideways
+.setting-row .setting-slider-row {
+  overflow-x: clip;
+}
+
 .setting-row .setting-slider-head {
   display: flex;
   align-items: baseline;

@@ -373,9 +373,7 @@ test("without the flag the saved values are ignored and there is no panel", asyn
 test("with nothing saved the scene is lit as the panel's tuned values", async ({
   page,
 }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
-    origin: "http://localhost:8083",
-  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   test.skip(!(await open(page, "/?tune3d", { values: null })), "no WebGL");
   const panel = page.locator(".scene-tuning");
   await expect(panel).toBeVisible({ timeout: 30000 });
@@ -415,9 +413,7 @@ test("with nothing saved the scene is lit as the panel's tuned values", async ({
 test("Import takes values from the clipboard, or from a pasted box", async ({
   page,
 }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
-    origin: "http://localhost:8083",
-  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   test.skip(!(await open(page, "/?tune3d")), "no WebGL");
   const panel = page.locator(".scene-tuning");
   await expect(panel).toBeVisible({ timeout: 30000 });

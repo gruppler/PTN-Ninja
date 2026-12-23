@@ -3,11 +3,11 @@
   "changes": [
     {
       "type": "added",
-      "description": "Pieces make a sound when they land. Choose every move, live games only or off, and the volume, in the board menu or in Settings."
+      "description": "Pieces make a sound when they land, depending on their material and what they land on."
     },
     {
       "type": "added",
-      "description": "Turn on Navigation Sounds to hear them as you step back and forth through a game, too."
+      "description": "Turn on Navigation Sounds to hear them as you step or jump through a game, too."
     }
   ]
 }

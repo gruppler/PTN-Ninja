@@ -1244,7 +1244,11 @@ test.describe("settings dialog", () => {
       await expect(
         page.locator('.settings-results [data-setting="ui:soundVolume"]')
       ).toBeVisible();
-      expect(await settingIds(page)).toEqual(["ui:sound", "ui:soundVolume"]);
+      expect(await settingIds(page)).toEqual([
+        "ui:sound",
+        "ui:soundVolume",
+        "ui:soundNavigation",
+      ]);
     });
 
     test("a result can be changed in place", async ({ page }) => {
@@ -1452,6 +1456,50 @@ test.describe("board menu", () => {
     await expect(
       page.locator('.q-menu [data-setting="ui:soundVolume"]')
     ).toBeVisible();
+  });
+
+  test("a slider at its end doesn't make the menu scroll sideways", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await header(page, "Sound").click();
+    const slider = page.locator(
+      '.q-menu [data-setting="ui:soundVolume"] .q-slider'
+    );
+    await expect(slider).toBeVisible();
+    try {
+      await setUI(page, { soundVolume: 100 });
+      await expect(slider.locator(".q-slider__text")).toHaveText("100");
+      // Once the thumb has got there
+      await expect
+        .poll(() =>
+          slider.evaluate((el) => {
+            const thumb = el.querySelector(".q-slider__thumb");
+            const { left, width } = thumb.getBoundingClientRect();
+            return Math.abs(
+              left + width / 2 - el.getBoundingClientRect().right
+            );
+          })
+        )
+        .toBeLessThan(0.5);
+      expect(
+        await page
+          .locator(".q-menu")
+          .evaluate((menu) => menu.scrollWidth - menu.clientWidth)
+      ).toBe(0);
+      // The bubble itself is inside the row, so none of it is cut off
+      expect(
+        await slider.evaluate(
+          (el) =>
+            el.closest(".q-item").getBoundingClientRect().right -
+            el
+              .querySelector(".q-slider__text-container")
+              .getBoundingClientRect().right
+        )
+      ).toBeGreaterThanOrEqual(0);
+    } finally {
+      await setUI(page, { soundVolume: 80 });
+    }
   });
 
   test("opening a section closes the others", async ({ page }) => {
