@@ -1,6 +1,6 @@
 import store from "./store";
 import { i18n } from "./boot/i18n";
-import Ply, { setOriginHeights } from "./Game/PTN/Ply";
+import Ply, { annotateLine } from "./Game/PTN/Ply";
 import { toDate } from "date-fns";
 import { isArray, isString, isObject } from "lodash";
 import { Dialog, Notify } from "quasar";
@@ -129,9 +129,9 @@ export function nextPly(player, color) {
 }
 
 // `tps` is the position the line starts from; with it, each stack move knows
-// whether to show the "1" it takes from a taller stack
+// whether to show the "1" it takes from a taller stack, and the * of a smash
 export function parsePV(player, color, pv, tps = null) {
-  return setOriginHeights(
+  return annotateLine(
     pv.map((ply, i) => {
       if (i) {
         ({ player, color } = nextPly(player, color));

@@ -4,9 +4,9 @@ const { test, expect } = require("@playwright/test");
 /**
  * Analyze Position shows its first winning move at once, then goes on to
  * list the others. This position is a three-ply tinuë with five winning
- * first moves; c3< is the one that was played.
+ * first moves; c3<, which smashes a wall, is the one that was played.
  */
-const WINNERS = ["3b1+", "3c2<21", "c2<", "c3-", "c3<"];
+const WINNERS = ["3b1+", "3c2<21", "c2<", "c3-", "c3<*"];
 const PTN = `[Size "5"]
 [TPS "1S,1,2,22211S,1S/2,1,1S,x,1S/1,1S,1C,1,x/x,22,211,121,x/2C,221,x,21,21 1 56"]
 

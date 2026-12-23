@@ -54,9 +54,10 @@ export const atoi = (coord) => [
 ];
 export const itoa = (x, y) => "abcdefgh"[x] + (y + 1);
 
-// Height of every stack in a TPS string, keyed by square ("a1")
-export function stackHeights(tps) {
-  const heights = {};
+// Every stack in a TPS string, keyed by square ("a1"): its height, and its top
+// piece if that's a wall ("S") or a capstone ("C")
+function stacksOf(tps) {
+  const stacks = {};
   const rows = String(tps).trim().split(/\s+/)[0].split("/");
   rows.forEach((row, i) => {
     const y = rows.length - 1 - i;
@@ -65,32 +66,56 @@ export function stackHeights(tps) {
       if (cell[0] === "x") {
         x += Number(cell.slice(1)) || 1;
       } else {
-        heights[itoa(x++, y)] = cell.replace(/[SC]/gi, "").length;
+        const top = cell.match(/[SC]$/i);
+        stacks[itoa(x++, y)] = {
+          height: cell.replace(/[SC]/gi, "").length,
+          top: top ? top[0].toUpperCase() : "",
+        };
       }
     });
   });
-  return heights;
+  return stacks;
 }
 
-// Tell each stack move in a line of plies how tall the stack it leaves is,
-// following the line from the position `tps`. Stops at the first ply that
-// doesn't fit the position.
-export function setOriginHeights(plies, tps) {
+// Follow a line of plies from the position `tps`, telling each stack move how
+// tall the stack it leaves is, and marking it with a * if it smashes a wall.
+// Stops at the first ply that doesn't fit the position.
+export function annotateLine(plies, tps) {
   if (!tps) return plies;
-  const heights = stackHeights(tps);
+  const stacks = stacksOf(tps);
   for (const ply of plies) {
     const origin = ply.column + ply.row;
     if (!ply.isMovement()) {
-      heights[origin] = (heights[origin] || 0) + 1;
+      const height = stacks[origin] ? stacks[origin].height : 0;
+      stacks[origin] = { height: height + 1, top: ply.specialPiece || "" };
       continue;
     }
     const count = Number(ply.pieceCount);
-    if (!(heights[origin] >= count)) break;
-    ply.originHeight = heights[origin];
-    heights[origin] -= count;
-    ply.squares.slice(1).forEach((square, i) => {
-      heights[square] = (heights[square] || 0) + Number(ply.distribution[i]);
+    const from = stacks[origin];
+    if (!from || !(from.height >= count)) break;
+    ply.originHeight = from.height;
+    const squares = ply.squares.slice(1);
+    const last = squares.length - 1;
+    const target = stacks[squares[last]];
+    if (
+      !ply.wallSmash &&
+      from.top === "C" &&
+      ply.distribution[last] === "1" &&
+      target &&
+      target.top === "S"
+    ) {
+      ply.wallSmash = "*";
+      ply.ptn += "*";
+    }
+    // The top piece goes to the last square; all others are flats
+    squares.forEach((square, i) => {
+      const height = stacks[square] ? stacks[square].height : 0;
+      stacks[square] = {
+        height: height + Number(ply.distribution[i]),
+        top: i === last ? from.top : "",
+      };
     });
+    stacks[origin] = { height: from.height - count, top: "" };
   }
   return plies;
 }
@@ -220,7 +245,8 @@ export default class Ply extends Ptn {
     if (this.pieceCount !== "1") return this.pieceCount;
     let height = this.originHeight;
     if (height === null && this.tpsBefore) {
-      height = stackHeights(this.tpsBefore)[this.column + this.row];
+      const stack = stacksOf(this.tpsBefore)[this.column + this.row];
+      height = stack ? stack.height : null;
     }
     return height > 1 ? "1" : "";
   }
