@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { silencePlaytak } = require("./helpers");
 
 /**
  * Test for PlayTak smash move handling.
@@ -61,7 +62,8 @@ test.describe("PlayTak smash move handling", () => {
   test("PlayTak smash move records wallSmash and restores wall on prev", async ({
     page,
   }) => {
-    await page.goto("http://localhost:8081/");
+    await silencePlaytak(page);
+    await page.goto("/");
     await page.waitForFunction(() => window.app && window.app.$store, {
       timeout: 30000,
     });
@@ -293,7 +295,8 @@ test.describe("Live PlayTak smash with tak annotation", () => {
     test(`prev restores the wall (autoAnnotateTak ${autoAnnotateTak})`, async ({
       page,
     }) => {
-      await page.goto("http://localhost:8081/");
+      await silencePlaytak(page);
+      await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,
       });
@@ -451,7 +454,8 @@ test.describe("Auto-marking a forced road win as tinue", () => {
   ];
   for (const { name, move, suggestion, saved, pv, notTinue = false } of cases) {
     test(`marks ${name}`, async ({ page }) => {
-      await page.goto("http://localhost:8081/");
+      await silencePlaytak(page);
+      await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,
       });

@@ -862,7 +862,21 @@ const goHome = async (page, { replace = false } = {}) => {
   await expect(discardQuestion(page)).toHaveCount(0);
 };
 
+/**
+ * PlayTak out of reach: its socket opens and never answers, and its API has
+ * no games. For a spec that makes up a live game. The app follows such a game
+ * on the real server otherwise, which says it does not exist, and the app
+ * marks it ended whenever that answer comes. Call before the page loads.
+ */
+async function silencePlaytak(page) {
+  await page.routeWebSocket(/playtak\.com/, () => {});
+  await page.route(/\/playtak-api\/|api\.(beta\.)?playtak\.com/, (route) =>
+    route.fulfill({ status: 404, json: { error: "not_found" } })
+  );
+}
+
 module.exports = {
+  silencePlaytak,
   reveal,
   clickBeside,
   customSections,
