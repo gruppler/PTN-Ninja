@@ -23,8 +23,8 @@ let unavailable = false;
 let requestID = 0;
 // Requests not yet answered, in the order the worker makes them
 const pending = new Map();
-// The sound tuning panel's numbers, given to a worker as soon as it starts
-let tuned = null;
+// The foley dashboard's voicing, given to a worker as soon as it starts
+let voiced = null;
 let answered = false;
 // When the worker began on the oldest request: its asking, or the last answer
 let since = 0;
@@ -83,8 +83,8 @@ export function soundWorker() {
     fail();
   };
   worker.onmessageerror = fail;
-  if (tuned) {
-    worker.postMessage({ type: "tune", materials: tuned });
+  if (voiced) {
+    worker.postMessage({ type: "voicing", voicing: voiced });
   }
   return worker;
 }
@@ -137,12 +137,13 @@ export function synthInWorker(name, options, expected = 0) {
 }
 
 /**
- * Give the worker the sound tuning panel's numbers (clack.js's
- * tuneMaterials), now if it runs, else when it starts
+ * Give the worker a whole voicing to make every sound with (clack.js's
+ * tuneVoicing), or the file's own with null. A worker started later is
+ * given it too.
  */
-export function tuneWorker(materials) {
-  tuned = materials || null;
+export function voiceWorker(voicing) {
+  voiced = voicing || null;
   if (worker) {
-    worker.postMessage({ type: "tune", materials: tuned });
+    worker.postMessage({ type: "voicing", voicing: voiced });
   }
 }

@@ -7,7 +7,7 @@
 // small as it is buried, or full size as it is freed, grows or shrinks as the
 // 2D board's does.
 import { DROP_GAP, PIECE_TRANSITION } from "../boot/sound";
-import { FLATTEN_TIME } from "../sound/clack";
+import { FLATTEN_TIME, flattenTime } from "../sound/clack";
 import {
   FLAT_RADIUS,
   FLAT_SIZE,
@@ -1141,7 +1141,7 @@ const liftShare = (t, duration) =>
 // OLD MOTION (temporary, for comparison; remove with the tuning switch)
 const fallShare = (t) => {
   if (oldMotion) {
-    return liftShare(t, FLATTEN_TIME);
+    return liftShare(t, flattenTime());
   }
   const x = clamp01(t);
   return (x + x * x) / 2;
@@ -1446,7 +1446,7 @@ export function placementAt(motion, elapsed) {
     if (t < 1) {
       return arcAt(from, { ...to, y: to.y + motion.perch }, motion.h, t, way);
     }
-    const fall = (elapsed - delay - duration) / FLATTEN_TIME;
+    const fall = (elapsed - delay - duration) / flattenTime();
     if (fall >= 1) {
       return to;
     }
@@ -1465,7 +1465,7 @@ export function placementAt(motion, elapsed) {
     if (t < 1) {
       return arcAt(from, motion.stood, motion.h, t, way);
     }
-    const fall = (elapsed - motion.fallAt) / FLATTEN_TIME;
+    const fall = (elapsed - motion.fallAt) / flattenTime();
     return fall <= 0 ? motion.stood : flattenAt(motion.stood, to, fall);
   }
   if (t >= 1) {
@@ -1514,9 +1514,9 @@ export const panelShare = (motion, elapsed) => {
 // When a motion ends, in seconds from its start
 export const motionEnd = (motion) =>
   motion.perch
-    ? motion.delay + motion.duration + FLATTEN_TIME
+    ? motion.delay + motion.duration + flattenTime()
     : motion.stood
-    ? motion.fallAt + FLATTEN_TIME
+    ? motion.fallAt + flattenTime()
     : Math.max(
         (motion.delay || 0) + motion.duration,
         motion.sink ? motion.sink.delay + motion.sink.duration : 0
@@ -2398,7 +2398,7 @@ export function motionsFor(
     const lands = cap.delay + cap.duration;
     if (motion.kind === "tip") {
       motion.delay = lands;
-      motion.duration = FLATTEN_TIME;
+      motion.duration = flattenTime();
       motion.flatten = true;
     } else if (motion.kind === "arc") {
       // (at the yaw layout gives a wall there, its askew turn too)
