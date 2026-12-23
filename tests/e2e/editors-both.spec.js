@@ -2258,17 +2258,23 @@ test.describe("stacking", () => {
   test("the button raises a maximized editor over the other, and back", async ({
     page,
   }) => {
-    // (the cards narrow enough that Materials, maximized, lies under the
-    // Theme card's middle)
     await page.setViewportSize({ width: 1360, height: 900 });
     await openBoth(page);
     const field = await colorField(page, "Player 1 Flat");
     await field.fill("#336699");
     await expect.poll(() => color(page, "player1flat")).toBe("#336699");
-    // Where the Theme card's middle is: Materials, maximized, under it
-    const middle = async (card) => {
-      const box = await card.boundingBox();
-      return { x: box.x + box.width / 2, y: box.y + 30 };
+    // In the Theme card's header, at the middle of what it covers of
+    // Materials, maximized (which lies under only a part of it)
+    const overlap = async () => {
+      const theme = await themeCard(page).boundingBox();
+      const materials = await materialsCard(page).boundingBox();
+      const left = Math.max(theme.x, materials.x);
+      const right = Math.min(
+        theme.x + theme.width,
+        materials.x + materials.width
+      );
+      expect(right - left).toBeGreaterThan(0);
+      return { x: (left + right) / 2, y: theme.y + 30 };
     };
     const hitIn = (point, selector) =>
       page.evaluate(
@@ -2282,7 +2288,7 @@ test.describe("stacking", () => {
       await maximize(materialsCard(page));
       await settledDialogs(page);
       await expect.poll(() => onTop(themeCard(page))).toBe(true);
-      const point = await middle(themeCard(page));
+      const point = await overlap();
       // A press on Materials leaves Theme on top
       await pressTitle(materialsCard(page));
       await expect.poll(() => hitIn(point, ".theme-config")).toBe(true);

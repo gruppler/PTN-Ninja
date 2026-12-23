@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { silencePlaytak } = require("./helpers");
 
 /**
  * Two invariants for applying live PlayTak moves.
@@ -124,6 +125,7 @@ test.describe("PlayTak live move append", () => {
   test.describe("with an annotator that never answers", () => {
     test.beforeEach(async ({ page }) => {
       await stubAnnotator(page, UNRESPONSIVE_ANNOTATOR);
+      await silencePlaytak(page);
       await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,
@@ -221,6 +223,7 @@ test.describe("PlayTak live move append", () => {
   test.describe("annotating appended plies", () => {
     test.beforeEach(async ({ page }) => {
       await stubAnnotator(page, COUNTING_ANNOTATOR);
+      await silencePlaytak(page);
       await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,

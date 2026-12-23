@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { silencePlaytak } = require("./helpers");
 
 /**
  * Live-follow analysis for ongoing PlayTak games.
@@ -209,6 +210,7 @@ const sweepState = (page) =>
 
 test.describe("Live-follow analysis", () => {
   test.beforeEach(async ({ page }) => {
+    await silencePlaytak(page);
     await page.goto("/");
     await page.waitForFunction(() => window.app && window.app.$store, {
       timeout: 30000,
