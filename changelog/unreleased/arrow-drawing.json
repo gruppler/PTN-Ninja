@@ -33,6 +33,5 @@
       "type": "fixed",
       "description": "Saving highlights could remove a game from the game list."
     }
-  ],
-  "deploy": "Publish tps-ninja with its arrows, per-frame annotation and highlighter transform changes (TPS-Ninja branch drawn-arrows) and bump it in package.json and functions/package.json; until then exports and previews leave the arrows out."
+  ]
 }
