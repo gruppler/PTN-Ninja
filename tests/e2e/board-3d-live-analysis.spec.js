@@ -40,8 +40,9 @@ const STRENGTH_LEAST = 250 * 1024;
 const FADED_BYTES = 440 * 1024;
 // One that changes the moves themselves: no new buffer once the buffers
 // have room, and no more bytes than the changed vertices hold. Measured: at
-// most 1,532,288; bar: that and about 12%.
-const MOVE_BYTES = 1680 * 1024;
+// most 1,728,656, of which 88,800 are the balls that join a stack move's
+// arcs; bar: that and about 12%.
+const MOVE_BYTES = 1890 * 1024;
 // How far the bar's edge may stay from where it is going, in device pixels
 // (evalBar.js STILL_PIXELS)
 const STILL_PIXELS = 0.5;
