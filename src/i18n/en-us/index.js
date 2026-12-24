@@ -698,6 +698,7 @@ export default {
     // {engine} is the engine's name
     engine: "{engine}: {message}",
     engineFailed: "{engine} couldn't start.",
+    enginePosition: "{engine} can't analyze this position.",
     // {source} names what was asked, e.g. "the opening database"
     fetch: {
       other: "Couldn't load from {source}: {message}",
@@ -947,6 +948,7 @@ export default {
     engines: {
       // "tiltak-cloud": "Tiltak (cloud)",
       syntaks: "syntaks (wasm)",
+      "syntaks-cloud": "syntaks (cloud)",
       tiltak: "Tiltak (wasm)",
       // topaz: "Topaz (wasm)",
       "tinue-solver": "Tinuë Solver (wasm)",
@@ -955,6 +957,7 @@ export default {
     engines_description: {
       // "tiltak-cloud": "Quick Full-Game Analysis",
       syntaks: "Offline Interactive Analysis",
+      "syntaks-cloud": "Quick Full-Game Analysis (6x6)",
       tiltak: "Offline Interactive Analysis",
       // topaz: "Offline Deep Analysis",
       "tinue-solver": "Offline Tinuë Analysis",

@@ -345,10 +345,12 @@
           />
 
           <!-- Search Limits -->
-          <q-separator :dark="dark" />
-          <q-item-label :class="textClass" header>{{
-            $t("analysis.limit")
-          }}</q-item-label>
+          <template v-if="limitTypes.length">
+            <q-separator :dark="dark" />
+            <q-item-label :class="textClass" header>{{
+              $t("analysis.limit")
+            }}</q-item-label>
+          </template>
 
           <BotLimitInput
             v-for="type in limitTypes"
@@ -735,7 +737,7 @@
               {{ $n((botState.time || 0) / 1e3, "n0") }}
               {{ $t("analysis.secondsUnit") }}
             </div>
-            <div v-if="botState.nps !== null">
+            <div v-if="botState.nps !== null && !botMeta.hideNps">
               {{ npsText }}
               {{ $t(npsLabel) }}
             </div>

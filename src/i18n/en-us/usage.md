@@ -717,9 +717,10 @@ To step through the panel's tabs (Openings, Engines, Saved), press <kbd>Shift</k
 
 ## Engine Analysis
 
-PTN Ninja has three built-in engines, and can connect to any engine that speaks **TEI**:
+PTN Ninja has four built-in engines, and can connect to any engine that speaks **TEI**:
 
 - **Tiltak (wasm)** and **syntaks (wasm)** for general positional evaluation.
+- **syntaks (cloud)** for analyzing a whole 6x6 game quickly.
 - The **Tinuë Solver (wasm)** for forced-road (Tinuë) search.
 - **TEI** engines connect over websockets, through a bridge like [websocketd](http://websocketd.com/).
 
@@ -737,6 +738,13 @@ They work differently, so each has its strengths:
   - supports the Double Black Stack opening
   - a large download (about 28 MB, 15 MB compressed), so it isn't loaded until you add it
   - needs threads, so it isn't offered where the page can't be isolated for them, such as in an embedded board or an old browser
+- **syntaks (cloud)**
+  - the same engine, on a server run by chef
+  - needs an internet connection, and sends the positions you analyze to that server
+  - analyzes up to 10 positions at once, so a whole game takes seconds and leaves this device free
+  - searches about a million nodes per position and suggests one move, with no limits to set
+  - 6x6 only, with komi from -3.5 to 3.5
+  - doesn't support interactive analysis or the Double Black Stack opening
 - [Tinuë Solver (wasm)](https://github.com/gruppler/syntaks/tree/tinue-solver)
   - runs on this device
   - built into PTN Ninja
@@ -749,7 +757,7 @@ They work differently, so each has its strengths:
 
 ::: info Note
 
-Tiltak and the Tinuë Solver are on by default. Like any engine, they can be removed from the active engines at any time, and added back with "Add Engine." syntaks isn't on by default: add it with "Add Engine" when you want it.
+Tiltak and the Tinuë Solver are on by default. Like any engine, they can be removed from the active engines at any time, and added back with "Add Engine." The syntaks engines aren't on by default: add them with "Add Engine" when you want them.
 
 :::
 
