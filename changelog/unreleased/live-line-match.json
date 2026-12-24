@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Unsaved engine lines show which moves match the previous position's line, as saved ones do."
+    }
+  ]
+}

@@ -850,6 +850,7 @@
             v-for="(suggestion, i) in displayedSuggestions"
             :key="'unsaved-' + i"
             :suggestion="suggestion"
+            :bot-id="botID"
             :prev-suggestion="i > 0 ? displayedSuggestions[i - 1] : null"
             :fixed-height="!showFullPVs"
             :engine-key="suggestionEngineKey"
