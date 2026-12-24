@@ -376,7 +376,7 @@ export const IMPORT_FROM_CLIPBOARD = async function ({ dispatch, getters }) {
           try {
             const params = parseURLparams(route);
             games[0] = new Game(params);
-            await dispatch("ADD_GAME", game);
+            await dispatch("ADD_GAME", games[0]);
             return true;
           } catch (error) {
             console.error(error);
