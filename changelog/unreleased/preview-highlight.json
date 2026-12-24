@@ -7,7 +7,7 @@
     },
     {
       "type": "changed",
-      "description": "Ply previews always highlight their move's squares, whatever the Highlight Last Move setting."
+      "description": "Ply previews always highlight their move's squares, whatever the Highlight Squares setting."
     }
   ]
 }

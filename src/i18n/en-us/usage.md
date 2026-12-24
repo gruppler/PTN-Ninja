@@ -12,19 +12,19 @@ PTN Ninja is an editor and viewer for [Portable Tak Notation (PTN)](https://usta
 - Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
 - **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn **UI Hints** on or off in **Settings** under General.
-- Move a dialog out of the way by **dragging** its header. It opens in the center again next time.
-- **Click** the maximize button in a dialog's header to fill the screen's height with it, or to restore it. Each dialog remembers your choice.
+- With a mouse or pen, move a dialog out of the way by **dragging** its header. It opens in the center again next time.
+- **Click** the maximize button, in most dialogs' headers, to fill the screen's height with it, or to restore it. Each dialog remembers your choice.
 
 :::
 
 ## Settings
 
-**Settings** holds every option in the app, grouped into categories and sections. Search finds a setting by its name, its hint, or a related word.
+**Settings** holds the app's options, grouped into categories and sections. Search finds a setting by its name, its section, or a related word.
 
 :::
 
 - **Right-click** a settings button, such as the **Board Preferences** button in the corner of the board area, to open its section in **Settings**.
-- A setting that depends on another one is shown disabled, with a hint saying why, until the other one is turned on.
+- A setting that depends on another one is shown disabled until the other one is turned on. Where the reason isn't plain, a hint gives it.
 
 :::
 
@@ -86,7 +86,7 @@ A game's **Opening**, set when you create or edit it, decides how its first move
 
 Opening a game from a URL with the same name as a game you already have open replaces that game.
 
-- To open it under a unique name instead (with a number added), choose **Rename** for **Duplicate Game Names from URL**, in **Settings** under General.
+- To open it under a unique name instead (with a number added), choose **Rename** for **Duplicate Game Names from URL**, in **Settings** under General. It applies to games opened from files too.
 - **Replacing a game keeps the old game's undo history, so you can undo the replacement at any time.**
 
 :::
@@ -102,7 +102,7 @@ Load games straight from [PlayTak](https://www.playtak.com/games), finished or s
   - The **Recent** tab lists finished games, and can be filtered by player name and game type.
 - **Click** a game to select it, then **click** OK to load it.
 - Already know the game's number? Type or paste it into the Game ID field at the top of the dialog instead.
-- Or skip the dialog: copy a PlayTak game ID and press <kbd>Ctrl</kbd><kbd>V</kbd>.
+- Or copy a PlayTak game ID, press <kbd>Ctrl</kbd><kbd>V</kbd>, then <kbd>Enter</kbd> to load it.
 
 :::
 
@@ -144,13 +144,13 @@ The board is where you play moves, step through games, and draw on positions.
 
 The round buttons in the corner of the board area are, in order:
 
-| Button                | What it does                                                           |
-| --------------------- | ---------------------------------------------------------------------- |
-| **Fullscreen**        | Fills the screen with the app (<kbd>Shift</kbd><kbd>F</kbd>).          |
-| **Board Preferences** | Opens the board's settings menu. Right-click for **Settings**.         |
-| **3D**                | Switches between 2D and a tilted view (<kbd>D</kbd>).                  |
-| **Transform Board**   | Rotates or flips the board. Right-click to reset.                      |
-| **Annotate**          | Draws highlights and arrows on the board (<kbd>H</kbd>, <kbd>A</kbd>). |
+| Button                | What it does                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Fullscreen**        | Fills the screen with the app (<kbd>Shift</kbd><kbd>F</kbd>).                                                            |
+| **Board Preferences** | Opens the board's settings menu. Right-click for **Settings**.                                                           |
+| **3D**                | Switches between 2D and the tilted view you used last (<kbd>D</kbd>). Right-click for the other tilted view, 2.5D or 3D. |
+| **Transform Board**   | Rotates or flips the board. Right-click to reset.                                                                        |
+| **Annotate**          | Draws highlights and arrows on the board (<kbd>H</kbd>, <kbd>A</kbd>).                                                   |
 
 ## Place a Piece
 
@@ -191,7 +191,7 @@ Moving a piece or a stack takes a few clicks:
   - Or **right-click** a square to pick up pieces from the **top** of the stack.
 - Then **click** further squares to drop pieces.
   - Or **right-click** a square to pick up dropped pieces, or drop the rest of the stack if there are none.
-- To cancel the move, **click** the first square or press <kbd>Esc</kbd>.
+- To cancel the move, press <kbd>Esc</kbd>. Once the stack has left its first square, **clicking** that square cancels it too.
 
 :::
 
@@ -229,7 +229,7 @@ The Play/Pause button is hidden by default. Show it with **Play Button**, in **S
 
 Each move animates as you step through a game.
 
-- Step again before a move has finished, and it completes at once, so the board keeps up however fast you go.
+- Scroll on before a move has finished, and it completes at once, so the board keeps up however fast you scroll.
 - To turn animation off, use **Animate Board** in **Settings** under Board, View.
 - **Animation Speed**, just under it, makes every animation slower or faster, from a quarter of the speed to twice it.
 
@@ -310,14 +310,14 @@ Annotations belong to the position you draw them on. Step through the game and e
 
 While you annotate, the toolbar under the board holds the tools:
 
-| Control            | What it does                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------- |
-| **Mode switch**    | Switches between the Highlighter and Arrows.                                                       |
-| **Color picker**   | Picks any color. It offers your theme's player 1, player 2, primary, positive and negative colors. |
-| **Swatches**       | Your most recent colors (up to six; three on a phone). **Click** one to use it.                    |
-| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too).                   |
-| **Save**           | Saves all annotations to the game's notes.                                                         |
-| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.                          |
+| Control            | What it does                                                                     |
+| ------------------ | -------------------------------------------------------------------------------- |
+| **Mode switch**    | Switches between the Highlighter and Arrows.                                     |
+| **Color picker**   | Picks any color. It offers your theme's main colors, and a green and a red.      |
+| **Swatches**       | Your most recent colors (up to six; three on a phone). **Click** one to use it.  |
+| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too). |
+| **Save**           | Saves all annotations to the game's notes.                                       |
+| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.        |
 
 - Each mode keeps its own selected color.
 - The swatches start with your theme's colors. Each color you pick in the picker goes first, and the oldest drops off.
@@ -354,20 +354,21 @@ Show the board in one of three views:
 
 - Choose the view with **Board View**, in the 3D section of the **Board Preferences** menu or in **Settings** under Board, 3D.
 - Press <kbd>D</kbd>, or the **3D** button in the corner of the board area (between the **Board Preferences** and **Transform Board** buttons), to switch between 2D and the tilted view you used last, 2.5D or 3D.
+- **Right-click** the button to switch to the other tilted view: from 3D to 2.5D, or back.
 - If your browser can't draw the 3D view, the 2.5D view is shown instead.
 
 :::
 
-Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, pieces never get in the way of the board: pointing at a square picks that square, even where a tall stack stands in front of it.
+Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, pieces on the board never get in the way: pointing at a square picks that square, even where a tall stack stands in front of it.
 
 ### Turning and Zooming
 
 :::
 
-- **Drag** in the space around the board to rotate it, in 2.5D or 3D.
+- **Drag** anywhere, on the board too, to rotate it, in 2.5D or 3D. While you annotate, a drag that starts on a square draws instead.
 - **Right-click** in the space around the board to reset its rotation, and in 3D its zoom too.
 - In 3D, you can also:
-  - **Drag** with the **middle mouse button** anywhere, on the board too, to rotate it.
+  - **Drag** with the **middle mouse button** to rotate it, even from a square while you annotate.
   - Hold <kbd>Ctrl</kbd> (or <kbd>Cmd</kbd> on a Mac) while scrolling, or pinch a trackpad, to zoom.
   - On a touch screen, put **two fingers** on the board. Pinch or spread them to zoom, and move them together to rotate.
   - **Double-click** in the space around the board to reset the zoom.
@@ -386,6 +387,8 @@ Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, piec
   - It turns only part of the way to either side, and is fitted to the space at every angle.
   - Near straight above, it tilts just as the 2.5D view does.
 
+**Grab Far Side**, on by default, makes a drag that starts on the far side of the board turn it the other way, so the side you grab follows the pointer.
+
 ### 3D Settings
 
 These are in **Settings** under Board, 3D, and in the 3D section of the **Board Preferences** menu:
@@ -395,11 +398,12 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
   - **Fade**, the default: see-through, as much as **Buried Piece Opacity** says.
   - **Mini**: small, beside their stack, as the 2D board draws them.
   - **Full Size**: like any other piece.
-- **Materials** opens the materials editor (see **Materials**).
+- **Edit Materials** opens the materials editor (see **Materials**).
 - **Show My Materials** sets which themes show your materials:
   - **Never**: a theme without materials of its own then shows none (every part Painted).
   - **If Theme Has None**, the default: on a theme without materials of its own.
   - **Always**: over a theme's own too.
+- **Spotlight** sets how much the light is gathered over the board, with the table around it dimmed. At 0, the light is even.
 - **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
 - **Quality** sets how finely the 3D view is drawn. Low, Medium and High each fix it at one level:
   - **Low** is the lightest to draw: at your screen's standard sharpness, with less detail in the textures' patterns, and without Sheen or Clearcoat. Glass pieces are drawn see-through.
@@ -412,7 +416,7 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
 
 ### Materials
 
-In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor, and the board behind it shows each change as you make it.
+In the 3D view, each part of the board and pieces is made of a material. **Edit Materials**, in **Settings** under Board, 3D, opens the editor (<kbd>Shift</kbd><kbd>M</kbd>), and the board behind it shows each change as you make it.
 
 :::
 
@@ -430,8 +434,7 @@ In the 3D view, each part of the board and pieces is made of a material. **Mater
   - Flat Edges and Flat Borders use the Flats' material until you give them their own, and Capstone Borders the Capstones'.
   - Walls are flats stood on edge.
 - **Board**: the Board itself, and:
-  - its Light Squares and Dark Squares, which use the Board's;
-  - the Rings, which use each square's;
+  - its Light Squares and, on a theme that draws them, Dark Squares, which use the Board's;
   - the Unplayed Pieces' tray, which uses the Board's.
 - **Frame**: the frame around the board.
 
@@ -442,7 +445,7 @@ Each part says where its material comes from: its **Own material**, another part
 - Changing anything gives a part its own material, starting from what it showed.
 - **Use …** gives it up again, so it takes its material from where it did before.
 
-When the part you're editing has its own material, and other parts have their own material exactly like it, a switch names them: **Also change the other parts using this material**.
+When the part you're editing has its own material, and other parts have their own material exactly like it, a switch names them and offers to change them too.
 
 - On (as it is each time the editor opens), every change goes to them all, so a brushed-metal accent stays the same everywhere.
 - Off, only this part changes.
@@ -463,8 +466,8 @@ Walls take the Flats' border. With the players apart, each player's pieces have 
 
 Each material has a **Texture**, chosen from the swatches:
 
-- **Painted**: the theme's colour with no pattern, from matte to glossy as its numbers set it.
-- **Stone**, **Wood** or **Metal**: these change the surface but never its colour (the colours are your theme's). Metal reflects like metal; the others don't.
+- **Painted**: the theme's color with no pattern, from matte to glossy as its numbers set it.
+- **Stone**, **Wood** or **Metal**: these change the surface but never its color (the colors are your theme's). Metal reflects like metal; the others don't.
 
 Choosing a texture gives the part that texture's own look, with its numbers set for that kind of part (a board's and a piece's can differ). It keeps the part's Border and how its pattern is laid. **Reset to … Defaults** puts the numbers back after you change them, with a Border of Ring and the part's own way of laying its pattern.
 
@@ -472,9 +475,9 @@ Every number that applies shows at once: first how the pattern is laid (below), 
 
 - **Uniqueness**: how much each piece and square differs from the next.
 - **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
-- **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows. At 0 the surface is its plain colour (its relief, Bump's, aside); at 1 the pattern is bold. On wood it also sets how much the grain varies the colour itself, as real wood's does.
+- **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows. At 0 the surface is its plain color (its relief, Bump's, aside); at 1 the pattern is bold. On wood it also sets how much the grain varies the color itself, as real wood's does.
 - **Bump**: how deep the texture's relief is.
-- **Cavity** (wood only): darkens the low places of the relief and lightens its high ones, keeping the average colour. It grows with Bump, and does nothing at Bump 0.
+- **Cavity** (Stone, Wood and Metal): darkens the low places of the relief and lightens its high ones, keeping the average color. It grows with Bump, and does nothing at Bump 0.
 - **Roughness**: matte at 1, glossy toward 0.
 - **Clearcoat**: a glossy varnish over the surface.
 - **Sheen**: a soft, cloth-like glow at grazing angles.
@@ -493,25 +496,24 @@ On Board, Light Squares and Dark Squares:
   - **Alternating**, the default: each its own, every other square a quarter turn on, like a checkerboard.
 - **Angle**: the way the pattern runs, from 0° (left to right, seen from White's side) round to 165°.
 - **Rings**: how many rings of squares, counted in from the edge, follow the edge instead (Off, 1, 2, 3 or All), their corners running across the corner.
-- **Ring Angle**, once there are rings: the way a ring square runs from its own edge (0° along it, 90° toward the centre).
+- **Ring Angle**, once there are rings: the way a ring square runs from its own edge (0° along it, 90° toward the center).
 
 On the Frame:
 
-- **Layout**: **Along the Rails** (each rail its own piece, along it: the default) or **One Piece**.
-- **Angle**, as for the board.
+- **Layout**: **One Piece** (one pattern across the whole frame, the default) or **Along the Rails** (each rail its own piece, along it).
+- **Angle**, with One Piece, as for the board.
 
 #### Glass
 
-A part is glass when its theme colour is see-through.
+The pieces can be glass, but not the board or the frame. A part is glass when its theme color is see-through.
 
-- Choosing **Glass** makes the part's colour see-through, and **Opacity** sets how much. These change your theme's colour, so the 2D board shows the change too.
-- Each piece part has a theme colour of its own: Flats the Flat colour, Flat Edges the Wall colour, Capstones the Capstone colour, Flat Borders the Border, Capstone Borders the Capstone Border. So Glass on one leaves the others.
-  - Where a theme's Wall or Capstone Border follows the Capstone colour or the Border, Glass on Capstones or Flat Borders gives it a colour of its own, as it was.
+- Choosing **Glass** makes the part's color see-through, and **Opacity** sets how much. These change your theme's color, so the 2D board shows the change too.
+- Each piece part has a theme color of its own: Flats the Flat color, Flat Edges the Wall color, Capstones the Capstone color, Flat Borders the Border, Capstone Borders the Capstone Border. So Glass on one leaves the others.
+  - Where a theme's Wall or Capstone Border follows the Capstone color or the Border, Glass on Capstones or Flat Borders gives it a color of its own, as it was.
   - The exception: if the edit goes to Flat Edges or Capstone Borders too, linked, both become glass.
-- The Board and its squares share a colour, and the editor says which others it changes.
-- Glass on Everything is for the pieces only. Give the board and the frame Glass on their own.
+- Glass on Everything is for the pieces: the board and the frame stay solid.
 - On a built-in theme, the change is shown until you close the editor. To keep it, give the theme a name and **Save** it as a theme of your own.
-- Choosing another texture makes the colour solid again.
+- Choosing another texture makes the color solid again.
 - **Frost** blurs and whitens what shows through glass. A border takes its piece's frost.
 - On a glass part, **Reset Opacity and Frost** puts those back to half see-through and unfrosted. The part stays Glass.
 - At Low quality, glass pieces are drawn see-through. At Medium they show their thickness and reflections. At High, what is behind them bends and blurs through them.
@@ -536,12 +538,12 @@ The switch at the top of the editor chooses which set you edit: **My Materials**
 - It opens on the theme's when they're the ones that show, or when you open it from the theme editor, and on yours otherwise.
 - While it's open, the board shows the set you're editing. A line says so when another set will show once it closes (with **Show My Materials**, which would change that).
 
-The theme's materials, and the colours Glass changes, are kept as the theme editor keeps its changes. (Glass changes the theme's colours whichever set you're editing.)
+The theme's materials, and the colors Glass changes, are kept as the theme editor keeps its changes. (Glass changes the theme's colors whichever set you're editing.)
 
 - They're shown as you make them, and kept only with the editor's **Save**. On a built-in theme, that's once you name it and **Save** it as a theme of your own.
-- **Cancel**, or any other way of closing the editor, puts them back as saved. A part whose colour goes back is no longer glass.
+- **Cancel**, or any other way of closing the editor, asks first, then puts them back as saved. A part whose color goes back is no longer glass.
 - With the theme editor open too, each editor's Save keeps its own changes, and its Cancel takes back its own.
-- Your own materials are kept as you change them, and Cancel leaves them.
+- Your own materials are kept as you change them, however you close the editor.
 
 Share and import materials as code:
 
@@ -552,7 +554,7 @@ Share and import materials as code:
 
 **Reset**, in the editor, clears the materials you're editing, and makes solid again what you made Glass (or less see-through what you changed with Opacity).
 
-- A built-in theme's colours go back to its own.
+- A built-in theme's colors go back to its own.
 - A theme of your own's go back to what they were when you opened the editor (or last saved it), so a part the theme itself makes see-through stays glass.
 
 What it offers depends on the set:
@@ -564,13 +566,15 @@ What it offers depends on the set:
 
 Pieces make a sound when they land. Choose when with **Piece Sounds**, in the Sound section of the **Board Preferences** menu or in **Settings** under Board, Sound:
 
-- **Every Move**: whenever a move is made on the board or added to the game. That includes each piece set down as you spread a stack, and the pieces landing back on their square when you call a stack move back. Stepping through a game is silent.
+- **Every Move**: whenever a move is made on the board or added to the game. That includes each piece set down as you spread a stack, and the pieces landing back on their square when you call a stack move back. Stepping through a game is silent unless **Navigation Sounds** is on.
 - **Live Games**: only for new moves in a live PlayTak game.
 - **Off**: no sound.
 
+**Navigation Sounds**, off by default, also plays the sounds as you step or jump through a game. It needs **Every Move** and **Animate Board**, and dragging the Scrub Bar stays silent.
+
 The volume is set there too.
 
-Painted pieces land with a softer clack. In every view, pieces sound like their material, and glass ones with a brighter clack.
+In every view, a piece's sound depends on its material and on what it lands on. Painted pieces land with a softer clack, and glass ones with a brighter one.
 
 # PTN
 
@@ -596,6 +600,9 @@ The app covers most PTN editing for you, but you can also edit the notation dire
 
 - **Click** the 'edit' button in the PTN panel's header toolbar, or press <kbd>Shift</kbd><kbd>E</kbd>.
   - To edit header tags, **click** the menu button in the lower-left corner and select "Show Header Tags."
+  - Analysis notes are hidden until you **click** one. "Show Analysis Notes," in the same menu, shows them all.
+- The text is colored like the PTN panel, and anything that isn't valid PTN is underlined.
+- The editor has its own undo, redo and text size buttons.
 
 :::
 
@@ -603,8 +610,8 @@ The app covers most PTN editing for you, but you can also edit the notation dire
 
 PTN Ninja records several lines of play, called "branches." The PTN panel shows them in one of three ways:
 
-- **Current Branch**: only the current line of play (the default).
-- **Inline Branches**: every branch inline, with collapsible branch points.
+- **Current Branch**: only the current line of play.
+- **Inline Branches**: every branch inline, with collapsible branch points (the default).
 - **All Branches**: every branch in an indented tree.
 
 ::: tip
@@ -617,26 +624,27 @@ PTN Ninja records several lines of play, called "branches." The PTN panel shows 
 
 - To change how branches are shown, **click** the leftmost button in the PTN panel's header toolbar.
   - **Right-click** it to quickly show or hide branches.
-- **Click** the 'branch' menu in the bottom toolbar, or press <kbd>B</kbd>, to see the list of all branches.
-  - This button is highlighted when you're off the main branch.
-- **Right-click** a branch, or use the menu button, to **promote**, **rename**, or **delete** it.
+- **Click** the 'branch' menu in the PTN panel's bottom toolbar, or press <kbd>B</kbd>, to see the list of all branches.
+  - The **Parent Main Branch** button beside it lights up when you're off the main branch, and takes you back to it.
+- **Right-click** a branch, or use the menu button, to **promote** it, **make it main**, **rename** it, or **delete** it.
 
 :::
 
 Move between branches with the arrow keys:
 
-| Hotkey                                    | Action                                                                   |
-| ----------------------------------------- | ------------------------------------------------------------------------ |
-| <kbd>▲</kbd>/<kbd>▼</kbd>                 | Previous or next branch. With the branch menu closed, only related ones. |
-| <kbd>Shift</kbd><kbd>▲</kbd>/<kbd>▼</kbd> | First or last of the related branches                                    |
-| <kbd>Ctrl</kbd><kbd>▲</kbd>               | Main branch                                                              |
+| Hotkey                       | Action                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| <kbd>▲</kbd>/<kbd>▼</kbd>    | Previous or next branch, from a ply that has branches or the first ply of one |
+| <kbd>Shift</kbd><kbd>▲</kbd> | Parent branch, where the current one splits off                               |
+| <kbd>Shift</kbd><kbd>▼</kbd> | Last branch from the selected ply                                             |
+| <kbd>Ctrl</kbd><kbd>▲</kbd>  | Main branch                                                                   |
 
 - With the branch menu (<kbd>B</kbd>) open, <kbd>▲</kbd>/<kbd>▼</kbd> moves between all branches.
-- In Inline Branches, <kbd>▲</kbd> can also collapse the current branch at its parent ply.
+- In Inline Branches, with a ply that has branches selected, <kbd>▲</kbd> collapses them, and <kbd>▼</kbd> opens them and goes to the first.
 
 ## Trimming
 
-Clear out what you no longer need:
+Clear out what you no longer need, with the Trim button in the PTN panel's header toolbar:
 
 :::
 
@@ -679,9 +687,9 @@ PTN supports comments, and PTN Ninja shows them as notes, in a chat-like panel w
 :::
 
 - To show or hide Notes, use the rightmost button in the header toolbar, or press <kbd>W</kbd> and select the "Saved" tab.
-- Focus the text input, type your note, then press <kbd>Shift</kbd><kbd>Enter</kbd> to save it.
+- Focus the text input, type your note, then press <kbd>Enter</kbd> to save it. <kbd>Shift</kbd><kbd>Enter</kbd> starts a new line.
 - Press <kbd>Esc</kbd> to leave the text input.
-- In the Saved Results section, **click** the delete icon in the Notes section header to remove only your own notes for the current position. Analysis notes are kept.
+- **Click** the delete icon in the Notes section's header to remove your own notes, for the current position or the whole game. Analysis notes are kept.
 
 :::
 
@@ -703,7 +711,7 @@ Thanks to the [Tak Community](https://discord.gg/2xEt42X), PTN Ninja offers seve
 
 :::
 
-To switch quickly between Notes and Analysis, press <kbd>Shift</kbd><kbd>W</kbd>.
+To step through the panel's tabs (Openings, Engines, Saved), press <kbd>Shift</kbd><kbd>W</kbd>.
 
 :::
 
@@ -725,7 +733,7 @@ They work differently, so each has its strengths:
   - by [Ciekce](https://github.com/Ciekce) and chef
   - runs on this device
   - built into PTN Ninja
-  - multi-threaded; set "Threads" in its settings to use more of your device
+  - multi-threaded; select "Edit" in its menu and raise "Threads" to use more of your device
   - supports the Double Black Stack opening
   - a large download (about 28 MB, 15 MB compressed), so it isn't loaded until you add it
   - needs threads, so it isn't offered where the page can't be isolated for them, such as in an embedded board or an old browser
@@ -796,14 +804,14 @@ If the connection fails, check the browser console for error messages. Chrome ma
 
 ### TEI Engine Options
 
-Once connected, a TEI engine's options are listed in its settings. Change them, then **click** "Apply Options" to send them to the engine.
+Once connected, a TEI engine's options are listed in its section, above the analysis buttons. Change them, then **click** "Apply Options" to send them to the engine.
 
 :::
 
 - **Click** the menu icon beside an option and select "Reset" to restore the engine's default value.
-- For a saved custom engine, select "Save as Preset" to always use the current value. The option is then applied on every connection, and its field is hidden from the engine's settings. Once every option is preset, the engine starts as soon as it connects.
+- For a saved custom engine, select "Save as Preset" to always use the current value. The option is then applied on every connection, and its field is hidden. Once every option is preset, the engine starts as soon as it connects.
 - To show a preset option again, open the engine's menu, select "Edit," and turn the option off under "Preset Engine Options."
-- The `DoubleBlackStack` and `NoEdge` options aren't listed: they're set from the opening of the game you have open.
+- The `DoubleBlackStack` and `NoEdge` options and the piece counts aren't listed: they're set from the game you have open.
 
 :::
 
@@ -813,10 +821,10 @@ Add several engines to analyze positions in parallel. Each runs on its own, so y
 
 :::
 
-- **Click** "Add Engine" in the Analysis panel, and choose the engine from its dropdown.
+- **Click** "Add Engine" in the Engines tab, and choose the engine from its dropdown.
 - Reorder engines from each engine's menu, one step at a time with "Move Up"/"Move Down", or straight to either end with "Move to Top"/"Move to Bottom."
 - Or reorder, show and hide engines by **dragging** them in **Settings** under Analysis, Engines.
-- To remove an engine, **click** its menu icon and select "Remove."
+- To remove an engine, **click** its menu icon and select "Remove Engine."
 - Press <kbd>V</kbd> to show or hide the analysis visualizations on the board.
 - Press <kbd>Shift</kbd><kbd>V</kbd> to show or hide all analysis visuals together: the board visualizations, evaluation bars, and evaluation marks.
 - If an engine runs into a problem, its section says what went wrong until it works again. **Click** the copy button beside the message to copy the error as the engine reported it, for a bug report, or the close button to dismiss it.
@@ -837,19 +845,19 @@ Each suggestion's line of play (its PV) can be previewed and played:
 
 ::: info Note
 
-PV plies drawn with an outline match the previous position's PV.
+PV plies with a colored ring around them match the previous position's PV.
 
 PV plies drawn solid match what was actually played in the current branch.
 
 :::
 
-The **Suggestion Bar**, below the board, shows suggestions from one source at a time. When several engines or saved results are available, a source selector appears.
+The **Suggestion Bar**, below the board, shows suggestions from one source at a time. The source selector beside it chooses between Openings, each engine, and saved results.
 
 :::
 
 - To show or hide the suggestions, **click** the expand/collapse button in the bottom-right, press <kbd>Shift</kbd><kbd>A</kbd>, or use **Suggestion Bar** in the board menu or in **Settings** under Analysis, On the Board. The source selector stays visible.
 - **Click** the source selector icon to choose which suggestions to show.
-  - Use the **scroll wheel** over it to cycle through sources.
+  - Use the **scroll wheel** over it to cycle through sources (when scroll navigation is on).
   - **Right-click** it to show or hide all analysis visuals together (board visualizations, evaluation bars, and evaluation marks).
 - **Click** the up/down arrows, or use the **scroll wheel** over the suggestion list, to move between an engine's suggestions.
 - When the board is wide enough, inline analysis buttons (Analyze Position, Analyze Branch, Analyze Game, Save, Delete) appear above the toolbar.
@@ -862,11 +870,11 @@ Save engine results into the game's PTN as notes, or clear them when you no long
 
 :::
 
-- To save results to notes, use the menu in each engine's section.
+- To save results to notes, use the save button below an engine's results.
   - "Save Current Position" saves only the engine's results for the current position.
   - "Save All" saves every position the engine analyzed.
-- To clear an engine's unsaved results, use the menu to select "Clear Results" or "Clear Current Position."
-- Saved results appear in the "Saved" panel and can be deleted one at a time or all together.
+- To clear an engine's unsaved results, use the delete button beside it, and select "Clear Position's Unsaved Results" or "Clear Engine's Unsaved Results."
+- Saved results appear in the "Saved" tab and can be deleted one at a time or all together.
   - **Click** the delete icon in the Saved Results header to delete all saved results, or just the current position's.
   - **Click** the menu icon on a saved result to delete it.
 - Saving an engine's results for a position it already has saved results for puts the better result first. A forced win or loss replaces other analysis of the same move, however deep that was searched, and only a shorter one replaces it.
@@ -881,17 +889,17 @@ The Saved Results settings:
 The Engine Analysis settings:
 
 - **Engine Evaluation Marks** shows dynamic evaluation marks on moves.
-- **Evaluation Mark Thresholds** sets the score loss (in percentage points of advantage) for Brilliant (`!!`), Good (`!`), Bad (`?`), and Blunder (`??`).
+- **Evaluation Type** chooses what suggestions show first: a percentage of advantage, centipieces, or win/draw/loss. Where an engine reports centipieces, they're shown along with the percentage.
 
 Analyzing a whole game or branch works with saving like this:
 
 :::
 
-- Positions the engine has already analyzed are skipped.
+- Positions the engine has already analyzed are skipped. If none are left, "Analyze Anyway" searches them all again.
 - With "Auto-save" on, results are written to the PTN as they come. With it off, save them yourself from the engine menu.
-- What's written is the evaluation score and the PV ("principal variation"), plus evaluation marks if those are on.
+- What's written is the evaluation score, the PV ("principal variation"), and an evaluation mark where one applies.
 - How much is written is capped in the Saved Results settings: by the number of suggestions, and by the number of plies per suggestion.
-- Search info (engine name, depth, nodes, search time) is saved by default. Turn it off to keep PTN files smaller.
+- Search info (depth, nodes, search time) is saved by default. Turn off "Save Search Info" to keep PTN files smaller.
 
 :::
 
@@ -905,7 +913,7 @@ Evaluation marks sum up how good a move was, judged by how far the evaluation mo
 
 - `!!` Brilliant and `!` Good mark exceptional moves.
 - `?` Bad and `??` Blunder mark mistakes.
-- Set the score-loss thresholds for each under "Evaluation Mark Thresholds" in each engine's settings, from its "Edit" menu option.
+- To set how large a gain or loss (in percentage points of advantage) earns each mark, select "Edit" in the engine's menu, and change "Evaluation Mark Thresholds." The Tinuë Solver doesn't make these marks.
 
 :::
 
@@ -954,7 +962,7 @@ The **Evaluation Graph** plots the evaluations along the current branch as one i
 
 ::: info Note
 
-The graph is drawn from the evaluations the game already has: saved analysis notes, and results from the active engine. Analyze the game, or load one with saved analysis, for a full curve. Plies with no evaluation leave a gap.
+The graph is drawn from the evaluations the game already has, from the source selected in the Suggestion Bar: an engine's unsaved results, or saved ones. Analyze the game, or load one with saved analysis, for a full curve. Plies with no evaluation leave a gap.
 
 Where an engine reported win/draw/loss probabilities, the graph uses those rather than the raw score, matching the evaluation bars in the PTN panel.
 
@@ -967,9 +975,9 @@ The **Tinuë Solver (wasm)** is dedicated to finding Tinuë. It runs alongside o
 :::
 
 - Set "Depth" in the engine settings to cap the search depth per position (odd values ≥ 3). The default finds most Tinuës; lowering it trades finding the longer ones for speed.
-- Set "Nodes" to cap the search per position. When a position goes past the cap, its search is abandoned and the sweep moves on. Raising it resolves more positions, with diminishing returns.
-- "Analyze Game" and "Analyze Branch" work **backwards** from the end of the game, moving the board to each position. Analyzing the whole game covers the main branch first, then the other branches.
-- Turn on **Auto-Mark Tinuë** in the engine settings (cog icon) to have the engine write `"` marks into the PTN as it proves Tinuës.
+- Set "Nodes" to cap the search per position. When a position goes past the cap, its search is cut short and, after a second search of the forcing lines (see below), the sweep moves on. Raising it resolves more positions, with diminishing returns.
+- "Analyze Game" and "Analyze Branch" work **backwards** from the end of the game, moving the board to each position. Analyzing the whole game covers the main branch first, then the other branches. On a live PlayTak game, they work forwards instead, and finish locked on the newest move.
+- **Auto-Mark Tinuë**, on by default in the engine settings (cog icon), writes `"` marks into the PTN as the engine proves Tinuës.
 - "Analyze Position" and interactive mode show the first winning move as soon as it's found. Then they check every other first move, and add each one that wins just as quickly. The move that was played is checked first.
   - Analyze Position stops at the Nodes limit, so on a hard position the list may be incomplete.
   - Interactive mode carries on for as long as you stay on the position.
@@ -1000,7 +1008,7 @@ With **Find Non-Tak Tinuës** on, a tak-chain search that completes without find
 
 :::
 
-When a search proves no Tinuë, it has no suggestions, so its verdict is shown in place of the results:
+When "Analyze Position" or interactive mode finds no Tinuë, it has no suggestions, so its verdict is shown in place of the results:
 
 :::
 
@@ -1009,7 +1017,7 @@ When a search proves no Tinuë, it has no suggestions, so its verdict is shown i
 - **"Search incomplete"**: the node limit was reached before the position could be resolved. Raise the limit to search further.
 - **"Lost position"**: the side to move has no forced win because the _opponent_ does.
   - Rather than report "no Tinuë", the engine searches every reply and lists the three defenses that hold out longest, each with the line that beats it, and each beaten by a different move.
-  - "Analyze Position" and interactive mode check this on any position, within the Depth and Nodes limits. "Analyze Game" and "Analyze Branch" check it only where the position before was a Tinuë, or where there is no position before.
+  - "Analyze Position" checks this on any position, within the Depth and Nodes limits. So does interactive mode, which ignores those limits unless Find Non-Tak Tinuës is on. "Analyze Game" and "Analyze Branch" check it only where the position before was a Tinuë, or where there is no position before.
 
 :::
 
@@ -1019,7 +1027,7 @@ Once a Tinuë is proven, the engine can trace it back to where the win first bec
 
 :::
 
-- **Click** "Find origin" under the engine's results. The search runs without moving the board from the current position.
+- **Click** "Find origin" above the engine's results. The search runs without moving the board from the current position.
 - The origin appears as a move chip in its place; **click** it to go there.
 - The origin is named by the move that matters: the attacker's move when they took the win, or the defender's blunder that handed it over.
 - **"Origin (at least)"** means a position along the way went past the node limit, so the true origin may be earlier than the one shown.
@@ -1028,16 +1036,16 @@ Once a Tinuë is proven, the engine can trace it back to where the win first bec
 
 ### Interactive Analysis Lock
 
-In interactive mode, you can "lock" the engine to a board position, or to the latest position of an ongoing game. The engine then stops following you around the game, so you can study one position in depth while you explore elsewhere.
+In interactive mode, an engine follows the board and keeps analyzing the position you're on until you turn it off. You can "lock" the engine to a board position, or to the latest position of an ongoing game. The engine then stops following you around the game, so you can study one position in depth while you explore elsewhere.
 
 :::
 
-- To lock the analysis to the current position, **click** the lock icon that appears in the Bot Suggestions panel while interactive mode is on.
+- To lock the analysis to the current position, **click** the lock icon that appears in the engine's section, below its analysis buttons, while interactive mode is on.
 - To unlock and go back to following you, **click** the lock icon again.
 - While locked, the engine shows the locked ply's information instead of the next played ply, but the results shown still follow you.
-- If the locked position is the last move of its line (the main line or a branch), analysis follows that line as new moves are added to it, in any game.
-- A lock that follows a line treats the engine's limits as minimums.
-  - Each position is searched until it reaches its node limit, or at least 85% of its time limit (some engines stop a timed search slightly early), before analysis moves on.
+- In a live PlayTak game, a lock on the latest move played follows the game as new moves come in. Anywhere else, it stays on its position.
+- A lock that follows a game treats the engine's limits as minimums.
+  - Each position is searched until it reaches its node limit, or at least 85% of its time limit (some engines stop a timed search slightly early), before analysis moves on. An engine with a soft node limit, like syntaks, also finishes the depth it's on.
   - Moves played sooner are queued and analyzed in order. The lock's tooltip shows how many are waiting.
   - Unlock to stop this.
 
@@ -1045,7 +1053,7 @@ In interactive mode, you can "lock" the engine to a board position, or to the la
 
 ::: info Note
 
-The lock is cleared when you switch to a different game, so it never analyzes a position from the wrong game. Interactive analysis is also stopped before switching games.
+The lock is released when a move ends the game, and when you switch to a different game, so it never analyzes a position from the wrong game.
 
 :::
 
@@ -1062,17 +1070,18 @@ If no new moves have been played since you last analyzed, you can also go to the
 
 The **opening explorer** shows the outcomes of [PlayTak games](https://www.playtak.com/games) by their opening moves.
 
-- The database is updated daily, and counts every transposition of the position.
+- The database is updated daily, and counts every transposition of the position. It covers the first eight plies of a game.
 - The Top Games section lists the games with the highest-rated players that reached the current position.
 - Games that begin with the **Double Black Stack** opening have statistics of their own, on 5x5 and 6x6 boards. The explorer follows the opening of the game you have open, so there's nothing to select.
 
 :::
 
-- To change the **opening explorer**'s database preferences, **click** the 'cog' icon in the Common Openings section.
+- To choose which games are counted (by players, rating, komi, game type and date), **click** the 'cog' icon at the top of the Openings tab, or go to **Settings** under Analysis, Opening Database.
   - "Include Bot Games" counts games against PlayTak's bots, which are left out otherwise. The list of bots is kept up to date with PlayTak's.
+- The 'cog' icons in the Common Openings and Top Games sections set how many of each to show.
 - **Click** a game in the Top Games section to open it at the current position.
 - If the opening database can't be reached, the panel says so. **Click** Retry to try again.
-- To stop looking up positions in the opening database, hide the Analysis panel, or collapse both the Common Openings and Top Games sections.
+- To stop looking up positions in the opening database, select a source other than Openings in the Suggestion Bar, then hide the panel, or collapse both the Common Openings and Top Games sections.
 
 :::
 
@@ -1083,24 +1092,24 @@ Pick one of the built-in themes, or make your own. The Theme Selector is in the 
 :::
 
 - Press <kbd>Shift</kbd><kbd>T</kbd> to open the theme editor.
-- Export a theme as JSON text to share it with others.
+- **Share** (or **Copy**), in the theme editor, gives the theme as JSON text to share with others.
 - **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::
 
-With the Pieces section set to **Custom**, each player's piece colours are Road, Flat, Wall, Capstone, Border and Capstone Border:
+With the Pieces section set to **Custom**, each player's piece colors are Road, Flat, Wall, Capstone, Border and Capstone Border:
 
-- Walls take the Wall colour. In 3D, so do the narrow edges of flats and walls.
-- Capstones take the Capstone colour, with the Capstone Border round them.
-- Until you give it a colour of its own, the Wall follows the Capstone colour, and the Capstone Border follows the Border. Their fields show a link.
-- A see-through Capstone colour makes a following Wall see-through too.
+- Walls take the Wall color. In 3D, so do the narrow edges of flats and walls.
+- Capstones take the Capstone color, with the Capstone Border round them.
+- Until you give it a color of its own, the Wall follows the Capstone color, and the Capstone Border follows the Border. Their fields show a link.
+- A see-through Capstone color makes a following Wall see-through too.
 - The link button beside a Wall or Capstone Border of its own makes it follow again.
 
 A theme of your own can carry 3D materials, which go with it in its code when you share it:
 
 - Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header).
-- **Use My Materials** there gives the theme a copy of yours, and **Remove Materials** takes them away.
-- **Show My Materials**, in Settings, decides which show. Glass is the theme's colours either way.
+- In the theme editor, **Use My Materials** gives the theme a copy of yours, and **Remove Materials** takes them away.
+- **Show My Materials**, in Settings, decides which show. Glass is the theme's colors either way.
 
 ## Color Picker
 
@@ -1108,14 +1117,14 @@ A theme of your own can carry 3D materials, which go with it in its code when yo
 
 :::
 
-- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. Colors a screen can't show are darkened.
+- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for grayer. Colors a screen can't show are darkened.
 - **The rainbow slider** changes the hue.
 - **The checkered slider** changes how transparent the color is.
 - **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
 - **The hex box** accepts a color code typed or pasted in.
 - **Harmony** shows the colors of the Color Harmony, or of its section's Harmony, the same ones its menu shows. **Click** one to use it. For a color with a hue of its own, a smaller row below keeps its lightness and vividness and turns it to each of the harmony's hues.
 - **The small squares** are the theme's other colors. **Click** one to copy it.
-- The arrow in the title puts the color back to what it was when the theme editor opened.
+- The arrow in the title puts the color back to what it was before you changed it.
 
 :::
 

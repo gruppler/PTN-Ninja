@@ -663,8 +663,8 @@ export const SETTINGS = [
 
   // Analysis / Annotations
   ui("autoAnnotateTak", {
-    label: "Auto-Annotate Tak",
-    keywords: ["tinue", "marks"],
+    label: "analysis.autoMarkTak",
+    keywords: ["annotate", "tinue", "marks"],
     category: "analysis",
     section: "annotations",
     sync: "always",

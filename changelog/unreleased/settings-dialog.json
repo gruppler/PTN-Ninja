@@ -19,7 +19,7 @@
     },
     {
       "type": "changed",
-      "description": "Settings with two or three choices, like Piece Sounds and Highlight Last Move, show them as a row of buttons instead of a dropdown."
+      "description": "Settings with two or three choices, like Piece Sounds, show them as a row of buttons instead of a dropdown."
     },
     {
       "type": "changed",
@@ -35,7 +35,7 @@
     },
     {
       "type": "removed",
-      "description": "Hotkeys for options you set once and rarely-used dialogs: Turn Indicator, Flat Counts, Move Number, Unplayed Pieces, Axis Labels Small, Highlight Squares, Nav Controls, Scrub Bar, UI Hints and QR Code. All of them are still in Settings."
+      "description": "Hotkeys for options you set once and rarely-used dialogs: Turn Indicator, Flat Counts, Move Number, Unplayed Pieces, Highlight Squares, Nav Controls, Scrub Bar, UI Hints and QR Code. QR Code is still in the Share menu, and the rest in Settings."
     }
   ]
 }

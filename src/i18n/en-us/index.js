@@ -22,7 +22,6 @@ export default {
   "Arrow Annotation Opacity": "Arrow Annotation Opacity",
   Author: "Author",
   Auto: "Auto",
-  "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",
   Autodetect: "Autodetect",
   Automatic: "Automatic",
@@ -623,7 +622,7 @@ export default {
     discardThemeChanges: "Discard your changes to the theme?",
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
-      "Replace your settings with the file's and reload? Scrolling, layout, 3D and engine settings you've set on this device are kept.",
+      "Replace your settings with the file's and reload? Scrolling, layout and 2D or 3D view settings you've set on this device are kept.",
     logInTitle: "Are you sure you want to proceed?",
     logInMessage:
       "Logging in will abandon all private games! Cancel and register a new account to avoid losing them.",

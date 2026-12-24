@@ -7,7 +7,7 @@
     },
     {
       "type": "added",
-      "description": "All dialogs can be maximized using a new button in the header."
+      "description": "Most dialogs can be maximized using a new button in the header."
     }
   ]
 }
