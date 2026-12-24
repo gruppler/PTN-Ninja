@@ -3,6 +3,7 @@
     class="board-space absolute-fit"
     :class="{
       'board-3D': board3D,
+      'board-depth': board3D || flattening,
       'board-scene': sceneShowing,
       orthographic,
       'top-anchored': Boolean(topDeadSpace),
@@ -53,6 +54,7 @@
       ref="scene"
       @ready="sceneReady"
       @settled="sceneRehover"
+      @view-eased="sceneLeaving = false"
       @layout-eased="sceneLabelsEasing = false"
       @targets="sceneRehover"
       @lost="sceneLost"
@@ -169,6 +171,7 @@
           <Piece
             v-for="(piece, id) in board.pieces"
             :key="id"
+            :board3-d="board3D"
             :ref="id"
             :id="id"
           />
@@ -573,6 +576,15 @@ export default {
       // On for the update that switches between the 2.5D board and the
       // scene, whose transforms must not be blended
       sceneSwitching: false,
+      // Whether the 2.5D board is on its way to lying flat, in 2D: until it
+      // is, it and its pieces keep their depth (.board-depth)
+      flattening: false,
+      // Between 2D and 3D the scene takes the board over, and hands it back,
+      // lying flat as the 2D board does: going in, it is to lie flat until
+      // it shows (sceneFlat), then rises to its view; coming out, it shows
+      // on until it has lain down (sceneLeaving), and 3D is left then
+      sceneFlat: false,
+      sceneLeaving: false,
       // The 3D board's zoom, as shown; ui.board3DZoom is it as saved. While
       // a pinch or the wheel zooms, it is ahead of the saved one.
       zoom: clampZoom(this.$store.state.ui.board3DZoom),
@@ -835,8 +847,23 @@ export default {
     boardPly() {
       return this.board.ply;
     },
+    storeView() {
+      return this.$store.getters["ui/boardView"];
+    },
+    // The view the board is in: 3D still while the scene lies down for 2D
+    boardView() {
+      return this.sceneLeaving && this.storeView === "2d"
+        ? "3d"
+        : this.storeView;
+    },
+    // Whether the board is tilted: not the 2D one shown until the scene
+    // takes over from it
     board3D() {
-      return this.$store.state.ui.board3D;
+      return this.boardView !== "2d" && !(this.sceneFlat && !this.sceneShowing);
+    },
+    // Whether the scene is to lie as the 2D board does
+    sceneLies() {
+      return this.sceneFlat || this.sceneLeaving;
     },
     // A perspective of 0 draws the board without one
     orthographic() {
@@ -946,7 +973,7 @@ export default {
     fullLayoutView() {
       return {
         full: this.fullLayout,
-        view: this.$store.getters["ui/boardView"],
+        view: this.boardView,
       };
     },
     // How deep the panel under the board is (Vertical Layout), in squares:
@@ -956,7 +983,9 @@ export default {
     // lines of piles standing in it, laid across it (Piece.vue,
     // scene3d/layout.js unplayedPlace)
     reserveDepth() {
-      return this.board3D || this.fullLayout ? UNPLAYED : 1;
+      return (this.board3D && !this.sceneLies) || this.fullLayout
+        ? UNPLAYED
+        : 1;
     },
     // How much taller than its own 2 em the 2D board's gap between the
     // board and the reserve under it is, in px, when it is laid out as the
@@ -1151,7 +1180,7 @@ export default {
     // Outside the 3D view, this is all the scene costs: every watcher and
     // handler for it reads this first and returns
     sceneWanted() {
-      return this.$store.getters["ui/boardView"] === "3d";
+      return this.boardView === "3d";
     },
     sceneShowing() {
       return (
@@ -1275,6 +1304,17 @@ export default {
     sceneTarget() {
       if (!this.sceneView) {
         return null;
+      }
+      // (as the 2D board lies)
+      if (this.sceneLies) {
+        return {
+          rotation: [0, 0],
+          ...(this.sceneTurntable ? { turntable: [0, 0] } : {}),
+          scale: 1,
+          x: 0,
+          y: 0,
+          flat: 1,
+        };
       }
       if (this.sceneTurntable) {
         return {
@@ -3211,6 +3251,7 @@ export default {
           // The 2.5D board stays, silently, and the next time 3D is chosen
           // it is loaded again
           this.sceneState = "idle";
+          this.riseWithoutScene();
         }
       );
     },
@@ -3224,15 +3265,36 @@ export default {
       // reserveGapFrame)
       const metrics = this.scene3d.layout.settled(
         this.scene3d.layout.measure(this.$refs.wrapper, this.$refs.container),
-        { size: this.config.size }
+        {
+          size: this.config.size,
+          extra: this.sceneLies ? this.ownGapFrame : null,
+        }
       );
       // The same measurements again would only rebuild the scene's frame
       if (!isEqual(metrics, this.sceneMetrics)) {
         this.sceneMetrics = Object.freeze(metrics);
       }
     },
+    // The scene's layout eases whole with the next change of it
+    easeSceneLayout() {
+      clearTimeout(this.sceneLabelsTimer);
+      this.sceneLabelsEasing = this.sceneShowing && this.sceneEases;
+      if (this.sceneLabelsEasing) {
+        this.sceneLabelsTimer = setTimeout(
+          this.sceneLabelsStale,
+          3 * OBSERVER_DEBOUNCE
+        );
+      }
+    },
+    // The scene isn't coming, or is gone: the 2.5D board, waiting flat for
+    // it, tilts; and 3D is left at once if it was being left
+    riseWithoutScene() {
+      this.sceneLeaving = false;
+      this.sceneFlat = false;
+    },
     sceneLost() {
       this.sceneState = "lost";
+      this.riseWithoutScene();
     },
     sceneReady() {
       this.sceneState = "ready";
@@ -3270,6 +3332,7 @@ export default {
     },
     sceneUnavailable() {
       this.sceneState = "failed";
+      this.riseWithoutScene();
       this.endBuilding();
       this.$store.commit("ui/SET_WEBGL", false);
       if (!noWebGLNoticed) {
@@ -3291,7 +3354,7 @@ export default {
       }
     },
     rotateBoard(event) {
-      if (!this.board3D) {
+      if (!this.board3D || this.sceneLeaving) {
         return;
       }
       this.viewInput();
@@ -4206,6 +4269,44 @@ export default {
       scale *= this.scale;
       this.scale = scale;
     },
+    // From 2.5D to 2D, the board lies down as it stood: seen in perspective,
+    // its pieces' heights easing down with it. Without that, its stacks
+    // would fall flat, and it would lose its perspective, before it moved.
+    flatten(board3D) {
+      const flattening = (this.flattening =
+        !board3D &&
+        // (the DOM's board, not the scene, is what was shown)
+        this.$refs.container &&
+        this.$refs.container.querySelector(".pieces") &&
+        !this.disableAnimations &&
+        !this.resizing &&
+        !this.sceneSwitching &&
+        {});
+      if (!flattening) {
+        return;
+      }
+      const done = () => {
+        // (not one turned back since, or begun again)
+        if (this.flattening === flattening) {
+          this.flattening = false;
+        }
+      };
+      this.$nextTick(() => {
+        const container = this.$refs.container;
+        const moving =
+          container && container.getAnimations
+            ? container
+                .getAnimations({ subtree: true })
+                .filter(
+                  (animation) => animation.transitionProperty === "transform"
+                )
+            : [];
+        // (one cut short is over too)
+        Promise.all(
+          moving.map(({ finished }) => finished.catch(() => null))
+        ).then(done);
+      });
+    },
     zoomFitNextTick() {
       if (this.board3D) {
         this.$nextTick(this.zoomFit);
@@ -4387,6 +4488,32 @@ export default {
     this.dragDoubleWait(false);
   },
   watch: {
+    // First, before what follows the view as the board has it (boardView)
+    storeView(view, was) {
+      const eases = this.sceneEases;
+      this.sceneFlat =
+        view === "3d" &&
+        was === "2d" &&
+        eases &&
+        !this.sceneLeaving &&
+        this.sceneState !== "failed";
+      // (nor while the scene stands still for its programs, which can take
+      // seconds: 3D is left at once then)
+      this.sceneLeaving =
+        view === "2d" &&
+        was === "3d" &&
+        eases &&
+        this.sceneState === "ready" &&
+        !(this.$refs.scene && this.$refs.scene.waiting());
+      if (this.sceneLeaving) {
+        // (it may lie flat already)
+        this.$nextTick(() => {
+          if (!this.$refs.scene || !this.$refs.scene.viewEasing()) {
+            this.sceneLeaving = false;
+          }
+        });
+      }
+    },
     // The large coordinates turned on or off with the reserve under the
     // board: the gap between them (their row) eases open or shut, the
     // letters fading in as it opens (.gap-easing). Any other change of the
@@ -4409,14 +4536,7 @@ export default {
       // been measured with them, and again by the board's observers.)
       this.dropLabels();
       this.sceneAxesGone();
-      clearTimeout(this.sceneLabelsTimer);
-      this.sceneLabelsEasing = this.sceneShowing && this.sceneEases;
-      if (this.sceneLabelsEasing) {
-        this.sceneLabelsTimer = setTimeout(
-          this.sceneLabelsStale,
-          3 * OBSERVER_DEBOUNCE
-        );
-      }
+      this.easeSceneLayout();
       let ahead = this.size ? this.squareSizeAhead : null;
       if (ahead !== null && Math.abs(ahead - this.squareSize) <= 1) {
         ahead = null;
@@ -4618,7 +4738,7 @@ export default {
     },
     boardRotation: "zoomFitNextTick",
     transform: "zoomFitAfterDelay",
-    board3D: "zoomFitAfterTransition",
+    board3D: ["flatten", "zoomFitAfterTransition"],
     // The panel under the board is deeper in the tilted views than in 2D,
     // so the container changes shape between 2D and 3D: the scene takes
     // its new size at once, as on a change of layout, never measured while
@@ -4629,6 +4749,8 @@ export default {
         this.isVertical &&
         this.$store.state.ui.unplayedPieces
       ) {
+        // (but while the scene shows, it eases there: sceneLies)
+        if (this.sceneShowing && this.sceneEases) return;
         this.jumpView(true);
         // (and the board's size, which a window that the board's height
         // fits makes smaller, taken ahead, as its observer will report it:
@@ -4646,6 +4768,27 @@ export default {
           this.squareSize = ahead;
         }
       }
+    },
+    // The scene, showing, rises from the 2D board's layout or lies down to
+    // it: the depth of the panel under the board, and the gap over it. Its
+    // layout eases there whole, as with a toggle of the large coordinates,
+    // the board under it there at once.
+    sceneLies() {
+      if (
+        !this.sceneShowing ||
+        !this.sceneEases ||
+        !this.isVertical ||
+        !this.$store.state.ui.unplayedPieces
+      ) {
+        return;
+      }
+      this.easeSceneLayout();
+      this.sizeEased();
+      const size = this.squareSizeAhead;
+      if (size !== null && Math.abs(size - this.squareSize) > 1) {
+        this.squareSize = size;
+      }
+      this.$nextTick(this.measureScene);
     },
     orthographic: "zoomFitNextTick",
     sceneWanted: {
@@ -4886,6 +5029,8 @@ export default {
         this.sceneSwitchFrame = requestAnimationFrame(() => {
           this.sceneSwitchFrame = null;
           this.sceneSwitching = false;
+          // (drawn flat, where the 2D board lay: up from there)
+          this.sceneFlat = false;
           this.$nextTick(() => {
             this.settleGap();
             this.releaseDepth();
@@ -4958,7 +5103,7 @@ $radius: 0.35em;
   flex-direction: column;
   align-items: center;
 
-  &:not(.board-3D),
+  &:not(.board-depth),
   &.orthographic {
     perspective: none !important;
   }
@@ -4967,6 +5112,9 @@ $radius: 0.35em;
     // A one-finger drag turns the tilted board (dragDown): no scrolling, and
     // none of the browser's own gestures, while it lasts
     touch-action: none;
+  }
+  // The 2.5D board, until it lies flat again (Board's flatten)
+  &.board-depth {
     .board-container {
       transform-style: preserve-3d;
     }
@@ -5384,7 +5532,7 @@ $radius: 0.35em;
   .pieces {
     z-index: 1;
     // Pieces stack by z-index on the 2D board, which needs a flat context
-    .board-space.board-3D & {
+    .board-space.board-depth & {
       transform-style: preserve-3d;
     }
   }

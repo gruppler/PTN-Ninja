@@ -36,9 +36,27 @@ const FULL_QUALITY = [
   "at the defaults, Turntable draws Tilt's picture, in either layout",
 ];
 
+// The tests that follow, frame by frame, the scene as it lies down for the 2D
+// board or rises from it: every piece's shadow is drawn anew in each of those
+// frames, so they are drawn at the Low tier, and at the slowest Animation
+// Speed (slowly), for enough of them to be seen on the way
+const LIES_DOWN = [
+  /^the panel (under the board never jumps going into|never jumps when)/,
+  /^a gap held for a scene that never shows/,
+  /^a late end of an earlier ease/,
+  /leaving 3D as the large coordinates/,
+  /under Compact, going into 3D and out of it/,
+];
+const SLOWEST = 0.25;
+const slowly = (page) => setUI(page, "animationSpeed", SLOWEST);
+
 test.beforeEach(async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
-  await sceneQuality(page, { full: FULL_QUALITY.includes(test.info().title) });
+  const { title } = test.info();
+  await sceneQuality(page, {
+    full: FULL_QUALITY.includes(title),
+    tier: LIES_DOWN.some((test) => test.test(title)) ? "low" : "medium",
+  });
   await resetView3D(page);
   await setUI(page, "showPTN", false);
 });
@@ -51,6 +69,7 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "verticalLayoutStyle", "compact");
   await setUI(page, "unplayedPieces", true);
   await setUI(page, "perspective", 5);
+  await setUI(page, "animationSpeed", 1);
   await setUI(page, "themeID", "classic");
   await page.setViewportSize({ width: 1280, height: 720 });
 });
@@ -574,7 +593,8 @@ for (const [name, width, height] of [
 // The gap under the board and the letters in it, as they are on screen,
 // frame by frame through a run of changes of the view: `steps` is a list of
 // [view, frames], each view chosen once the one before has shown for that
-// many frames; after the last, the frames go on until the gap has been at
+// many frames, or, given { past: gap } instead, once the gap has gone past
+// that one; after the last, the frames go on until the gap has been at
 // rest for 30 of them (`rested`: false if it never was, in a minute). The
 // gap is the scene's while the scene shows, else the board's in the page;
 // the letters' opacity likewise.
@@ -624,10 +644,15 @@ const viewFrames = (page, steps) =>
       r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
       const start = performance.now();
       if (step < steps.length - 1) {
-        for (let n = 0; n < count && performance.now() - start < 60000; ) {
+        const { past } = count;
+        const from = frames[frames.length - 1].gap;
+        for (let n = 0; !(n >= count) && performance.now() - start < 60000; ) {
           await frame();
-          frames.push(shown(step));
-          if (frames[frames.length - 1].showing === showing) n++;
+          const next = shown(step);
+          frames.push(next);
+          if (past !== undefined) {
+            if ((next.gap - past) * (past - from) > 0) break;
+          } else if (next.showing === showing) n++;
         }
         continue;
       }
@@ -685,10 +710,10 @@ const expectNoPop = ({ frames, rested }, steps, tall, label) => {
     } else if (f.at - frames[Math.max(0, i - 1)].at <= SLOW_FRAME_MS + 20) {
       expect(step, list).toBeLessThanOrEqual(FRAME_STEP * tall);
     }
-    // (the frames of the last step chosen, and of each before it once its
-    // view shows: before that, the board on screen is still the other's)
+    // (from the frame a view is chosen: the scene lies down for the 2D board
+    // before it is left, and the 2D board stands still until it shows)
     const [value] = steps[f.step];
-    if (was.step === f.step && was.showing === (value === "3d")) {
+    if (was.step === f.step) {
       expect(
         (f.gap - was.gap) * (value === "3d" ? 1 : -1),
         list
@@ -707,6 +732,7 @@ test("the panel under the board never jumps going into 3D or out of it", async (
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", false);
+  await slowly(page);
   try {
     // (once, so that the scene's module is loaded and the view set)
     await enter3D(page);
@@ -728,6 +754,13 @@ test("the panel under the board never jumps going into 3D or out of it", async (
           `${label}: ${gaps.map((g) => g.toFixed(1)).join(", ")}`
         ).toBeGreaterThanOrEqual(3);
         const list = expectNoPop(run, steps, tall, label);
+        // All of that way is the scene's: the 2D board has its own gap in
+        // every frame it shows
+        run.frames
+          .filter((f) => !f.showing)
+          .forEach((f) =>
+            expect(Math.abs(f.gap - low), list).toBeLessThan(0.1)
+          );
         // The 2D board's reserve keeps to its panel while it is what shows
         const stones = run.frames.filter((f) => !f.showing).map((f) => f.stone);
         expect(stones.length, list).toBeGreaterThan(0);
@@ -755,6 +788,7 @@ test("the panel never jumps when the view is switched back before the gap has ea
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", false);
+  await slowly(page);
   try {
     await enter3D(page);
     await setView(page, "tilt", [0, 0]);
@@ -774,22 +808,24 @@ test("the panel never jumps when the view is switched back before the gap has ea
     const tall = in3D - in2D;
     expect(tall).toBeGreaterThan(5);
     for (const steps of [
-      // Out of 3D again 6, then 12, frames after it shows
+      // Out of 3D again an eighth, then two fifths, of the way into it
       [
-        ["3d", 6],
+        ["3d", { past: in2D + tall / 8 }],
         ["2d", null],
       ],
       [
-        ["3d", 12],
+        ["3d", { past: in2D + 0.4 * tall }],
         ["2d", null],
       ],
-      // Back into 3D 8 frames after leaving it
+      // Back into 3D a quarter of the way out of it
       [
-        ["2d", 8],
+        ["2d", { past: in3D - tall / 4 }],
         ["3d", null],
       ],
     ]) {
-      const label = steps.map(([value, n]) => `${value} ${n || ""}`).join("→");
+      const label = steps
+        .map(([value, n]) => `${value} ${n ? n.past.toFixed(1) : ""}`)
+        .join("→");
       if (steps[0][0] === "2d") {
         expect((await viewFrames(page, [["3d", null]])).rested).toBe(true);
         await atRest(page);
@@ -816,7 +852,9 @@ test("the panel never jumps when the view is switched back before the gap has ea
 // The 2D board's gap, held where it was as 3D was wanted again while it
 // eased back, is not left there when 3D is given up before the scene has
 // shown (a scene not ready at once: here, 2D chosen again one update
-// later): it eases on to the 2D board's own.
+// later): it eases on to the 2D board's own. (The 2D board's gap eases back
+// only where the scene could not lie down first, as while the board is being
+// zoomed: zooming.)
 test("a gap held for a scene that never shows eases on to the 2D board's own", async ({
   page,
 }) => {
@@ -825,6 +863,7 @@ test("a gap held for a scene that never shows eases on to the 2D board's own", a
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", false);
+  await slowly(page);
   try {
     await enter3D(page);
     await setView(page, "tilt", [0, 0]);
@@ -845,8 +884,18 @@ test("a gap held for a scene that never shows eases on to the 2D board's own", a
       const gap = () =>
         document.querySelector(".unplayed-bg").getBoundingClientRect().top -
         document.querySelector(".board").getBoundingClientRect().bottom;
+      const full = Board.$refs.scene.scene.snapshot().gap;
+      const from = full * Board.sceneLayout.unit;
+      Board.zooming = true;
       choose("2d");
-      for (let n = 0; n < 8; n++) await frame();
+      await Board.$nextTick();
+      const left = !Board.sceneShowing;
+      Board.zooming = false;
+      // (until the gap is seen on its way)
+      const began = performance.now();
+      while (gap() > from - 1 && performance.now() - began < 20000) {
+        await frame();
+      }
       const held = gap();
       choose("3d");
       await Board.$nextTick();
@@ -862,6 +911,7 @@ test("a gap held for a scene that never shows eases on to the 2D board's own", a
         still = gaps.length > 1 && Math.abs(a - b) < 1e-6 ? still + 1 : 0;
       }
       return {
+        left,
         held,
         shown,
         gaps,
@@ -872,6 +922,7 @@ test("a gap held for a scene that never shows eases on to the 2D board's own", a
       };
     });
     const list = run.gaps.map((g) => g.toFixed(1)).join(", ");
+    expect(run.left, list).toBe(true);
     // (held on its way, and given up before the scene showed)
     expect(run.held, list).toBeGreaterThan(in2D + 0.5);
     expect(run.held, list).toBeLessThan(in2D + tall - 0.5);
@@ -908,6 +959,7 @@ test("a late end of an earlier ease of the gap leaves the one under way to run",
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", false);
+  await slowly(page);
   try {
     await enter3D(page);
     await setView(page, "tilt", [0, 0]);
@@ -920,15 +972,20 @@ test("a late end of an earlier ease of the gap leaves the one under way to run",
         document.querySelector(".unplayed-bg").getBoundingClientRect().top -
         document.querySelector(".board").getBoundingClientRect().bottom;
       const settling = () => container.classList.contains("gap-settling");
+      // (as the board is being zoomed: the scene does not lie down first, and
+      // the 2D board's gap eases back from its own)
+      const { Board } = window.__vm;
+      const left =
+        Board.$refs.scene.scene.snapshot().gap * Board.sceneLayout.unit;
+      Board.zooming = true;
       r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "2d");
+      await Board.$nextTick();
+      Board.zooming = false;
       // (until its settle is seen on its way)
       const start = performance.now();
-      const from = [];
       while (performance.now() - start < 20000) {
         await frame();
-        from.push(gap());
-        const [a, b] = from.slice(-2);
-        if (settling() && from.length > 1 && a - b > 0.2) break;
+        if (settling() && left - gap() > 0.2) break;
       }
       const told = { gap: gap(), settling: settling() };
       container.dispatchEvent(
@@ -2009,6 +2066,13 @@ const switchFrames = (page, acts) =>
       new Promise((resolve) =>
         requestAnimationFrame((time) => setTimeout(() => resolve(time), 0))
       );
+    // When the scene drew what it shows, by the clock it goes by: behind a
+    // stall, the frame's own time, which the 2D board's transitions go by,
+    // can be a hundred ms and more before it
+    const drawnAt = (scene) =>
+      performance.now() -
+      ((scene.now() - scene.stats().clockDrawn) * 1000) /
+        window.app.$store.state.ui.animationSpeed;
     // (an act is done before the frame of its number, or, given a test of
     // the last frame instead, a string, before the first frame after one
     // that passes it)
@@ -2107,7 +2171,11 @@ const switchFrames = (page, acts) =>
       // (the time its frame was drawn for, in ms, and the time it was
       // sampled, `at`, which what it shows is no later than, and the
       // scene's programs so far: not part of what has to stand still)
-      shot.t = time;
+      // (never back, where the 2D board takes over behind a stall)
+      shot.t = Math.max(
+        scene ? drawnAt(scene) : time,
+        frames.length ? frames[frames.length - 1].t : 0
+      );
       shot.at = performance.now();
       shot.programs = stats ? stats.programs : null;
       frames.push(shot);
@@ -2184,6 +2252,7 @@ const carriesOn = async (page, from, on, style) => {
       { timeout: 60000 }
     )
     .toBe(false);
+  if (from === "3d") await slowly(page);
   try {
     if (from === "2d") {
       await choose(page, "2d");
@@ -2201,11 +2270,36 @@ const carriesOn = async (page, from, on, style) => {
     const list = listSwitch(frames);
     const at = frames.findIndex((f) => f.view !== from);
     expect(at, list).toBeGreaterThan(1);
-    const [before, after, end] = [
+    const [left, after, end] = [
       frames[at - 1],
       frames[at],
       frames[frames.length - 1],
     ];
+    // Where the way to the other board's rest starts: into 3D, the last
+    // frame of the 2D board; out of it, the frame 2D is chosen after, as the
+    // scene goes all of it, before the 2D board shows
+    const start =
+      from === "3d"
+        ? frames.findIndex((f) => (on ? f.numbers > 0.15 : f.numbers < 0.85))
+        : at - 1;
+    const first = from === "3d" ? start : at;
+    const before = frames[start];
+    if (from === "3d") {
+      expect(start, list).toBeGreaterThan(0);
+      expect(start, list).toBeLessThan(at - 1);
+      [
+        ["width", 0.5],
+        ["left", 0.5],
+        ["top", 0.75],
+        ["gap", 0.5],
+        ["letters", 0.01],
+        ["numbers", 0.01],
+      ].forEach(([key, bar]) =>
+        expect(Math.abs(left[key] - end[key]), `${list}\n${key}`).toBeLessThan(
+          bar
+        )
+      );
+    }
     // (cut short on its way)
     expect(Math.abs(before.width - frames[0].width), list).toBeGreaterThan(1);
     expect(Math.abs(before.width - end.width), list).toBeGreaterThan(1);
@@ -2214,14 +2308,14 @@ const carriesOn = async (page, from, on, style) => {
     // the 2D board eased on until it was taken: a few px of a way of 22
     // for the width and 35 for the gap.)
     const [near, nearGap] = from === "3d" ? [1.5, 3] : [3, 5];
-    expect(Math.abs(after.width - before.width), list).toBeLessThan(near);
-    expect(Math.abs(after.left - before.left), list).toBeLessThan(near);
-    expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
-    expect(Math.abs(after.letters - before.letters), list).toBeLessThan(0.15);
-    expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(0.15);
+    expect(Math.abs(after.width - left.width), list).toBeLessThan(near);
+    expect(Math.abs(after.left - left.left), list).toBeLessThan(near);
+    expect(Math.abs(after.gap - left.gap), list).toBeLessThan(nearGap);
+    expect(Math.abs(after.letters - left.letters), list).toBeLessThan(0.15);
+    expect(Math.abs(after.numbers - left.numbers), list).toBeLessThan(0.15);
     // On from there, one way, to the rest, no faster than the ease goes
-    // (easeAllows; 300 ms at speed 1)
-    const EASE = 300;
+    // (easeAllows; 300 ms at speed 1, 1200 at the slowest)
+    const EASE = from === "3d" ? 300 / SLOWEST : 300;
     const way = end.width - before.width;
     const ways = {
       width: [Math.abs(way), 0.5],
@@ -2229,10 +2323,10 @@ const carriesOn = async (page, from, on, style) => {
       letters: [Math.abs(end.letters - before.letters), 0.03],
       numbers: [Math.abs(end.numbers - before.numbers), 0.03],
     };
-    frames.slice(at).forEach((f, i) => {
+    frames.slice(first).forEach((f, i) => {
       if (!i) return;
-      const last = frames[at + i - 1];
-      const label = `${list}\nframe ${at + i}`;
+      const last = frames[first + i - 1];
+      const label = `${list}\nframe ${first + i}`;
       expect((f.width - last.width) * Math.sign(way), label).toBeGreaterThan(
         -0.3
       );
@@ -2244,14 +2338,13 @@ const carriesOn = async (page, from, on, style) => {
         );
       });
     });
-    // The 2D board that took over goes to its rest as one (review m-1):
-    // its top, which its width, the coordinates' row and the gap under
+    // Out of 3D the board goes to its rest as one (review m-1): its top, which its width, the coordinates' row and the gap under
     // it move, goes one way, never past where it rests
     if (from === "3d") {
-      const tops = frames.slice(at).map((f) => f.top);
+      const tops = frames.slice(first).map((f) => f.top);
       const rise = Math.sign(end.top - tops[0]);
       tops.forEach((top, i) => {
-        const label = `${list}\nframe ${at + i}, top`;
+        const label = `${list}\nframe ${first + i}, top`;
         expect((end.top - top) * rise, label).toBeGreaterThan(-0.75);
         if (i) {
           expect((top - tops[i - 1]) * rise, label).toBeGreaterThan(-0.75);
@@ -2263,14 +2356,14 @@ const carriesOn = async (page, from, on, style) => {
     // frame of the other board, and on from there one way, never past where
     // it rests, no faster than the ease goes
     if (style === "full") {
-      expect(Math.abs(after.top - before.top), list).toBeLessThan(near);
+      expect(Math.abs(after.top - left.top), list).toBeLessThan(near);
       const rise = Math.sign(end.top - before.top);
       const whole = Math.abs(end.top - before.top);
-      frames.slice(at).forEach((f, i) => {
-        const label = `${list}\nframe ${at + i}, top`;
+      frames.slice(first).forEach((f, i) => {
+        const label = `${list}\nframe ${first + i}, top`;
         expect((end.top - f.top) * rise, label).toBeGreaterThan(-0.75);
         if (!i) return;
-        const last = frames[at + i - 1];
+        const last = frames[first + i - 1];
         expect((f.top - last.top) * rise, label).toBeGreaterThan(-0.75);
         expect(Math.abs(f.top - last.top), label).toBeLessThan(
           whole * easeAllows(f.at - last.t, EASE) + 0.5
@@ -2280,9 +2373,9 @@ const carriesOn = async (page, from, on, style) => {
 
     // by: on the board's curve it is then 0.55 of the way)
     const there = frames
-      .slice(at)
+      .slice(first)
       .find((f) => Math.abs(f.width - end.width) <= 0.5);
-    expect(there.t - after.t, list).toBeGreaterThan(0.4 * EASE);
+    expect(there.t - frames[first].t, list).toBeGreaterThan(0.4 * EASE);
     // No program is made by a scene taking over
     const made = frames
       .filter((f) => f.programs !== null)
@@ -5315,10 +5408,10 @@ test("the reserve under the board is the one beside it, laid under it", async ({
 // The panel under the board is deeper in 3D than in 2D, so where the space
 // bounds the board's height (a wide window with Vertical Layout always on)
 // the container is narrower in 3D. Coming into 3D from 2D, the scene (kept
-// from before, so shown at once) is laid out for that container from its
-// first layout: never for the 2D board's width, read as the container's
-// began to ease from it.
-test("coming into 3D from 2D, the scene is laid out for its deeper panel at once", async ({
+// from before, so shown at once) is laid out as the 2D board is, to take over
+// from it, and then for its own deeper panel, easing there itself: never for
+// a width between the two, read as the container's began to ease.
+test("coming into 3D from 2D, the scene is laid out as the 2D board, then for its deeper panel, never between", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -5369,9 +5462,12 @@ test("coming into 3D from 2D, the scene is laid out for its deeper panel at once
     expect(flat - width).toBeGreaterThan(5);
     expect(Array.isArray(measured), JSON.stringify(measured)).toBe(true);
     expect(measured.length).toBeGreaterThan(0);
-    measured.forEach((w) =>
-      expect(Math.abs(w - width), `${measured} / ${width}`).toBeLessThan(0.5)
-    );
+    const list = `${measured} / ${flat} to ${width}`;
+    const near = (w, to) => Math.abs(w - to) < 0.5;
+    expect(near(measured[0], flat), list).toBe(true);
+    const own = measured.findIndex((w) => !near(w, flat));
+    expect(own, list).toBeGreaterThan(0);
+    measured.slice(own).forEach((w) => expect(near(w, width), list).toBe(true));
   } finally {
     await setUI(page, "verticalLayoutAuto", true);
     await choose(page, "2d");
@@ -6103,7 +6199,8 @@ test("under Full, going into 3D and out of it moves nothing", async ({
 // letters are where the last frame of the other board had them (a frame's
 // ease on at most), and from there each goes one way to where that board
 // rests, no faster than the ease goes in the time each frame took
-// (easeAllows), never past it. No program is made by the scene taking
+// (easeAllows), never past it. Coming out of 3D the scene goes all of that way
+// itself, from the frame 2D is chosen, and hands over a board at rest. No program is made by the scene taking
 // over. Phone (Auto Layout) and desktop (made vertical), large coordinates.
 for (const [name, width, height, auto] of [
   ["a portrait phone, by Auto Layout", 390, 844, true],
@@ -6119,6 +6216,7 @@ for (const [name, width, height, auto] of [
     await loadPTN(page, MIDGAME);
     await setUI(page, "axisLabels", true);
     await setUI(page, "axisLabelsSmall", false);
+    await slowly(page);
     try {
       await enter3D(page);
       await setView(page, "tilt", [0, 0]);
@@ -6132,7 +6230,7 @@ for (const [name, width, height, auto] of [
           { timeout: 60000 }
         )
         .toBe(false);
-      const EASE = 300;
+      const EASE = 300 / SLOWEST;
       for (const round of ["kept", "again"]) {
         for (const [from, act] of [
           ["3d", VIEW_2D],
@@ -6152,11 +6250,14 @@ for (const [name, width, height, auto] of [
             .join("\n")}`;
           const at = frames.findIndex((f) => f.view !== from);
           expect(at, list).toBeGreaterThan(0);
-          const [before, after, end] = [
+          const [left, after, end] = [
             frames[at - 1],
             frames[at],
             frames[frames.length - 1],
           ];
+          // (out of 3D, the way starts where 2D is chosen)
+          const first = from === "3d" ? 0 : at;
+          const before = from === "3d" ? frames[0] : left;
           expect(end.view, list).not.toBe(from);
           const keys = {
             top: (f) => f.top,
@@ -6189,20 +6290,26 @@ for (const [name, width, height, auto] of [
           Object.entries(keys).forEach(([key, of]) => {
             const bar = key === "letters" ? 0.15 : key === "gap" ? 5 : near;
             expect(
-              Math.abs(of(after) - of(before)),
+              Math.abs(of(after) - of(left)),
               `${list}\n${key}`
             ).toBeLessThan(bar);
+            if (from === "3d") {
+              expect(
+                Math.abs(of(left) - of(end)),
+                `${list}\n${key}, handed over at rest`
+              ).toBeLessThan(key === "letters" ? 0.01 : 0.75);
+            }
           });
           // On from there, one way, to the rest, no faster than the ease
           Object.entries(keys).forEach(([key, of]) => {
             const whole = Math.abs(of(end) - of(before));
             const way = Math.sign(of(end) - of(before));
             const slack = key === "letters" ? 0.03 : 0.5;
-            frames.slice(at).forEach((f, i) => {
-              const label = `${list}\nframe ${at + i}, ${key}`;
+            frames.slice(first).forEach((f, i) => {
+              const label = `${list}\nframe ${first + i}, ${key}`;
               expect((of(end) - of(f)) * way, label).toBeGreaterThan(-slack);
               if (!i) return;
-              const last = frames[at + i - 1];
+              const last = frames[first + i - 1];
               expect((of(f) - of(last)) * way, label).toBeGreaterThan(-slack);
               // (by the time from the frame drawn before it to when this
               // one was sampled: no less than what lay between the two)

@@ -50,7 +50,7 @@ const defaultState = {
   board3DAutoQuality: null,
   // How far the 3D view's played pieces sit askew on their stacks, as if
   // set down by hand: 0, squarely, to 1 (scene3d/stacking.js)
-  board3DStacking: 0,
+  board3DStacking: 0.5,
   // How the 3D view turns: "turntable", with its own view, or "tilt", as
   // 2.5D near straight above and a turntable lower down
   board3DRotation: "turntable",

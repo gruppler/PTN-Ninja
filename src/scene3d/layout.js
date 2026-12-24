@@ -843,6 +843,89 @@ function unplayedPlace(piece, id, config, vertical, gap = 0) {
   return { col: up, row: -across - gap, y };
 }
 
+// The 2D board's gap between the pieces of a stack up the screen, in squares,
+// and how many such gaps higher a selected piece is (Piece.vue's SPACING and
+// SELECTED_GAP)
+const FLAT_SPACING = 0.07;
+const FLAT_SELECTED_GAP = 3;
+// How much higher each unplayed piece of a line lies than the last, where
+// they lie as in 2D, so that each hides what the 2D board has it hide
+const LINE_RISE = 0.03;
+
+// Where the 2D board has an unplayed piece (Piece.vue's unplayedX and
+// unplayedY), as unplayedPlace has it: each player's pieces in one line, the
+// next to be played last under the rest. Beside the board, up the panel;
+// under it, in two rows across the panel (`full`, Vertical Layout Style:
+// Full) or in one, each player's from the middle out (Compact).
+function unplayedFlatPlace(piece, id, config, { vertical, gap, full }) {
+  const size = config.size;
+  const dbs = config.openingDoubleBlackStack ? 1 : 0;
+  const color = stackColor(piece, id, config);
+  const counts = config.pieceCounts[color];
+  const n =
+    counts.total -
+    stackIndex(piece, color, config) -
+    1 +
+    dbs -
+    (piece.isCapstone ? 0 : counts.cap);
+  const along = n / (counts.total - 1 + dbs || 1);
+  const across = 1 + (color === 2 ? 0.75 : 0);
+  const y = Math.max(n, 0) * LINE_RISE;
+  if (!vertical) {
+    return { col: size - 1 + across, row: (size - 1) * along, y };
+  }
+  if (full) {
+    return { col: (size - 1) * along, row: -across - gap, y };
+  }
+  const spacing = -0.125;
+  const out = (size / 2 - 1 - spacing) * along;
+  return {
+    col: color === 1 ? size / 2 - 1 - out - spacing : size / 2 + out + spacing,
+    row: -1 - gap,
+    y,
+  };
+}
+
+// Where the 2D board has each piece, by id: { x, y, z, scale }, as
+// pieceTransforms has them (whose arguments these are), for the scene to
+// draw them there as it takes the 2D board over and hands it back
+// (setFlatness): a stack's pieces each a little further up the screen, the
+// buried ones small beside it, and the unplayed ones in their lines. A piece
+// the 2D board leaves out of a tall stack has none.
+export function flatPlaces({ full, ...args }) {
+  const { pieces, config, vertical, reserveGap = 0 } = args;
+  const size = config.size;
+  const heights = {};
+  Object.values(pieces).forEach(({ square }) => {
+    if (square) heights[square] = (heights[square] || 0) + 1;
+  });
+  const places = new Map();
+  pieceTransforms({ ...args, buried: "mini", stacking: 0 }).forEach((at) => {
+    const piece = pieces[at.id];
+    const selected = piece.isSelected ? FLAT_SELECTED_GAP : 0;
+    let { x, y, z } = at;
+    if (piece.square) {
+      const height = heights[piece.square];
+      let up = piece.z + selected;
+      if (height > size && piece.z >= height - size) up -= height - size;
+      if (piece.isStanding && height > 1) up -= 1;
+      if (piece.isImmovable) up -= Math.max(0, height - SHOWN_PAST_SIZE - size);
+      z -= up * FLAT_SPACING;
+    } else {
+      const place = unplayedFlatPlace(piece, at.id, config, {
+        vertical,
+        gap: vertical ? reserveGap : 0,
+        full,
+      });
+      x = place.col - (size - 1) / 2;
+      z = (size - 1) / 2 - place.row - selected * FLAT_SPACING;
+      y = place.y + (at.lifted ? SELECTED_LIFT : 0);
+    }
+    places.set(at.id, { x, y, z, scale: at.scale || 1 });
+  });
+  return places;
+}
+
 // A piece's kind: "flat", "wall" or "cap"
 export const pieceKind = (piece) =>
   piece.isCapstone ? "cap" : piece.isStanding ? "wall" : "flat";

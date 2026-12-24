@@ -120,8 +120,6 @@ async function resetView3D(page) {
       "animateBoard",
       "board3DBuried",
       "board3DFadeBuriedOpacity",
-      "board3DStacking",
-      "board3DSpotlight",
       "board3DQuality",
       "board3DAutoQuality",
     ]) {
@@ -130,6 +128,10 @@ async function resetView3D(page) {
         key,
         Array.isArray(value) ? [...value] : value,
       ]);
+    }
+    // (0, not the app's defaults: helpers.js plainScene)
+    for (const key of ["board3DStacking", "board3DSpotlight"]) {
+      await dispatch("ui/SET_UI", [key, 0]);
     }
     const walk = (name) => {
       const find = (vm) =>

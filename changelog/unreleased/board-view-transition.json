@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Switching from 2.5D to 2D transitions smoothly."
+    }
+  ]
+}

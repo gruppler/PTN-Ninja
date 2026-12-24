@@ -31,6 +31,28 @@ async function pinQuality(page) {
 }
 
 /**
+ * Every load of a page opened here has the 3D view's Spotlight and Disorder
+ * at 0, unless it has them stored: the plain lighting and the squarely set
+ * pieces the specs measure against. (The app's own defaults are 0.5.)
+ */
+const PLAIN_SCENE = new WeakSet();
+async function plainScene(page) {
+  if (PLAIN_SCENE.has(page)) return;
+  PLAIN_SCENE.add(page);
+  await page.addInitScript(() => {
+    try {
+      ["board3DSpotlight", "board3DStacking"].forEach((key) => {
+        if (localStorage.getItem(key) === null) {
+          localStorage.setItem(key, "__q_numb|0");
+        }
+      });
+    } catch (error) {
+      // No storage here (a frame of another origin)
+    }
+  });
+}
+
+/**
  * Every load of a page opened here starts with the nine built-in themes
  * in PLAIN_THEMES without their 3D materials (src/themes.js): Stealth,
  * Essence and Aaron, which gained theirs in task 25, and the six that
@@ -120,6 +142,7 @@ const themeMaterials = (page, id, on) =>
  */
 async function openApp(page, { timeout = 30000 } = {}) {
   await pinQuality(page);
+  await plainScene(page);
   await plainThemes(page);
   await page.goto("/", { timeout });
   await page.waitForFunction(

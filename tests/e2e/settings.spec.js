@@ -300,7 +300,7 @@ test.describe("settings registry", () => {
       sync: "always",
       hotkey: undefined,
     });
-    // Pieces askew on their stacks: none by default, in 3D only
+    // Pieces askew on their stacks: half by default, in 3D only
     expect(result.stacking).toEqual({
       label: "Disorder",
       control: "slider",
@@ -314,7 +314,7 @@ test.describe("settings registry", () => {
         "messy",
         "stacking",
       ],
-      default: 0,
+      default: 0.5,
       disabled: [true, true, false],
       hint: "settings.requires3D",
       sync: "always",

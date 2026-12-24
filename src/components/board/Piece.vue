@@ -9,7 +9,7 @@
       '--y': y,
       '--z': z,
       '--reserve-y': reserveY,
-      zIndex: board3D ? null : shownZIndex,
+      zIndex: shownZIndex,
     }"
   >
     <div
@@ -83,7 +83,11 @@ const MINI_DEPTH = 0.05;
 
 export default {
   name: "Piece",
-  props: ["id"],
+  props: {
+    id: String,
+    // Whether the board is tilted (Board's)
+    board3D: Boolean,
+  },
   data() {
     return {
       instantRadius: false,
@@ -162,9 +166,6 @@ export default {
       return (
         this.isSelected && this.piece.id === this.game.selected.pieces[0].id
       );
-    },
-    board3D() {
-      return this.$store.state.ui.board3D;
     },
     // How the tilted views draw the pieces buried past the carry limit
     buried() {
@@ -471,8 +472,9 @@ export default {
       }
       return y + "%";
     },
-    // Depth in fifths of an em: the 3D board translates by it, and the 2D
-    // board stacks pieces in the same order by z-index
+    // Depth in fifths of an em: the 2.5D board translates by it, and the 2D
+    // board stacks pieces in the same order by z-index (as the 2.5D board
+    // does while they rise from one height, coming from 2D)
     z() {
       return this.depth / 5 + "em";
     },
@@ -712,6 +714,12 @@ export default {
   transform: translate(var(--x), var(--y));
   .board-space.board-3D & {
     transform: translate3d(var(--x), var(--y), var(--z));
+  }
+  // On its way to lying flat, from 2.5D (Board's flatten), its height eases
+  // down to a hair over the board: the pieces keep their order, and none is
+  // so near that it changes size as the perspective goes
+  .board-space.board-depth:not(.board-3D) & {
+    transform: translate3d(var(--x), var(--y), calc(0.2px + var(--z) * 0.01));
   }
   // (a reserve piece's share of the gap under the board: see reserveY)
   translate: 0 var(--reserve-y);
