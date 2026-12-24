@@ -243,7 +243,8 @@ const sameView = (a, b) =>
     a.scale === b.scale &&
     a.x === b.x &&
     a.y === b.y &&
-    (a.flat || 0) === (b.flat || 0));
+    (a.flat || 0) === (b.flat || 0) &&
+    (a.plain || 0) === (b.plain || 0));
 
 export default {
   name: "BoardScene",
@@ -1018,10 +1019,12 @@ export default {
         primary: this.$store.state.ui.theme.colors.primary,
       });
     },
-    // The last move's pieces, outlined in the theme's primary colour
+    // The last move's pieces, outlined in the theme's primary colour, fading
+    // as the squares' marks do
     giveOutlined(ids) {
       if (!this.scene || this.lost || !ids) return;
       this.scene.setOutlined(ids, {
+        animate: this.animate && this.started,
         primary: this.$store.state.ui.theme.colors.primary,
       });
     },
@@ -1244,6 +1247,7 @@ export default {
       const perspective = flatPerspective(this.perspective, flat);
       this.setDepth(flat, perspective);
       this.scene.setFlatness(flat);
+      this.scene.setPlain(view.plain || 0);
       const eased = place !== to;
       if (this.showing && container) {
         container.style.transformOrigin = transformOrigin(this.metrics);

@@ -537,6 +537,9 @@ export function lookTuning() {
     uSheenRoughness: { value: SHEEN_ROUGHNESS },
     uWood: { value: new Vector2(WOOD_SHADE, WOOD_CONTRAST_MAX) },
     uSky: { value: new Vector2(SKY_LIGHT, SKY_FOCUS) },
+    // How plain every material is drawn, from 0 (as it is) to 1 (matte
+    // paint, as the 2D and 2.5D boards': scene.js setPlain)
+    uMatPlain: { value: 0 },
   };
 }
 export function setLookTuning(

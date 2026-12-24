@@ -681,7 +681,8 @@ export function flipAt(from, to, plan, t) {
 // turntable: [azimuth, elevation], as camera.cssTransform takes it) part-way,
 // by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each number eased
 // along easeView, the azimuth the shorter way round, and how far it is from
-// the 3D view to the 2D board's (`flat`, 0 or absent to 1). Between a tilt and a
+// the 3D view to the 2D board's (`flat`, 0 or absent to 1) and how plain its
+// materials are (`plain`, likewise). Between a tilt and a
 // turntable, whose angles share no numbers, the angle is `to`'s at once and
 // only the size and place ease.
 export function viewAt(from, to, t) {
@@ -691,10 +692,12 @@ export function viewAt(from, to, t) {
   const e = easeView(t);
   const mix = (a, b) => a + (b - a) * e;
   const flat = mix(from.flat || 0, to.flat || 0);
+  const plain = mix(from.plain || 0, to.plain || 0);
   if (Boolean(from.turntable) !== Boolean(to.turntable)) {
     return {
       ...to,
       flat,
+      plain,
       scale: mix(from.scale, to.scale),
       x: mix(from.x, to.x),
       y: mix(from.y, to.y),
@@ -709,6 +712,7 @@ export function viewAt(from, to, t) {
     x: mix(from.x, to.x),
     y: mix(from.y, to.y),
     flat,
+    plain,
   };
   if (to.turntable) {
     const [a, elevation] = from.turntable;
@@ -1611,6 +1615,29 @@ const contact = (a, b) =>
     b[5] - a[4]
   );
 
+// Whether a footprint ([x, z, and its halves]) going straight from `a` to
+// `b` is over `box`, by more than TOUCH both ways, anywhere between them
+const crosses = (a, b, box) => {
+  let from = 0;
+  let to = 1;
+  for (const [axis, low, high] of [
+    [0, box[0], box[1]],
+    [1, box[4], box[5]],
+  ]) {
+    const half = Math.max(a[axis + 2], b[axis + 2]) - TOUCH;
+    const step = b[axis] - a[axis];
+    const enter = low - half - a[axis];
+    const leave = high + half - a[axis];
+    if (Math.abs(step) < 1e-12) {
+      if (enter >= 0 || leave <= 0) return false;
+      continue;
+    }
+    from = Math.max(from, Math.min(enter / step, leave / step));
+    to = Math.min(to, Math.max(enter / step, leave / step));
+  }
+  return from < to;
+};
+
 // A test hook: how many times a path has been sampled from end to end
 // (bansOf, slideSamples), since it was last set to 0
 export const planStats = { paths: 0 };
@@ -1742,6 +1769,7 @@ const bansOf = (
       meets,
       acrossX,
       acrossZ,
+      place: [x, z, hx, hz],
     });
   }
   // Passing corner to corner, its footprint and a moving thing's may meet
@@ -1752,6 +1780,17 @@ const bansOf = (
     const corners = steps.map(({ meets }) => [...meets]);
     for (let j = 0; j + 1 < steps.length; j++) {
       const [a, b] = [steps[j], steps[j + 1]];
+      // (what stands still, only where its way between them crosses it)
+      for (let i = 0; i < near.length; i++) {
+        if (
+          !a.meets[i] &&
+          !b.meets[i] &&
+          crosses(a.place, b.place, near[i].box)
+        ) {
+          corners[j][i] = true;
+          corners[j + 1][i] = true;
+        }
+      }
       for (let i = near.length; i < count; i++) {
         if (
           !a.meets[i] &&

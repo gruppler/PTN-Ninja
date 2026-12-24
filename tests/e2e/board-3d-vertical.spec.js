@@ -5751,6 +5751,47 @@ test("pieces are drawn in front of the header in vertical layout", async ({
   expect((await over(piles)).filter((p) => p.over)).toEqual([]);
 });
 
+// How light the board is (its luminance, 0 to 255) where the shadow of the
+// upper part of `stack` falls on it, and on the stack's other side
+const shadowLevels = (page, stack) =>
+  page.evaluate(async (stack) => {
+    const { camera, lights, dimensions } = await window.app.$scene3d();
+    const { Board, BoardScene } = window.__vm;
+    const group = lights.createLights(Board.sceneLayout);
+    const key = group.children.find((light) => light.isSpotLight).position;
+    const L = [key.x, key.y, key.z];
+    lights.disposeLights(group);
+    const low = stack[0];
+    const top = stack[stack.length - 1];
+    const base = low.y;
+    const height = top.y + dimensions.PIECE_HEIGHT[top.kind] - 0.4;
+    // Where the lamp's light past the stack's upper part, 0.4 under its
+    // top, meets the lifted board; and on the other side, clear of the
+    // soft shade round the stack's own foot
+    const k = (L[1] - base) / (L[1] - height);
+    const S = [L[0] + (low.x - L[0]) * k, base, L[2] + (low.z - L[2]) * k];
+    const away = 0.8 / Math.hypot(low.x - S[0], low.z - S[2]);
+    const R = [
+      low.x + (low.x - S[0]) * away,
+      base,
+      low.z + (low.z - S[2]) * away,
+    ];
+    const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const read = (p) =>
+      luminance(
+        BoardScene.scene.readPixel(...camera.project(BoardScene.camera, p))
+      );
+    return { shadow: read(S), open: read(R), S, R };
+  }, stack);
+// b2's pieces, the lowest first
+const stackOnB2 = (page) =>
+  page.evaluate(() =>
+    window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.filter((p) => p.square === "b2")
+      .sort((a, b) => a.y - b.y)
+  );
+
 // While the board turns, lifted over the reserve, the key lamp's shadow
 // camera reaches as much higher: a 10-flat stack on the lifted board, which
 // would rise past its ceiling on 4x4 in this layout, casts its whole
@@ -5761,25 +5802,19 @@ test("a tall stack keeps its shadow while the board turns", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  // b2: ten flats
-  await loadPTN(page, '[Size "4"]\n[TPS "x4/x4/x,1212121212,x2/x4 1 10"]');
+  // b2: 14 flats, whose top is under the lamps' usual reach at rest and
+  // over it as the turn lifts them (ten stay under it all through)
+  await loadPTN(page, '[Size "4"]\n[TPS "x4/x4/x,12121212121212,x2/x4 1 14"]');
   await enter3D(page);
   await setView(page, "tilt", [0, 0.65]);
   await atRest(page);
-  const stackOf = () =>
-    page.evaluate(() =>
-      window.__vm.BoardScene.scene
-        .snapshot()
-        .pieces.filter((p) => p.square === "b2")
-        .sort((a, b) => a.y - b.y)
-    );
   try {
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.02));
     await setUI(page, "boardTransform", [1, 0]);
     // Held still near the top of its lift, 1.125 over the reserve's piles
     // of four flats (1.875 over its piles of eight, in one row)
     await expect
-      .poll(async () => (await stackOf())[0].y, {
+      .poll(async () => (await stackOnB2(page))[0].y, {
         timeout: 60000,
         intervals: [20],
       })
@@ -5790,30 +5825,8 @@ test("a tall stack keeps its shadow while the board turns", async ({
         () => window.__vm.BoardScene.scene.stats().shadowRaise
       )
     ).toBeGreaterThan(1);
-    const stack = await stackOf();
-    const levels = await page.evaluate(async (stack) => {
-      const { camera, lights, dimensions } = await window.app.$scene3d();
-      const { Board, BoardScene } = window.__vm;
-      const group = lights.createLights(Board.sceneLayout);
-      const key = group.children.find((light) => light.isSpotLight).position;
-      const L = [key.x, key.y, key.z];
-      lights.disposeLights(group);
-      const low = stack[0];
-      const top = stack[stack.length - 1];
-      const base = low.y;
-      const height = top.y + dimensions.PIECE_HEIGHT[top.kind] - 0.4;
-      // Where the lamp's light past the stack's upper part, 0.4 under its
-      // top, meets the lifted board; and as far on the other side
-      const k = (L[1] - base) / (L[1] - height);
-      const S = [L[0] + (low.x - L[0]) * k, base, L[2] + (low.z - L[2]) * k];
-      const R = [2 * low.x - S[0], base, 2 * low.z - S[2]];
-      const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const read = (p) =>
-        luminance(
-          BoardScene.scene.readPixel(...camera.project(BoardScene.camera, p))
-        );
-      return { shadow: read(S), open: read(R), S, R };
-    }, stack);
+    const stack = await stackOnB2(page);
+    const levels = await shadowLevels(page, stack);
     expect(levels.open - levels.shadow, JSON.stringify(levels)).toBeGreaterThan(
       10
     );
@@ -5829,6 +5842,43 @@ test("a tall stack keeps its shadow while the board turns", async ({
   expect(
     await page.evaluate(() => window.__vm.BoardScene.scene.stats().shadowRaise)
   ).toBe(0);
+  await setUI(page, "boardTransform", [0, 0]);
+  await atRest(page);
+});
+
+// Twenty flats stand over the lamps' usual reach at rest too, on 4x4: the
+// reach follows the tallest stack, at rest and as the board turns
+test("a stack over the lamps' usual reach keeps its shadow", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stack = "12".repeat(10);
+  await loadPTN(page, `[Size "4"]\n[TPS "x4/x4/x,${stack},x2/x4 1 20"]`);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0.65]);
+  await atRest(page);
+  const darker = async (label) => {
+    const levels = await shadowLevels(page, await stackOnB2(page));
+    expect(
+      levels.open - levels.shadow,
+      `${label}: ${JSON.stringify(levels)}`
+    ).toBeGreaterThan(10);
+  };
+  await darker("at rest");
+  try {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.02));
+    await setUI(page, "boardTransform", [1, 0]);
+    await expect
+      .poll(async () => (await stackOnB2(page))[0].y, {
+        timeout: 60000,
+        intervals: [20],
+      })
+      .toBeGreaterThan(1);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0));
+    await darker("turning");
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
   await setUI(page, "boardTransform", [0, 0]);
   await atRest(page);
 });

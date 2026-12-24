@@ -502,6 +502,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   // The sky light's radiance and how tight its lobe is (SKY_LIGHT,
   // SKY_FOCUS)
   uniform vec2 uSky;
+  // How plain every material is drawn, from 0 (as it is) to 1 (matte paint)
+  uniform float uMatPlain;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -1309,6 +1311,15 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     texFade *= MAT_TEX_WEIGHT;
   #endif
   int texKind = int(matA.x + 0.5);
+  // (on its way to or from the 2D or 2.5D board, which has no materials: the
+  // pattern and relief gone, no metal, sheen or clearcoat, and matte; glass
+  // stays clear, without its frost)
+  texFade *= 1.0 - uMatPlain;
+  matB = mix(
+    matB,
+    vec4(texKind == 4 ? ${glslFloat(GLASS_ROUGHNESS)} : 1.0, 0.0, 0.0, 0.0),
+    uMatPlain
+  );
   // (wood's Contrast v to its colour variation and its light and dark:
   // woodAmounts)
   if (texKind == 2) {

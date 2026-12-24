@@ -967,9 +967,9 @@ export function shadowCeilings(layout, rig = "soft", raise = 0) {
 
 // Raises the key lamp's shadow camera's ceiling (shadowCeilings's key) by
 // `raise` squares, and the fill lamps' with it (nearFor), or brings them
-// back with 0: while the board turns or flips lifted, so that a tall stack
-// on it stays in every lamp's shadow camera. Their depth ranges are then a
-// little deeper, only for so long.
+// back with 0: while the board turns or flips lifted, or a stack stands over
+// it, so that the stack stays in every lamp's shadow camera. Their depth
+// ranges are then a little deeper, only for so long.
 export function raiseKeyShadow(group, layout, raise = 0) {
   if ((group.userData.raise || 0) === raise) {
     return false;

@@ -54,7 +54,7 @@
       ref="scene"
       @ready="sceneReady"
       @settled="sceneRehover"
-      @view-eased="sceneLeaving = false"
+      @view-eased="sceneLeft"
       @layout-eased="sceneLabelsEasing = false"
       @targets="sceneRehover"
       @lost="sceneLost"
@@ -585,6 +585,11 @@ export default {
       // on until it has lain down (sceneLeaving), and 3D is left then
       sceneFlat: false,
       sceneLeaving: false,
+      // Between 2.5D and 3D the scene's materials, pool of light and disorder
+      // fade: going in, it is to be plain until it shows (scenePlain); coming
+      // out, it shows on until it is plain again (sceneFading)
+      scenePlain: false,
+      sceneFading: false,
       // The 3D board's zoom, as shown; ui.board3DZoom is it as saved. While
       // a pinch or the wheel zooms, it is ahead of the saved one.
       zoom: clampZoom(this.$store.state.ui.board3DZoom),
@@ -850,9 +855,11 @@ export default {
     storeView() {
       return this.$store.getters["ui/boardView"];
     },
-    // The view the board is in: 3D still while the scene lies down for 2D
+    // The view the board is in: 3D still while the scene lies down for 2D, or
+    // fades for 2.5D
     boardView() {
-      return this.sceneLeaving && this.storeView === "2d"
+      return (this.sceneLeaving && this.storeView === "2d") ||
+        (this.sceneFading && this.storeView === "2.5d")
         ? "3d"
         : this.storeView;
     },
@@ -965,7 +972,15 @@ export default {
     // the panel as tall (ownGapFrame), each player's pieces in a line of
     // their own (Piece.vue; the store's ui/fullLayout)
     fullLayout() {
-      return this.$store.getters["ui/fullLayout"];
+      // (as the view the board is in has it, while the scene fades for 2.5D)
+      return (
+        this.$store.getters["ui/fullLayout"] &&
+        !(
+          this.sceneFading &&
+          this.boardView === "3d" &&
+          this.$store.state.ui.verticalLayoutStyle !== "full"
+        )
+      );
     },
     // Which layout the board has (fullLayout), and in which view: a change
     // of it between 2D and 2.5D eases as a change of the style does
@@ -1314,16 +1329,21 @@ export default {
           x: 0,
           y: 0,
           flat: 1,
+          plain: 1,
         };
       }
+      // (as plain as the 2.5D board)
+      const plain = this.scenePlain || this.sceneFading ? 1 : 0;
       if (this.sceneTurntable) {
         return {
+          plain,
           rotation: [0, 0],
           turntable: [this.sceneTurntable[0], this.sceneTurntable[1]],
           ...this.sceneView,
         };
       }
       return {
+        plain,
         rotation: [this.boardRotation[0], this.boardRotation[1]],
         ...this.sceneView,
       };
@@ -3289,8 +3309,14 @@ export default {
     // The scene isn't coming, or is gone: the 2.5D board, waiting flat for
     // it, tilts; and 3D is left at once if it was being left
     riseWithoutScene() {
-      this.sceneLeaving = false;
+      this.sceneLeft();
       this.sceneFlat = false;
+      this.scenePlain = false;
+    },
+    // The scene has come to rest: 3D is left, if it was being left
+    sceneLeft() {
+      this.sceneLeaving = false;
+      this.sceneFading = false;
     },
     sceneLost() {
       this.sceneState = "lost";
@@ -3354,7 +3380,7 @@ export default {
       }
     },
     rotateBoard(event) {
-      if (!this.board3D || this.sceneLeaving) {
+      if (!this.board3D || this.sceneLeaving || this.sceneFading) {
         return;
       }
       this.viewInput();
@@ -4497,19 +4523,26 @@ export default {
         eases &&
         !this.sceneLeaving &&
         this.sceneState !== "failed";
+      this.scenePlain =
+        view === "3d" &&
+        was === "2.5d" &&
+        eases &&
+        !this.sceneFading &&
+        this.sceneState !== "failed";
       // (nor while the scene stands still for its programs, which can take
       // seconds: 3D is left at once then)
-      this.sceneLeaving =
-        view === "2d" &&
-        was === "3d" &&
+      const shows =
+        (was === "3d" || this.sceneLeaving || this.sceneFading) &&
         eases &&
         this.sceneState === "ready" &&
         !(this.$refs.scene && this.$refs.scene.waiting());
-      if (this.sceneLeaving) {
-        // (it may lie flat already)
+      this.sceneLeaving = view === "2d" && shows;
+      this.sceneFading = view === "2.5d" && shows;
+      if (this.sceneLeaving || this.sceneFading) {
+        // (it may lie flat already, or be plain)
         this.$nextTick(() => {
           if (!this.$refs.scene || !this.$refs.scene.viewEasing()) {
-            this.sceneLeaving = false;
+            this.sceneLeft();
           }
         });
       }
@@ -5031,6 +5064,8 @@ export default {
           this.sceneSwitching = false;
           // (drawn flat, where the 2D board lay: up from there)
           this.sceneFlat = false;
+          // (or plain, as the 2.5D board was)
+          this.scenePlain = false;
           this.$nextTick(() => {
             this.settleGap();
             this.releaseDepth();

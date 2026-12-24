@@ -6404,15 +6404,21 @@ test.describe("with WebGL", () => {
       });
     });
     const before = await stats();
-    // Out to 2.5D and back, while the scene is kept
-    await page.evaluate(async () => {
-      const r = window.app.$settingsRegistry;
-      const choose = (value) =>
-        r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
-      await choose("2.5d");
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      await choose("3d");
-    });
+    // Out to 2.5D and back, while the scene is kept (once 3D is left: the
+    // scene shows on while its materials fade)
+    const choose = (value) =>
+      page.evaluate((value) => {
+        const r = window.app.$settingsRegistry;
+        return r.setValue(
+          window.app.$store.dispatch,
+          r.byId("ui:board3D"),
+          value
+        );
+      }, value);
+    await choose("2.5d");
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    const left = await stats();
+    await choose("3d");
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await sceneAtRest(page);
     const after = await stats();
@@ -6423,11 +6429,14 @@ test.describe("with WebGL", () => {
     });
     // Nothing drawn into the hidden canvas before the first frame
     expect(
-      (await page.evaluate(() => window.__readyFrames)) - before.frames
+      (await page.evaluate(() => window.__readyFrames)) - left.frames
     ).toBe(1);
     // The view may ease into 3D's, frame by frame, but the shadows are
     // drawn once
-    expect(after.shadowFrames - before.shadowFrames).toBe(1);
+    expect(after.shadowFrames - left.shadowFrames).toBe(1);
+    // Nor with each frame of the fade out, no piece being askew
+    expect(left.frames - before.frames).toBeGreaterThan(2);
+    expect(left.shadowFrames - before.shadowFrames).toBeLessThanOrEqual(1);
   });
 
   test("Buried Piece Opacity draws one frame and no shadows", async ({
