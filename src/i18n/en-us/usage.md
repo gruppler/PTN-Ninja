@@ -741,10 +741,10 @@ They work differently, so each has its strengths:
 - **syntaks (cloud)**
   - the same engine, on a server run by chef
   - needs an internet connection, and sends the positions you analyze to that server
-  - analyzes up to 10 positions at once, so a whole game takes seconds and leaves this device free
+  - analyzes up to 64 positions at once, so a whole game takes seconds and leaves this device free
   - searches about a million nodes per position and suggests one move, with no limits to set
   - 6x6 only, with komi from -3.5 to 3.5
-  - doesn't support interactive analysis or the Double Black Stack opening
+  - doesn't support interactive analysis
 - [Tinuë Solver (wasm)](https://github.com/gruppler/syntaks/tree/tinue-solver)
   - runs on this device
   - built into PTN Ninja

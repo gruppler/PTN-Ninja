@@ -3,14 +3,18 @@ import { normalizeTerminalScoreText } from "./tei";
 import { HTTPError, fetchErrorKind } from "../utils/fetchError";
 import { i18n } from "../boot/i18n";
 import store from "../store";
+import { isString } from "lodash";
 
 // chef's analysis API: each request searches one position with syntaks, to
 // about a million nodes, and answers with its best line. It's meant to be sent
 // a game's positions several at a time.
 const url = "https://tak-analysis.jonathanhallstrom.workers.dev";
 
-// How long to wait for an answer, which usually takes 1 to 2 seconds
-const TIMEOUT = 3e4;
+// How many positions to send together. 64 covers most games in one batch.
+const CONCURRENCY = 64;
+// How long to wait for an answer. One position usually takes 1 to 2 seconds;
+// the last of a full batch, about 10.
+const TIMEOUT = 6e4;
 // How long to wait before asking again after each failure that may pass
 const RETRY_DELAYS = [1e3, 3e3];
 
@@ -32,7 +36,7 @@ export default class SyntaksCloud extends Bot {
       label: "analysis.engines.syntaks-cloud",
       description: "analysis.engines_description.syntaks-cloud",
       author: "Ciekce and chef",
-      concurrency: 10,
+      concurrency: CONCURRENCY,
       isInteractive: false,
       // 6x6 only, with any komi or half komi short of 4 either way
       sizeHalfKomis: {
@@ -96,7 +100,8 @@ export default class SyntaksCloud extends Bot {
         this.terminate();
         this.onError(
           error instanceof HTTPError && error.status === 400
-            ? i18n.t("error.enginePosition", { engine: this.label })
+            ? error.reason ||
+                i18n.t("error.enginePosition", { engine: this.label })
             : error
         );
       }
@@ -146,7 +151,13 @@ export default class SyntaksCloud extends Bot {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new HTTPError(response.status);
+        const error = new HTTPError(response.status);
+        // Why the server refused, where it says
+        const answer = await response.json().catch(() => null);
+        if (answer && isString(answer.error)) {
+          error.reason = answer.error;
+        }
+        throw error;
       }
       const data = await response.json();
       this.onReceive(data);

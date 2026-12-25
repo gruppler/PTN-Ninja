@@ -17,6 +17,19 @@ const PTN = `[Size "6"]
 7. e2 e3
 `;
 
+// 80 plies, so 81 positions: more than are sent at once
+const BATCH = 64;
+const LONG_PTN = `[Size "6"]
+[Komi "2"]
+[Opening "swap"]
+
+1. a6 f1
+${Array.from(
+  { length: 39 },
+  (_, i) => `${i + 2}. ${i % 2 ? "f2- a5+" : "f1+ a6-"}`
+).join("\n")}
+`;
+
 const answer = (over = {}) => ({
   score: { type: "cp", value: 120 },
   wdl: { win: 600, draw: 300, loss: 100 },
@@ -117,7 +130,6 @@ test("a game's positions are sent several at a time, each once", async ({
   expect(new Set(seen.bodies.map(({ tps }) => tps)).size).toBe(15);
   expect(seen.bodies.every(({ komi }) => komi === 2)).toBe(true);
   expect(seen.most).toBeGreaterThan(1);
-  expect(seen.most).toBeLessThanOrEqual(10);
   expect(Object.keys(positions).length).toBe(15);
 
   // Scores come from the player to move's view, and are kept from player 1's
@@ -133,6 +145,23 @@ test("a game's positions are sent several at a time, each once", async ({
     expect(result.ply).toBe("e5");
     expect(result.following).toBe(1);
   });
+});
+
+test("a long game's positions are sent 64 at a time", async ({ page }) => {
+  let fill = () => {};
+  const full = new Promise((then) => (fill = () => then(undefined)));
+  const seen = await serve(page, async (body, index) => {
+    // The first batch is held until all of it has been sent
+    if (index === BATCH - 1) fill();
+    await full;
+    return { json: answer() };
+  });
+  await open(page, LONG_PTN);
+  const { errors, positions } = await run(page, "analyzeGame");
+  expect(errors).toEqual([]);
+  expect(seen.most).toBe(BATCH);
+  expect(seen.bodies.length).toBe(81);
+  expect(Object.keys(positions).length).toBe(81);
 });
 
 test("a forced win is scored for the player who has it", async ({ page }) => {
@@ -170,12 +199,22 @@ test("a refused position stops the analysis with one error", async ({
   page,
 }) => {
   const seen = await serve(page, () => ({ status: 400 }));
-  await open(page);
+  await open(page, LONG_PTN);
   const { errors, running } = await run(page, "analyzeGame");
   expect(errors).toEqual(["syntaks (cloud) can't analyze this position."]);
   expect(running).toBe(false);
   // (not asked again, and no second batch)
-  expect(seen.bodies.length).toBeLessThanOrEqual(10);
+  expect(seen.bodies.length).toBeLessThanOrEqual(BATCH);
+});
+
+test("a refusal that says why is shown with its reason", async ({ page }) => {
+  await serve(page, () => ({
+    status: 400,
+    json: { error: "unsupported komi" },
+  }));
+  await open(page);
+  const { errors } = await run(page, "analyzeGame");
+  expect(errors).toEqual(["unsupported komi"]);
 });
 
 test("stopping the analysis stops its requests, with no error", async ({
@@ -187,9 +226,9 @@ test("stopping the analysis stops its requests, with no error", async ({
     await held;
     return { json: answer() };
   });
-  await open(page);
+  await open(page, LONG_PTN);
   const done = run(page, "analyzeGame");
-  await expect.poll(() => seen.bodies.length).toBe(10);
+  await expect.poll(() => seen.bodies.length).toBe(BATCH);
   await page.evaluate(() =>
     window.app.$store.getters["analysis/bot"].terminate()
   );
@@ -198,7 +237,7 @@ test("stopping the analysis stops its requests, with no error", async ({
   expect(errors).toEqual([]);
   expect(running).toBe(false);
   expect(positions).toEqual({});
-  expect(seen.bodies.length).toBe(10);
+  expect(seen.bodies.length).toBe(BATCH);
 });
 
 test("other board sizes are refused without asking the server", async ({
