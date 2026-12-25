@@ -15,6 +15,15 @@ module.exports = defineConfig({
     baseURL: process.env.BASE_URL || "http://localhost:8081",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
+    // Draw with the graphics card. By default the browser draws in software,
+    // which is too slow for some of the 3D board's tests on a busy computer.
+    ...(process.env.GPU
+      ? {
+          launchOptions: {
+            args: ["--use-angle=gl", "--ignore-gpu-blocklist"],
+          },
+        }
+      : {}),
   },
 
   projects: [

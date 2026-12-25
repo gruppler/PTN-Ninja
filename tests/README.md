@@ -31,6 +31,15 @@ yarn test:ui
 yarn test:headed
 ```
 
+### On the Graphics Card
+
+The test browser draws in software by default. The 3D board's tests can run out
+of time that way on a busy computer, so run them on the graphics card instead:
+
+```bash
+GPU=1 yarn test e2e/board-3d
+```
+
 ### From Tests Directory
 
 ```bash
