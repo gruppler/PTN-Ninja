@@ -256,6 +256,21 @@ For example:
 
 - Rotate the board right 90 degrees
 
+#### `SELECT_PIECE` (value: `<Object>: { type, alt }`)
+
+- Click a piece in the reserve of the player to move
+  - `type` (`<String>`): `"flat"` or `"cap"`
+  - `alt` (`<Boolean>`): Optional. `true` takes the flat up as a wall
+- As with a click, a piece already in hand is put back, or with `alt` turned between flat and wall. Send `CANCEL_MOVE` first to start from an empty hand.
+
+#### `SELECT_SQUARE` (value: `<Object>: { square, alt }`)
+
+- Click a square: place the piece in hand, pick up a stack, or drop from it
+  - `square` (`<String>`): Coordinate of the square (e.g. `"b3"`)
+  - `alt` (`<Boolean>`): Optional. `true` for a right-click
+- When this completes a move, the embed sends `INSERT_PLY` as it does for a move made at the board.
+- `SELECT_PIECE` and `SELECT_SQUARE` work even while `disableBoard` is `true`, so check first that the player may move.
+
 #### `SET_CURRENT_PTN` (value: `<String>`)
 
 - Replace the current game with the provided PTN
@@ -345,6 +360,10 @@ These messages are sent from PTN Ninja to its parent or opening window via `post
 - **`READY`** (value: `<Object>: { version, ui }`) — Sent once by an embed, after it has applied the settings in its URL and loaded its game. `version` is the PTN Ninja version, and `ui` has the embed's UI settings, plus `boardTransform` and `perspective`.
 - **`ERROR`** (value: `<Object>: { message }`) — Sent by an embed in place of `READY` when the game in its URL can't be loaded. `message` says why (e.g. `"Invalid ply"`).
 
+#### `HOVER_SQUARE` (value: `<String>|<Null>`)
+
+- Sent by an embed when the mouse moves onto a square (e.g. `"b3"`) or off it (`null`), including while the board is disabled. Moving from one square to the next may send `null` in between.
+
 #### `SELECTION` (value: `<Object>`)
 
 - Sent by an embed when the pieces in hand change: on picking up a stack or a reserve piece, on each drop, and on finishing or canceling the move. The value contains:
@@ -354,11 +373,11 @@ These messages are sent from PTN Ninja to its parent or opening window via `post
   - `dropped` (`<Array>`): The drop counts (`moveset` without its first number)
   - `piece` (`<String>|<Null>`): `"flat"`, `"wall"`, or `"cap"` while a piece from the reserve is held, otherwise `null`
 
-An action that changes the game or a setting is sent as a message of the same name when the person at the board causes it: `INSERT_PLY`, `UNDO`, `GO_TO_PLY`, `SET_UI` and so on. The host's own actions and URL parameters are not sent back to it unless [`echoHostCommands`](#echohostcommands-default-false) is `true`. `GAME_STATE`, `GAME_END`, `READY`, `ERROR`, `SELECTION`, `UNHANDLED_KEY` and the answers to `GET_THEME`, `GET_THEMES` and `GET_URL` are sent either way, as are the settings the app works out for itself (`SET_UI` with `boardSize` or `offline`).
+An action that changes the game or a setting is sent as a message of the same name when the person at the board causes it: `INSERT_PLY`, `UNDO`, `GO_TO_PLY`, `SET_UI` and so on. The host's own actions and URL parameters are not sent back to it unless [`echoHostCommands`](#echohostcommands-default-false) is `true`. `GAME_STATE`, `GAME_END`, `READY`, `ERROR`, `HOVER_SQUARE`, `SELECTION`, `UNHANDLED_KEY` and the answers to `GET_THEME`, `GET_THEMES` and `GET_URL` are sent either way, as are the settings the app works out for itself (`SET_UI` with `boardSize` or `offline`).
 
 #### `UNHANDLED_KEY` (value: `<Object>`)
 
-- Sent when a keyboard event occurs in embed mode that PTN Ninja does not handle. A key is considered unhandled when its corresponding feature is disabled via embed configuration (e.g. arrow keys when `disableNavigation` is `true`, since the navigation shortcut bindings are not active). Esc is also sent when no pieces are held, and Enter when no pieces are held and no square is hovered. The value contains the following key event properties:
+- Sent when a keyboard event occurs in embed mode that PTN Ninja does not handle. A key is considered unhandled when its corresponding feature is disabled via embed configuration (e.g. arrow keys when `disableNavigation` is `true`, since the navigation shortcut bindings are not active). Esc is also sent when no pieces are held, and Enter when no pieces are held and no square is hovered. The keys listed in [`hostKeys`](#hostkeys-default-none) are always sent. The value contains the following key event properties:
   - `key` (`<String>`): The key value (e.g. `"ArrowUp"`)
   - `code` (`<String>`): The physical key code (e.g. `"ArrowUp"`)
   - `keyCode` (`<Number>`): The numeric key code
@@ -366,6 +385,33 @@ An action that changes the game or a setting is sent as a message of the same na
   - `ctrlKey` (`<Boolean>`): Whether Ctrl was held
   - `altKey` (`<Boolean>`): Whether Alt was held
   - `metaKey` (`<Boolean>`): Whether Meta was held
+  - `repeat` (`<Boolean>`): Whether the key is being held down
+
+##### Example: hotkeys to place a piece
+
+With `hostKeys` set to `1,2,3`, a host can place a flat, wall or capstone on the hovered square, pick up the stack there, or take the piece in hand when no square is hovered:
+
+```js
+const PIECES = {
+  1: { type: "flat" },
+  2: { type: "flat", alt: true },
+  3: { type: "cap" },
+};
+
+function onHostKey({ key, repeat }) {
+  if (repeat || !PIECES[key] || !isMyTurn()) return;
+  // hovered: the latest HOVER_SQUARE. isEmpty: from the tps in GAME_STATE.
+  if (hovered && !isEmpty(hovered)) {
+    send("SELECT_SQUARE", { square: hovered });
+    return;
+  }
+  send("CANCEL_MOVE");
+  send("SELECT_PIECE", PIECES[key]);
+  if (hovered) {
+    send("SELECT_SQUARE", { square: hovered });
+  }
+}
+```
 
 ## URLs
 
@@ -455,6 +501,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 #### `highlightSquares` (default: `true`)
 
 - Highlight the squares of the last move
+
+#### `hostKeys` (default: none)
+
+- Keys the embed leaves to its host: PTN Ninja doesn't act on them, and sends each press as [`UNHANDLED_KEY`](#unhandled_key-value-object). Separate them with commas in a URL (`hostKeys=1,2,3`); `SET_UI` also takes an array (`["1", "2", "3"]`). Each is a key (`q`, in either case) or a key code (`KeyQ`, `Digit1`), which is the same on every keyboard layout. A key pressed with Ctrl, Alt or Meta, or while typing in a text field, isn't left to the host.
 
 #### `inlineBranches` (default: `true`)
 

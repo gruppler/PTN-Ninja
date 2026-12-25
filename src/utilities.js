@@ -70,6 +70,7 @@ const ALWAYS_SENT = new Set([
   "GAME_END",
   "READY",
   "ERROR",
+  "HOVER_SQUARE",
   "SELECTION",
   "UNHANDLED_KEY",
   "GET_THEME",
@@ -96,6 +97,18 @@ export function withoutEcho(fn) {
   }
   Promise.resolve(result).then(release, release);
   return result;
+}
+
+// Run fn (synchronous) with the host told what it did, even during one of the
+// host's own commands
+export function withEcho(fn) {
+  const suppression = echoSuppression;
+  echoSuppression = 0;
+  try {
+    return fn();
+  } finally {
+    echoSuppression = suppression;
+  }
 }
 
 export function postMessage(action, value) {

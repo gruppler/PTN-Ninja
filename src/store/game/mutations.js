@@ -1,6 +1,6 @@
 import Vue from "vue";
 import { cloneDeep, every, isEmpty, omit } from "lodash";
-import { postMessage } from "../../utilities";
+import { postMessage, withEcho } from "../../utilities";
 import Game from "../../Game";
 import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
@@ -1162,11 +1162,15 @@ export const INSERT_PLY_INTERACTIVE = (
   if (!isAlreadyDone && game.board.selected.moveset.length) {
     game.board.cancelMove();
   }
-  game.insertPly(
-    ply,
-    !!isAlreadyDone,
-    !!replaceCurrent,
-    normalizeAutoMark(takMark)
+  // A host may have made the move square by square (SELECT_SQUARE), and has
+  // yet to hear what ply it came to
+  withEcho(() =>
+    game.insertPly(
+      ply,
+      !!isAlreadyDone,
+      !!replaceCurrent,
+      normalizeAutoMark(takMark)
+    )
   );
 };
 

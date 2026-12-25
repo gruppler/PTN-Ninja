@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Embed hosts can add their own board hotkeys, with the new HOVER_SQUARE message and hostKeys option."
+    }
+  ]
+}

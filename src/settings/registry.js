@@ -913,6 +913,7 @@ export const UNLISTED = {
   "ui:gameTimer": "always",
   "ui:gifConfig": "always",
   "ui:highlighterColor": "always",
+  "ui:hostKeys": "never",
   "ui:inlineBranches": "always",
   "ui:isPortrait": "never",
   "ui:isSmallToggles": "layout",
