@@ -1,6 +1,6 @@
 <template>
   <div class="import-button">
-    <div class="import-button-row row no-wrap">
+    <div v-if="!boxOnly" class="import-button-row row no-wrap">
       <q-item class="col" @click="paste" :dark="dark" v-ripple clickable>
         <q-item-section v-if="icon" avatar>
           <q-icon :name="icon" />
@@ -37,6 +37,7 @@
           :placeholder="placeholder || $t('hint.pasteCode')"
           v-model="text"
           :dark="dark"
+          :rows="boxOnly ? 3 : undefined"
           filled
           square
         />
@@ -60,6 +61,9 @@ export default {
     // When set, a square button beside the row copies this text
     copyText: String,
     copyLabel: String,
+    // Only the box for pasting by hand: the button is elsewhere (a dialog's
+    // footer), and calls `paste`
+    boxOnly: Boolean,
     handler: { type: Function, required: true },
     // For a surface with its own dark or light background, such as the board
     // menu's accent color; otherwise the app's
@@ -81,6 +85,12 @@ export default {
         console.error(error);
       }
       if (text && (await this.run(text))) {
+        return;
+      }
+      // (pressed again with nothing new to try: the box put away)
+      if (this.boxOnly && this.showInput && (!text || text === this.text)) {
+        this.showInput = false;
+        this.text = "";
         return;
       }
       this.text = text || "";

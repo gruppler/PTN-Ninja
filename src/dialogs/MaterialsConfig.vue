@@ -109,22 +109,19 @@
         :checker="Boolean(theme.boardChecker)"
         :shaped="shaped"
         :low-quality="lowQuality"
-      >
-        <!-- Materials code pasted, under the parts: the set viewed
-             replaced, an edit like any other -->
-        <template v-slot:parts-foot>
-          <q-separator />
-          <ImportButton
-            data-material-import
-            :label="$t('Import')"
-            :placeholder="$t('hint.pasteMaterialsCode')"
-            :handler="importMaterials"
-          />
-        </template>
-      </MaterialEditor>
+      />
     </q-list>
 
     <template v-slot:footer>
+      <!-- Where code is pasted by hand, when Import can't take it from the
+           clipboard -->
+      <ImportButton
+        ref="import"
+        :placeholder="$t('hint.pasteMaterialsCode')"
+        :handler="importMaterials"
+        :dark="accentDark"
+        box-only
+      />
       <!-- Glass on a built-in theme: its colours kept only as a theme of
            your own. On the footer, the accent colour: its hint and its
            Name light or dark by the accent's darkness, not the ui's (which
@@ -192,13 +189,28 @@
             </q-list>
           </q-menu>
         </q-btn>
-        <!-- The set viewed, as shown, as code -->
+        <!-- The set viewed, as shown, as code; and code in its place, an
+             edit like any other -->
         <q-btn
           data-materials-code
           @click="share"
-          :label="$t(canShare ? 'Share' : 'Copy')"
+          :icon="canShare ? 'share' : 'copy'"
+          :aria-label="$t(canShare ? 'Share' : 'Copy')"
+          dense
           flat
-        />
+        >
+          <hint>{{ $t(canShare ? "Share" : "Copy") }}</hint>
+        </q-btn>
+        <q-btn
+          data-material-import
+          @click="$refs.import.paste()"
+          icon="clipboard"
+          :aria-label="$t('Import')"
+          dense
+          flat
+        >
+          <hint>{{ $t("Import") }}</hint>
+        </q-btn>
         <div class="col-grow" />
         <!-- Editing the theme (its materials, or Glass's colours): any close
              but Save takes this editor's changes back, as the theme

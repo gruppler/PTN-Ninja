@@ -45,8 +45,11 @@ export default {
       isMoving: false,
       // Moved by moveTo, on its way there
       isGliding: false,
-      // Where it was up and down before it was maximized, to go back to
+      // Where it was before it was maximized, to go back to
+      restoreX: 0,
       restoreY: 0,
+      // Moved from side to side since it was maximized
+      movedMaximized: false,
     };
   },
   computed: {
@@ -66,16 +69,24 @@ export default {
   watch: {
     // Maximized or restored, it stays where it was from side to side: both
     // are centered, so the same offset keeps its middle in the same place.
-    // Maximized, it's at the top; restored, back where it was up and down.
+    // Maximized, it's at the top; restored, back where it was. (Wider, it
+    // may have been shifted to stay on screen: that isn't kept, only a
+    // place the user moved it to while it was maximized.)
     // Wider or narrower, it's then kept on screen (keepOnScreen, as it
     // changes size).
     maximized(maximized) {
       const { x, y } = this.moveOffset;
       if (maximized) {
+        this.restoreX = x;
         this.restoreY = y;
+        this.movedMaximized = false;
         this.moveOffset = { x, y: 0 };
       } else {
-        this.moveOffset = { x, y: this.restoreY };
+        this.moveOffset = {
+          x: this.movedMaximized ? x : this.restoreX,
+          y: this.restoreY,
+        };
+        this.restoreX = 0;
         this.restoreY = 0;
       }
       // Kept on screen at its new size, not on the way to it: restored, it
@@ -110,10 +121,12 @@ export default {
           this.isGliding = false;
         }, GLIDE_MS + 50);
       }
+      this.movedMaximized = this.maximized;
       this.moveOffset = { x: offset.x, y: offset.y };
     },
     resetMove() {
       this.moveOffset = { x: 0, y: 0 };
+      this.restoreX = 0;
       this.restoreY = 0;
     },
     watchSize() {
@@ -203,6 +216,7 @@ export default {
           }
           dragging = true;
           this.isMoving = true;
+          this.movedMaximized = this.maximized;
           handle.setPointerCapture(event.pointerId);
         }
         moveEvent.preventDefault();

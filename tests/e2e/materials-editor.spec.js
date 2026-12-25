@@ -3061,6 +3061,7 @@ test("the 3D section shows the rows", async ({ page }) => {
   expect(ids).toEqual([
     "ui:board3D",
     "ui:board3DRotation",
+    "ui:board3DGrabFarSide",
     "ui:board3DZoom",
     "ui:perspective",
     "ui:board3DBuried",
@@ -4591,8 +4592,7 @@ test("a border part shown when its border goes None gives way to its piece's", a
 // included), alone, as a theme's materials export; Import replaces the set
 // viewed, repaired as any import is, an edit like any other
 const copyButton = (page) => dialog(page).locator("[data-materials-code]");
-const importItem = (page) =>
-  dialog(page).locator(".import-button .q-item").first();
+const importItem = (page) => dialog(page).locator("[data-material-import]");
 const importError = (page) =>
   dialog(page).locator(
     ".import-button .text-negative, .import-button .q-field__messages"
@@ -4645,7 +4645,10 @@ test("Copy gives the set viewed, which Import in a fresh page puts back exactly"
     await openMaterials(page);
     await stubClipboard(page, "");
     expect(await targetShown(page)).toBe("theme");
-    await expect(copyButton(page)).toHaveText(/^(Copy|Share)$/i);
+    await expect(copyButton(page)).toHaveAttribute(
+      "aria-label",
+      /^(Copy|Share)$/
+    );
     // As saved, then with an unsaved edit: as shown, written out minimized
     // (task 47)
     expect(await copied(page)).toEqual(minimizeMaterialSet(STONE_SET));
@@ -4809,8 +4812,8 @@ test("Import into This Theme's waits for Save; into My Materials it is kept at o
 });
 
 // The footer in one row at 360px wide, once the dialog has finished opening:
-// Reset, Copy, Cancel and Save on a theme of your own; Reset, Copy and
-// Cancel under the name bar on a built-in one
+// Reset, Copy, Import, Cancel and Save on a theme of your own; Reset, Copy,
+// Import and Cancel under the name bar on a built-in one
 test("the footer fits at 360px wide", async ({ page }) => {
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 740 });
@@ -4821,10 +4824,10 @@ test("the footer fits at 360px wide", async ({ page }) => {
       const buttons = [...row.querySelectorAll(".q-btn")].map((button) => {
         const b = button.getBoundingClientRect();
         return {
-          label: button.innerText.trim(),
+          label: button.innerText.trim() || button.getAttribute("aria-label"),
           left: b.left,
           right: b.right,
-          top: b.top,
+          middle: (b.top + b.bottom) / 2,
         };
       });
       return {
@@ -4833,7 +4836,9 @@ test("the footer fits at 360px wide", async ({ page }) => {
         inside: buttons.every(
           (b) => b.left >= box.left - 0.5 && b.right <= box.right + 0.5
         ),
-        oneRow: new Set(buttons.map((b) => Math.round(b.top))).size === 1,
+        oneRow: buttons.every(
+          (b) => Math.abs(b.middle - buttons[0].middle) < 1
+        ),
         apart: buttons.every(
           (b, i) => i === 0 || b.left >= buttons[i - 1].right - 0.5
         ),
@@ -4843,8 +4848,8 @@ test("the footer fits at 360px wide", async ({ page }) => {
   const sharing = await store(page, "state.ui.nativeSharing");
   try {
     await saveCopy(page, "classic", {}, { materials: WOOD });
-    // (task 39 fix 2) With native sharing, as on a phone, the button reads
-    // Share, a letter wider
+    // (task 39 fix 2) With native sharing, as on a phone, the button is
+    // Share
     for (const share of [false, true]) {
       await setUI(page, "nativeSharing", share);
       await openMaterials(page);
@@ -4857,6 +4862,7 @@ test("the footer fits at 360px wide", async ({ page }) => {
         labels: [
           /^Reset/i,
           share ? /^Share$/i : /^Copy$/i,
+          /^Import$/i,
           /^Cancel$/i,
           /^Save$/i,
         ].map((label) => expect.stringMatching(label)),
@@ -4879,7 +4885,7 @@ test("the footer fits at 360px wide", async ({ page }) => {
     ).toHaveCount(0);
     expect(await fits("a built-in theme")).toEqual({
       what: "a built-in theme",
-      labels: [/^Reset/i, /^Copy$/i, /^Cancel$/i].map((label) =>
+      labels: [/^Reset/i, /^Copy$/i, /^Import$/i, /^Cancel$/i].map((label) =>
         expect.stringMatching(label)
       ),
       inside: true,

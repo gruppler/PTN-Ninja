@@ -312,7 +312,6 @@ export default {
   "Remove Engine": "Remove Engine",
   "Remove All Notes": "Remove All Notes",
   "Remove Current Positions Notes": "Remove Current Position's Notes",
-  "Remove Materials": "Remove Materials",
   Removed: "Removed",
   Rename: "Rename",
   Replace: "Replace",
@@ -441,7 +440,6 @@ export default {
   Unreleased: "Unreleased",
   Update: "Update",
   Usage: "Usage",
-  "Use My Materials": "Use My Materials",
   "Verify Email Address": "Verify Email Address",
   Version: "Version",
   "Version {version}": "Version {version}",
@@ -805,6 +803,7 @@ export default {
     sectionHarmony:
       "Overrides the theme's harmony for this section's automatic colors",
     spectate: "Share this with other spectators",
+    themeNameChanged: "Save makes a new theme. Rename changes this one's name.",
     tpsEditMode: "Edit in TPS Mode",
     url: "Share this with your opponent and spectators",
   },

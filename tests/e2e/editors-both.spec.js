@@ -1429,43 +1429,6 @@ for (const first of ["theme", "materials"]) {
   });
 }
 
-test("Use My Materials and Remove Materials", async ({ page }) => {
-  const mine = normalizeMaterialSet({
-    players: { 1: { flat: { texture: "metal" } } },
-  });
-  await setUI(page, "board3DMaterials", mine);
-  await ownTheme(page);
-  await go(page, "/theme");
-  await expect(themeCard(page)).toBeVisible();
-  const use = themeCard(page).locator("[data-theme-use-materials]");
-  const remove = themeCard(page).locator("[data-theme-remove-materials]");
-  await expect(remove).toHaveClass(/disabled/);
-  await use.click();
-  await expect
-    .poll(() => store(page, "state.ui.theme.materials"))
-    .toEqual(mine);
-  await expect(remove).not.toHaveClass(/disabled/);
-  await remove.click();
-  await expect
-    .poll(() => store(page, "'materials' in state.ui.theme"))
-    .toBe(false);
-  await expect(remove).toHaveClass(/disabled/);
-  await use.click();
-  await expect
-    .poll(() => store(page, "state.ui.theme.materials"))
-    .toEqual(mine);
-  // Not kept till saved: Cancel puts the theme back as saved
-  expect(
-    await store(
-      page,
-      'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
-    )
-  ).toBeUndefined();
-  await cancelTheme(page, "asks");
-  await expect(page.locator(".q-dialog")).toHaveCount(0);
-  expect(await store(page, "'materials' in state.ui.theme")).toBe(false);
-});
-
 // (final I1) Another theme chosen as the board's menu chooses it
 // (ui/SET_UI themeID) while an editor is open: closing the editor leaves it
 // chosen, and the editor's changes to it from then on are its own
@@ -1693,14 +1656,25 @@ const resetMenu = async (page) => {
   await expect(items.first()).toBeVisible();
   return items;
 };
+// (as its Import of a theme's code does)
+const themeMaterials = (page, materials) =>
+  page.evaluate(async (materials) => {
+    const { state, dispatch } = window.app.$store;
+    const theme = JSON.parse(JSON.stringify(state.ui.theme));
+    delete theme.materials;
+    await dispatch("themeEditor/PREVIEW", {
+      editor: "theme",
+      theme: materials ? { ...theme, materials } : theme,
+    });
+  }, materials);
 test("Reset to the Saved Materials puts back the theme's as saved", async ({
   page,
 }) => {
   await setUI(page, "board3DMaterials", METAL_SET);
   await ownTheme(page);
-  // Saved with none; Use My Materials in the Theme editor: none to put back
+  // Saved with none; some given in the Theme editor: none to put back
   await go(page, "/theme");
-  await themeCard(page).locator("[data-theme-use-materials]").click();
+  await themeMaterials(page, METAL_SET);
   await expect
     .poll(() => store(page, "state.ui.theme.materials"))
     .toEqual(METAL_SET);
@@ -1722,7 +1696,7 @@ test("Reset to the Saved Materials puts back the theme's as saved", async ({
   await cancelTheme(page, "asks");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
 
-  // Saved with wood; Remove Materials in the Theme editor: wood put back
+  // Saved with wood; taken away in the Theme editor: wood put back
   await page.evaluate(async (materials) => {
     const { state, dispatch } = window.app.$store;
     await dispatch("ui/SET_UI", [
@@ -1734,7 +1708,7 @@ test("Reset to the Saved Materials puts back the theme's as saved", async ({
     await dispatch("ui/SET_UI", ["themeID", "both-editors"]);
   }, WOOD_SET);
   await go(page, "/theme");
-  await themeCard(page).locator("[data-theme-remove-materials]").click();
+  await themeMaterials(page, undefined);
   await expect
     .poll(() => store(page, "'materials' in state.ui.theme"))
     .toBe(false);
@@ -2067,8 +2041,8 @@ test.describe("placement", () => {
     );
   });
 
-  // (merge-dev-3 review I2) The theme editor rests at the window's right
-  // edge and the materials editor at its middle: as the window is resized
+  // (merge-dev-3 review I2) Both editors rest at the window's middle: as
+  // the window is resized
   // the pair is placed again, side by side with the same gap, centred
   test("resizing the window with both shown keeps them side by side", async ({
     page,
@@ -2132,7 +2106,7 @@ test.describe("placement", () => {
   });
 
   // (merge-dev-3 re-review M9) The theme editor dragged to the window's
-  // left edge, and the window narrowed: it rests at the right edge, so
+  // left edge, and the window narrowed: it rests at the middle, so
   // where it is drawn is stale till the new place is; it stays at the left
   // edge, the other as far from it as it was
   test("narrowing the window leaves a pair dragged to its left edge there", async ({

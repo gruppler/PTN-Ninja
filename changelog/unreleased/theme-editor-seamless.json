@@ -1,9 +1,17 @@
 {
-  "bump": "patch",
+  "bump": "minor",
   "changes": [
     {
       "type": "changed",
-      "description": "The theme editor now sits beside the board, so you can see and play on the board while you edit, and it asks before discarding unsaved changes."
+      "description": "You can play on the board while the theme editor is open, and it asks before discarding unsaved changes."
+    },
+    {
+      "type": "added",
+      "description": "Rename a theme of your own in the theme editor."
+    },
+    {
+      "type": "changed",
+      "description": "The theme editor's Name and Import are always in reach, in its footer."
     },
     {
       "type": "fixed",

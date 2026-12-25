@@ -13,7 +13,7 @@ PTN Ninja is an editor and viewer for [Portable Tak Notation (PTN)](https://usta
 - **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn **UI Hints** on or off in **Settings** under General.
 - With a mouse or pen, move a dialog out of the way by **dragging** its header. It opens in the center again next time.
-- **Click** the maximize button, in most dialogs' headers, to fill the screen's height with it, or to restore it. Each dialog remembers your choice.
+- **Click** the maximize button, in most dialogs' headers, to fill the screen's height with it, or to restore it. Restored, it goes back to where you'd moved it. Each dialog remembers whether it's maximized.
 
 :::
 
@@ -545,10 +545,10 @@ The theme's materials, and the colors Glass changes, are kept as the theme edito
 - With the theme editor open too, each editor's Save keeps its own changes, and its Cancel takes back its own.
 - Your own materials are kept as you change them, however you close the editor.
 
-Share and import materials as code:
+Share and import materials as code, with the buttons at the bottom of the editor:
 
 - **Copy** (or **Share**) gives the set you're viewing, as it's shown, as code.
-- **Import**, at the foot of the list, puts pasted materials code (or the materials of pasted theme code) in its place. It's an edit like any other: on the theme's, it's kept with **Save**.
+- **Import**, beside it, puts pasted materials code (or the materials of pasted theme code) in its place. It's an edit like any other: on the theme's, it's kept with **Save**.
 
 #### Reset
 
@@ -1100,7 +1100,10 @@ Pick one of the built-in themes, or make your own. The Theme Selector is in the 
 :::
 
 - Press <kbd>Shift</kbd><kbd>T</kbd> to open the theme editor.
-- **Share** (or **Copy**), in the theme editor, gives the theme as JSON text to share with others.
+- The list at the top of the theme editor chooses the theme to edit.
+- **Save** keeps your changes under the **Name** at the bottom. On a built-in theme, type a new name to save a theme of your own.
+- To rename a theme of your own, type its new name, then **click** **Rename**. Your other changes still wait for **Save**. Choosing **Save** instead makes a new theme with that name, and leaves the first as it was.
+- The **Share** (or **Copy**) button at the bottom gives the theme as JSON text to share with others. The **Import** button beside it loads a theme from JSON text on your clipboard into the editor, for you to **Save**.
 - **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::
@@ -1116,7 +1119,7 @@ With the Pieces section set to **Custom**, each player's piece colors are Road, 
 A theme of your own can carry 3D materials, which go with it in its code when you share it:
 
 - Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header).
-- In the theme editor, **Use My Materials** gives the theme a copy of yours, and **Remove Materials** takes them away.
+- To give the theme a copy of your own materials, choose **Reset to My Materials** from **Reset** there. To take the theme's away, choose **Reset to No Materials**.
 - **Show My Materials**, in Settings, decides which show. Glass is the theme's colors either way.
 
 ## Color Picker
@@ -1138,7 +1141,7 @@ A theme of your own can carry 3D materials, which go with it in its code when yo
 
 ## Automatic and Custom
 
-**Colors**, the theme editor's first section of colors, has the five that the rest follow. Each section after it (Interface, Pieces, Board, Rings and PTN) is **Automatic** or **Custom**, chosen by the buttons beside its name.
+**Colors**, the theme editor's first section, has the five that the rest follow. Each section after it (Interface, Pieces, Board, Rings and PTN) is **Automatic** or **Custom**, chosen by the buttons beside its name.
 
 :::
 

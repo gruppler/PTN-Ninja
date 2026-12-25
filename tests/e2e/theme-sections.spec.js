@@ -263,15 +263,7 @@ test.describe("theme editor sections", () => {
     await openEditor(page);
     await expect(
       page.locator("#theme-contents [data-section-link]")
-    ).toHaveText([
-      "Theme",
-      "Colors",
-      "Interface",
-      "Pieces",
-      "Board",
-      "Rings",
-      "PTN",
-    ]);
+    ).toHaveText(["Colors", "Interface", "Pieces", "Board", "Rings", "PTN"]);
     await expect(page.locator(".theme-config")).not.toContainText(
       "Manual Mode"
     );

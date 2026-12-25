@@ -196,8 +196,7 @@ export default {
       const card = this.$refs.content;
       const inner = card && card.parentElement;
       if (inner) {
-        // (from where it rests unmoved: the window's middle, or, the theme
-        // editor's, against its right edge)
+        // (from where it rests unmoved)
         const homeX =
           card.offsetLeft + card.offsetWidth / 2 - inner.clientWidth / 2;
         const homeY =
