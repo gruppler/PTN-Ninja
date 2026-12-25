@@ -4,13 +4,19 @@ import Game from "../../Game";
 import { pliesEqual } from "../../Game/PTN/Ply";
 import Tag from "../../Game/PTN/Tag";
 import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
+import { playtakHosts } from "../../utils/playtakHosts";
 
-const PLAYTAK_WS_HOST = process.env.PLAYTAK_BETA
-  ? "beta.playtak.com"
-  : "playtak.com";
-const PLAYTAK_API_HOST = process.env.PLAYTAK_BETA
-  ? "api.beta.playtak.com"
-  : "api.playtak.com";
+const {
+  ws: PLAYTAK_WS_HOST,
+  api: PLAYTAK_API_HOST,
+  sameGames,
+} = playtakHosts({
+  hostname: location.hostname,
+  beta: process.env.PLAYTAK_BETA,
+});
+
+// Whether the API has the games that are followed live
+export const PLAYTAK_API_HAS_LIVE_GAMES = sameGames;
 
 export const PLAYTAK_GAMES_URL = `https://${PLAYTAK_WS_HOST}/games`;
 

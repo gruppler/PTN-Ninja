@@ -27,6 +27,7 @@ import {
   isPlaytakGameMainlineEnded,
   isPlaytakFollowSessionActive,
   PLAYTAK_API_BASE_URL,
+  PLAYTAK_API_HAS_LIVE_GAMES,
   PLAYTAK_START_TIMEOUT_ERROR,
   resyncPlaytakGame,
   stopPlaytakOngoingGamesSession,
@@ -934,7 +935,10 @@ export const FOLLOW_PLAYTAK_GAME = async function (
         // have no way to recover the final values.
         let backfillGame = null;
         try {
-          const finalGame = await dispatch("FETCH_PLAYTAK_GAME", { id });
+          // (on staging the API's game with this ID may be another one)
+          const finalGame = PLAYTAK_API_HAS_LIVE_GAMES
+            ? await dispatch("FETCH_PLAYTAK_GAME", { id })
+            : null;
           if (finalGame && finalGame.ptn) {
             // Prefer merging the missed moves into the game as it stands,
             // so analysis and recorded clocks survive.
