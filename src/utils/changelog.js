@@ -54,8 +54,8 @@ export function getReleases() {
 }
 
 // The entries waiting in changelog/unreleased/, shown as one release at the top
-// of What's New. Bundled only when SHOW_UNRELEASED is set at build time (always
-// on the dev server, opt-in for preview builds): the build swaps
+// of What's New. Bundled only when SHOW_UNRELEASED is set at build time (on the
+// dev server and in debug builds, see quasar.conf.js): the build swaps
 // process.env.SHOW_UNRELEASED for a literal, so a release build sees
 // `if (false)` and webpack never adds the require.context or the files.
 const unreleasedState = Vue.observable({ entries: [] });

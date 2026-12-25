@@ -50,7 +50,9 @@ jobs:
           DOTENV: ${{ secrets.DOTENV }}
 
       - name: Build
-        run: yarn build
+        # Every site but the live one gets a debug build, which uses the PlayTak
+        # beta and lists the unreleased changes in What's New
+        run: yarn ${{ github.ref_name == 'main' && 'build' || 'build:dev' }}
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
