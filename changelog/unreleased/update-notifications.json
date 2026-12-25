@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Update notifications use the theme's colors, and no longer have a Changelog button."
+    }
+  ]
+}

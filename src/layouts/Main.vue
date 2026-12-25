@@ -1099,12 +1099,17 @@ export default {
       }
     },
     async checkForUpdates() {
+      // In the theme's colors, like the notification that an update is ready
+      const notifyResult = (message, icon) =>
+        this.notify({ message, icon, timeout: 5e3 });
+
       if (!navigator.serviceWorker) {
-        return this.notifyError("updateCheckUnsupported");
+        return notifyResult(this.$t("error.updateCheckUnsupported"), "error");
       }
 
       // Held open for the duration of the check; the outcome replaces it.
-      const dismissProgress = this.notifyHint("checkingForUpdates", {
+      const dismissProgress = this.notify({
+        message: this.$t("hint.checkingForUpdates"),
         icon: "update",
         timeout: 0,
       });
@@ -1112,7 +1117,7 @@ export default {
       try {
         const registration = await navigator.serviceWorker.getRegistration();
         if (!registration) {
-          return this.notifyError("updateCheckUnsupported");
+          return notifyResult(this.$t("error.updateCheckUnsupported"), "error");
         }
 
         await registration.update();
@@ -1121,11 +1126,11 @@ export default {
         // found; register-service-worker's updated() hook announces it, so
         // stay quiet here and only speak up when there's nothing new.
         if (!registration.installing && !registration.waiting) {
-          this.notifySuccess("upToDate");
+          notifyResult(this.$t("success.upToDate"), "success");
         }
       } catch (error) {
         console.error("Update check failed:", error);
-        this.notifyError("updateCheckFailed");
+        notifyResult(this.$t("error.updateCheckFailed"), "error");
       } finally {
         dismissProgress();
       }

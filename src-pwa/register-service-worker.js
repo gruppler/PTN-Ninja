@@ -1,7 +1,6 @@
 import { i18n } from "../src/boot/i18n";
 import { Platform } from "quasar";
 import { register } from "register-service-worker";
-import router from "../src/router";
 import store from "../src/store";
 import { notify } from "../src/utilities";
 
@@ -55,13 +54,7 @@ const registerServiceWorker = () =>
                 window.location.reload();
               },
             },
-            {
-              label: i18n.t("Changelog"),
-              color: "primary",
-              handler: () => {
-                router.push({ name: "changelog" });
-              },
-            },
+            { icon: "close" },
           ],
         });
       }
