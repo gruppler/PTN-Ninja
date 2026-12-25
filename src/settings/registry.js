@@ -921,6 +921,7 @@ export const UNLISTED = {
   "ui:komi": "always",
   "ui:lastAnnotationMode": "always",
   "ui:offline": "never",
+  "ui:offlineCache": "never",
   "ui:player": "always",
   "ui:player1": "always",
   "ui:player2": "always",

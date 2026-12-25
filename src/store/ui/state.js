@@ -14,6 +14,8 @@ import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
   offline: !navigator.onLine,
+  // Whether an embed saves the app for offline use (register-service-worker.js)
+  offlineCache: false,
   analysisSections: {
     dbMoves: true,
     dbGames: true,

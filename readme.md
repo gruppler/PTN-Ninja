@@ -530,6 +530,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 
 - Show note notifications
 
+#### `offlineCache` (default: `false`)
+
+- Save PTN Ninja in the browser (about 14 MB) so that the embed also opens without a connection. For a host page that works offline itself, such as a PWA. The embed must open online once first, and long enough to finish saving; after that it updates itself when online. Browsers keep a separate copy for each host site, so having PTN Ninja installed doesn't cover its embeds. Turning this off again doesn't remove a saved copy. Cloud engines, PlayTak and shortened links still need a connection.
+
 #### `playSpeed` (default: `60`)
 
 - Steps per minute to be used for playback
