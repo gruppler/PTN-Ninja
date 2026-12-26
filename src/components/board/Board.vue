@@ -306,6 +306,10 @@ const TURN_SENSITIVITY = 180;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const WHEEL_ZOOM = 0.002;
+// The most one wheel event zooms it, as an exponent: about 10%. A mouse
+// wheel's notch reaches it; a trackpad's pinch, sent as many small events,
+// stays under it and keeps its speed.
+const MAX_WHEEL_ZOOM = 0.1;
 // The longest a change of layout (Vertical Layout) is given to settle, in
 // ms: the scene's view jumps until the board's size has been measured, and
 // no longer than this
@@ -3696,7 +3700,11 @@ export default {
     wheelZoom(event) {
       this.viewInput();
       this.zooming = true;
-      this.setZoom(this.zoom * Math.exp(-wheelDeltaY(event) * WHEEL_ZOOM));
+      const change = -wheelDeltaY(event) * WHEEL_ZOOM;
+      this.setZoom(
+        this.zoom *
+          Math.exp(Math.max(-MAX_WHEEL_ZOOM, Math.min(MAX_WHEEL_ZOOM, change)))
+      );
       clearTimeout(this.wheelZoomTimer);
       this.wheelZoomTimer = setTimeout(() => {
         this.wheelZoomTimer = null;

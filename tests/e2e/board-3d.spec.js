@@ -7659,6 +7659,8 @@ test.describe("with WebGL", () => {
       .toBeGreaterThan(1.1);
     expect((await ui(page)).ply).toBe(before.ply);
     const zoomed = (await ui(page)).zoom;
+    // However far one event scrolls, it zooms by about 10%
+    expect(zoomed).toBeLessThan(1.15);
     await page.mouse.wheel(0, 300);
     await expect
       .poll(async () => (await ui(page)).ply, { timeout: 30000 })
