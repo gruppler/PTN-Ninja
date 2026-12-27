@@ -42,12 +42,13 @@
       class="hl highlighter"
       :style="{ backgroundColor: highlighterColor }"
     />
-    <div class="road" v-if="showRoadSegments">
-      <div v-if="es" class="s" />
-      <div v-if="ew" class="w" />
-      <div class="n" :class="{ en }" />
-      <div class="e" :class="{ ee }" />
-      <div class="center" />
+    <!-- (there with no road too, so that one fades in and out) -->
+    <div class="road" :class="{ alone: !showRoads }">
+      <div v-if="es" class="s" :style="roadStyle('S')" />
+      <div v-if="ew" class="w" :style="roadStyle('W')" />
+      <div class="n" :class="{ en }" :style="roadStyle('N')" />
+      <div class="e" :class="{ ee }" :style="roadStyle('E')" />
+      <div class="center" :style="roadStyle('center')" />
     </div>
     <div class="numbers" :style="{ color: numbersTextColor }">
       <span v-if="showAxisRow" class="axis-label axis-row">
@@ -408,8 +409,17 @@ export default {
     road() {
       return this.square.roads.length > 0;
     },
+    roadOrder() {
+      const order = this.road && this.$store.getters["game/roadOrder"];
+      return order ? order[this.coord] : null;
+    },
   },
   methods: {
+    // When a completed road's segment lights up (utils/roadOrder.js)
+    roadStyle(part) {
+      const order = this.roadOrder && this.roadOrder[part];
+      return order ? { "--road-order": order } : null;
+    },
     mouseover() {
       this.valid = hoverSquare(this, this.coord);
     },
@@ -429,6 +439,13 @@ export default {
 <style lang="scss">
 $transition-easing-road-in: cubic-bezier(1, 0, 0.5, 0);
 $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
+// A completed road lights up segment by segment as the last piece comes down
+// (utils/roadOrder.js, whose ROAD_SWEEP and ROAD_LIGHT these are): how far
+// into that piece's slide it looks landed, how long after the first segment
+// the last starts, and how long each takes
+$road-landing: $transition-duration * 0.9;
+$road-sweep: 0.3s;
+$road-light: 0.2s;
 
 .square {
   position: relative;
@@ -718,6 +735,10 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
       }
     }
   }
+  // With Road Connections off, a road leaves gently, all at once
+  .road.alone > div {
+    transition-timing-function: $transition-easing;
+  }
   &.connected .road .center,
   &.n .road .n,
   &.e .road .e,
@@ -734,6 +755,12 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   &.rs .road .s,
   &.rw .road .w {
     opacity: 0.8;
+    transition-delay: calc(
+      (#{$road-landing} + var(--road-order, 0) * #{$road-sweep}) /
+        var(--animation-speed, 1)
+    );
+    transition-duration: calc(#{$road-light} / var(--animation-speed, 1));
+    transition-timing-function: $transition-easing;
   }
   &.p1 .road > div {
     background-color: var(--q-color-player1road);

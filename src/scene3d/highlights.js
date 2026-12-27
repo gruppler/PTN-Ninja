@@ -33,6 +33,7 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
+import { ROAD_LIGHT, ROAD_SWEEP } from "../utils/roadOrder";
 import { parseHexRgba } from "../themes";
 import { INSET_LIFT } from "./dimensions";
 import { flatPlane, insetGeometry } from "./geometry";
@@ -424,7 +425,10 @@ export function createHighlights(parent) {
 // 0.5, 0), to a segment shown on a square showing its connections (Road
 // Connections on: 2D's .connected rules carry that curve); out,
 // cubic-bezier(0, 1, 0.5, 1), to none, or to a completed road's segment
-// shown with Road Connections off.
+// shown with Road Connections off. A completed road, though, lights up part
+// by part (utils/roadOrder.js) once the last piece is down, each over
+// ROAD_LIGHT on the board's easing, and one shown with Road Connections off
+// leaves on that easing, all at once, as Square.vue's do.
 export const ROAD_ORDER = 0.45;
 const PARTS = ["center", "n", "e", "s", "w"];
 const FILES = "abcdefghijklmnopqrstuvwxyz";
@@ -552,6 +556,13 @@ export function createRoads(parent) {
   let curve = [];
   let start = [];
   let drawn = [];
+  // Per segment, how long its fade takes; and, for one of a completed road
+  // yet to light up, how long after the road's own start (`roadAt`: `start`
+  // is none till then); and whether it was shown with no connections
+  let length = [];
+  let wait = [];
+  let alone = [];
+  let roadAt = null;
   // While the board flips: what each place showed before it, per segment,
   // and how far the roads have come from that (setPlaceFade)
   let placeFrom = null;
@@ -639,13 +650,28 @@ export function createRoads(parent) {
     mesh.visible = any;
   };
 
-  const advance = (now) => {
+  // `landing`: when the last piece on its way is down, or null
+  const advance = (now, landing) => {
     let finished = true;
+    if (roadAt !== null) {
+      // (a move can be put off, its landing with it: followed till it comes)
+      if (landing !== null) roadAt = landing;
+      if (now >= roadAt) {
+        wait.forEach((after, i) => {
+          if (after === null) return;
+          start[i] = roadAt + after;
+          wait[i] = null;
+        });
+        roadAt = null;
+      } else {
+        finished = false;
+      }
+    }
     segments.forEach((segment, i) => {
       if (start[i] === null) {
         return;
       }
-      const t = (now - start[i]) / FADE_DURATION;
+      const t = (now - start[i]) / length[i];
       const a = from[i];
       const b = to[i];
       const s = shown[i];
@@ -697,6 +723,9 @@ export function createRoads(parent) {
       to = keep(to, blank);
       curve = keep(curve, () => roadIn);
       start = keep(start, () => null);
+      length = keep(length, () => FADE_DURATION);
+      wait = keep(wait, () => null);
+      alone = keep(alone, () => false);
       segments = nextSegments;
       placeFrom = before;
       placeFade = before ? 0 : 1;
@@ -722,8 +751,9 @@ export function createRoads(parent) {
 
     // The roads, marks.roadMarks's, by coord. With `animate`, each change
     // fades from what is shown, from `now`; without it, it is shown at once.
-    // Returns whether anything changed.
-    set(roads, { animate = false, now = lastNow } = {}) {
+    // A completed road's segments light up by `order` (utils/roadOrder.js),
+    // where given. Returns whether anything changed.
+    set(roads, { animate = false, now = lastNow, order = null } = {}) {
       let changed = false;
       segments.forEach((segment, i) => {
         const mark = roads && roads[segment.coord];
@@ -746,29 +776,56 @@ export function createRoads(parent) {
         }
         changed = true;
         to[i] = next;
+        wait[i] = null;
+        const parts = order && order[segment.coord];
+        const at =
+          parts && next.opacity > 0
+            ? parts[
+                segment.part === "center"
+                  ? "center"
+                  : segment.part.toUpperCase()
+              ]
+            : undefined;
         if (animate) {
           const s = shown[i];
           from[i] = { color: s.color.clone(), opacity: s.opacity };
           // As CSS, by the curve of the state it goes to
-          curve[i] = next.opacity > 0 && mark.connections ? roadIn : roadOut;
-          start[i] = now;
+          if (at !== undefined) {
+            curve[i] = ease;
+            length[i] = ROAD_LIGHT;
+            wait[i] = at * ROAD_SWEEP;
+            start[i] = null;
+            roadAt = now;
+          } else {
+            curve[i] =
+              next.opacity > 0 && mark.connections
+                ? roadIn
+                : alone[i]
+                ? ease
+                : roadOut;
+            length[i] = FADE_DURATION;
+            start[i] = now;
+          }
         } else {
           shown[i] = { color: next.color.clone(), opacity: next.opacity };
           start[i] = null;
         }
+        if (next.opacity > 0) alone[i] = !mark.connections;
       });
+      if (wait.every((after) => after === null)) roadAt = null;
       if (changed) {
         write();
       }
       return changed;
     },
 
-    // As highlights.step
-    step(now) {
+    // As highlights.step; `landing`, when the last piece on its way to the
+    // board is down, or null: a completed road waits for it
+    step(now, landing = null) {
       if (Number.isFinite(now)) {
         lastNow = now;
       }
-      const finished = advance(now);
+      const finished = advance(now, landing);
       write();
       return finished;
     },

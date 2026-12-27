@@ -1091,6 +1091,17 @@ export function createScene(
     });
     return latest;
   };
+  // When the last of the pieces on their way to a square is down, on the
+  // clock, or null
+  const lastLanding = () => {
+    let latest = null;
+    motions.forEach(({ to, start, delay, duration }) => {
+      if (to && to.square) {
+        latest = Math.max(latest, start + delay + duration);
+      }
+    });
+    return latest;
+  };
   // The clock stands still; with `landed`, as a move begins, never back past
   // a landing since the picture (landingSince): a piece that landed unseen
   // sets off from its landing, not from where it was last drawn
@@ -4457,20 +4468,26 @@ export function createScene(
     // The roads on the squares: `list` is marks.roadMarks's, by coord.
     // With `animate`, each change fades over highlights.FADE_DURATION along
     // the 2D board's road curves, in the frame loop. They cast no shadow.
-    setRoads(list, { animate = false } = {}) {
+    // A completed road lights up by `order` (utils/roadOrder.js), once the
+    // pieces on their way to the board are down
+    setRoads(list, { animate = false, order = null } = {}) {
       if (disposed) {
         return;
       }
       roadList = JSON.parse(JSON.stringify(list || {}));
       const fading = animate && !paused && !lost;
-      const changed = roads.set(roadList, { animate: fading, now: clock() });
+      const changed = roads.set(roadList, {
+        animate: fading,
+        now: clock(),
+        order,
+      });
       if (!changed) {
         return;
       }
       if (fading && !animations.some((animation) => animation.roads)) {
         animations.push({
           roads: true,
-          step: (now) => roads.step(now),
+          step: (now) => roads.step(now, lastLanding()),
           finish: () => roads.step(Infinity),
         });
       }

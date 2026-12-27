@@ -1032,7 +1032,10 @@ export default {
     // animates
     giveRoads(roads) {
       if (!this.scene || this.lost || !roads) return;
-      this.scene.setRoads(roads, { animate: this.animate && this.started });
+      this.scene.setRoads(roads, {
+        animate: this.animate && this.started,
+        order: this.$store.getters["game/roadOrder"],
+      });
     },
     // The suggested moves, in the colours the 2D board's overlay draws them
     // in, fading as the squares' marks do

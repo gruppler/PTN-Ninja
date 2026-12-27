@@ -6,6 +6,7 @@ import { parsePV } from "../../utilities";
 import { normalizeWDL } from "../../bots/wdl";
 import { bothPlayersHaveFlats } from "../../Game/PTN/TPS";
 import { getLiveSuggestionInSavedMode } from "../../utils/evalDisplaySource";
+import { roadOrder as orderOfRoad } from "../../utils/roadOrder";
 import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 const hasProtectedMainlineInState = (state) =>
   Boolean(state.config && state.config.playtakLive && state.config.playtakID);
@@ -100,6 +101,10 @@ export const plyReservePieces = (state) => {
     indices: isDBS ? [next, next + 1] : [next],
   };
 };
+
+// The order a completed road lights up in, or null (utils/roadOrder.js)
+export const roadOrder = (state) =>
+  state.board && state.board.squares ? orderOfRoad(state) : null;
 
 // Whether an annotation mode (the Highlighter or Arrows) is on
 export const isAnnotating = (state) =>

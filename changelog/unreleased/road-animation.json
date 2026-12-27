@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Completed roads light up outward from the winning move."
+    }
+  ]
+}
