@@ -725,25 +725,21 @@ They work differently, so each has its strengths:
 - [Tiltak (wasm)](https://github.com/MortenLohne/tiltak-wasm)
   - by [Morten Lohne](https://github.com/MortenLohne)
   - runs on this device
-  - built into PTN Ninja
 - [syntaks (wasm)](https://github.com/Ciekce/syntaks)
-  - by [Ciekce](https://github.com/Ciekce) and chef
+  - by [Ciekce](https://github.com/Ciekce) and [chef](https://github.com/JonathanHallstrom)
   - runs on this device
-  - built into PTN Ninja
   - multi-threaded; select "Edit" in its menu and raise "Threads" to use more of your device
   - supports the Double Black Stack opening
   - a large download (about 28 MB, 15 MB compressed), so it isn't loaded until you add it
   - needs threads, so it isn't offered where the page can't be isolated for them, such as in an embedded board or an old browser
 - **syntaks (cloud)**
-  - the same engine, on a server run by chef
+  - the same engine, on a server run by [chef](https://github.com/JonathanHallstrom)
   - needs an internet connection, and sends the positions you analyze to that server
-  - analyzes up to 64 positions at once, so a whole game takes seconds and leaves this device free
   - searches about a million nodes per position and suggests one move, with no limits to set
   - 6x6 only, with komi from -3.5 to 3.5
   - doesn't support interactive analysis
 - [Tinuë Solver (wasm)](https://github.com/gruppler/syntaks/tree/tinue-solver)
   - runs on this device
-  - built into PTN Ninja
   - dedicated Tinuë solver
   - built on [syntaks](https://github.com/Ciekce/syntaks) by [Ciekce](https://github.com/Ciekce)
 - [TEI](https://github.com/MortenLohne/racetrack?tab=readme-ov-file#tei)
@@ -753,7 +749,7 @@ They work differently, so each has its strengths:
 
 ::: info Note
 
-Tiltak and the Tinuë Solver are on by default. Like any engine, they can be removed from the active engines at any time, and added back with "Add Engine." The syntaks engines aren't on by default: add them with "Add Engine" when you want them.
+Tiltak, syntaks (cloud), and the Tinuë Solver are on by default. Like any engine, they can be removed from the active engines at any time, and added back with "Add Engine." syntaks (wasm) isn't on by default: add it with "Add Engine" when you want it.
 
 :::
 

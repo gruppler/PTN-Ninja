@@ -78,7 +78,9 @@ async function open(page, ptn = PTN) {
   await page.evaluate(async (ptn) => {
     const store = window.app.$store;
     await store.dispatch("game/ADD_GAME", { ptn, name: "Cloud Test" });
-    await store.dispatch("analysis/ADD_ACTIVE_BOT", "syntaks-cloud");
+    if (!store.state.analysis.activeBots.includes("syntaks-cloud")) {
+      await store.dispatch("analysis/ADD_ACTIVE_BOT", "syntaks-cloud");
+    }
     store.commit("analysis/SET", ["botID", "syntaks-cloud"]);
     window.__errors = [];
     const bot = store.getters["analysis/bot"];
@@ -248,4 +250,41 @@ test("other board sizes are refused without asking the server", async ({
   const { errors } = await run(page, "analyzeCurrentPosition");
   expect(errors.length).toBe(1);
   expect(seen.bodies).toEqual([]);
+});
+
+test("it's on by default, with no settings button", async ({
+  browser,
+  baseURL,
+}) => {
+  // A first visit, with nothing stored
+  const context = await browser.newContext({ baseURL });
+  try {
+    const page = await context.newPage();
+    const seen = await serve(page, () => ({ json: answer() }));
+    await page.goto("/");
+    await page.waitForFunction(
+      () => window.app && window.app.$store && window.app.$game
+    );
+    const engines = await page.evaluate(async () => {
+      const store = window.app.$store;
+      await store.dispatch("ui/SET_UI", ["showText", true]);
+      await store.dispatch("ui/SET_UI", ["textTab", "engines"]);
+      return store.state.analysis.activeBots;
+    });
+    expect(engines).toEqual(["tiltak", "syntaks-cloud", "tinue-solver"]);
+
+    // The others have limits to set; the server sets this one's
+    const panels = page.locator(".bot-suggestions");
+    await expect(panels).toHaveCount(3);
+    const button = ".bot-settings-btn";
+    await expect(panels.nth(0).locator(button)).toBeVisible();
+    await expect(panels.nth(1)).toContainText("syntaks (cloud)");
+    await expect(panels.nth(1).locator(button)).toHaveCount(0);
+    await expect(panels.nth(2).locator(button)).toBeVisible();
+
+    // Nothing is sent until an analysis is started
+    expect(seen.bodies).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });

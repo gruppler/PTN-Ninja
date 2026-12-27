@@ -94,6 +94,8 @@
               <hint>{{ botState.error }}</hint>
             </q-icon>
             <q-btn
+              v-if="hasBotSettings"
+              class="bot-settings-btn"
               @click.stop="toggleBotSettings"
               @contextmenu.stop.prevent="$openSettings('analysis', 'engines')"
               icon="settings"
@@ -1486,6 +1488,18 @@ export default {
         label: this.$t(`analysis.${key}`),
         detail: this.$t(`analysis.${key}_detail`),
       };
+    },
+    // Whether the settings panel has anything to show for this engine
+    hasBotSettings() {
+      const settings = this.localBotSettings[this.botID] || {};
+      return (
+        this.botID === "tei" ||
+        Boolean(this.botMeta.requiresConnect) ||
+        this.limitTypes.length > 0 ||
+        ["normalizeEvaluation", "autoMarkTinue", "findNonTakTinue"].some(
+          (key) => key in settings
+        )
+      );
     },
     limitTypes() {
       const types = [];
