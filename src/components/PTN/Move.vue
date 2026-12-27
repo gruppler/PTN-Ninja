@@ -327,7 +327,11 @@ export default {
           const resultEval = ply.result.isTie
             ? 0
             : 100 * (ply.result.winner === 1 ? 1 : -1);
-          const resultWdl = normalizeWDL(null, resultEval);
+          // (a draw is all draw, not as many wins for each)
+          const resultWdl = normalizeWDL(
+            ply.result.isTie ? { player1: 0, draw: 1, player2: 0 } : null,
+            resultEval
+          );
           if (resultWdl) {
             const activeDisplaySource = this.getActiveEvalDisplaySource({
               suggestion: null,
