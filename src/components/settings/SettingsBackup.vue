@@ -35,13 +35,15 @@ import {
   importSettings,
   parseSettings,
 } from "../../settings/backup";
-import { APP_VERSION } from "../../utils/changelog";
+import { getShownVersion } from "../../utils/changelog";
 
 export default {
   name: "SettingsBackup",
   methods: {
     exportSettings() {
-      const data = exportSettings(LocalStorage, { appVersion: APP_VERSION });
+      const data = exportSettings(LocalStorage, {
+        appVersion: getShownVersion(),
+      });
       const date = data.exportedAt.slice(0, 10);
       const ok = exportFile(
         `ptn-ninja-settings-${date}.json`,

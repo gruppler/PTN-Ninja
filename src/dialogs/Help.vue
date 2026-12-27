@@ -128,7 +128,7 @@
 import { scroll } from "quasar";
 import { debounce } from "lodash";
 import Hotkeys from "../components/general/Hotkeys.vue";
-import { APP_VERSION } from "../utils/changelog";
+import { getShownVersion } from "../utils/changelog";
 import { searchSections } from "../utils/sectionSearch";
 
 // The contents' width docked beside the text, and the narrowest the text
@@ -541,13 +541,19 @@ export default {
     this.debouncedSearchUsage = debounce(this.searchUsage, SEARCH_DELAY);
     import(`../i18n/${this.$i18n.locale}/about.md`)
       .then((about) => {
-        this.about = about.default.replace(/\{\{VERSION\}\}/g, APP_VERSION);
+        this.about = about.default.replace(
+          /\{\{VERSION\}\}/g,
+          getShownVersion()
+        );
       })
       .catch((error) => {
         console.log(error);
         import(`../i18n/${this.$i18n.fallbackLocale}/about.md`).then(
           (about) => {
-            this.about = about.default.replace(/\{\{VERSION\}\}/g, APP_VERSION);
+            this.about = about.default.replace(
+              /\{\{VERSION\}\}/g,
+              getShownVersion()
+            );
           }
         );
       });

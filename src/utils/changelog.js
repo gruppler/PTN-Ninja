@@ -88,6 +88,14 @@ export function getUnreleasedRelease() {
   return buildUnreleasedRelease(unreleasedState.entries, APP_VERSION);
 }
 
+// The version to show and report: with the unreleased changes in the build,
+// the one they will be released as. APP_VERSION stays what is recorded as
+// seen, so that the release still counts as new.
+export function getShownVersion() {
+  const unreleased = getUnreleasedRelease();
+  return unreleased ? unreleased.version : APP_VERSION;
+}
+
 export const LAST_SEEN_STORAGE_KEY = "changelog.lastSeenVersion";
 
 // getItem returns null for a missing key rather than throwing. A default

@@ -93,9 +93,9 @@
 <script>
 import ReleaseCard from "../components/ChangelogReleaseCard";
 import {
-  APP_VERSION,
   getChangelog,
   getSessionLastSeenVersion,
+  getShownVersion,
   getUnreleasedRelease,
   markVersionSeen,
 } from "../utils/changelog";
@@ -117,7 +117,7 @@ export default {
       return this.visiblePreviousCount < this.previousReleases.length;
     },
     version() {
-      return APP_VERSION;
+      return getShownVersion();
     },
     releases() {
       return getChangelog({ lastSeenVersion: this.lastSeenVersion });
