@@ -45,6 +45,7 @@ const registerServiceWorker = () =>
         notify({
           message: i18n.t("success.updateAvailable"),
           icon: "update",
+          position: "top-right",
           timeout: 0,
           actions: [
             {

@@ -1101,7 +1101,7 @@ export default {
     async checkForUpdates() {
       // In the theme's colors, like the notification that an update is ready
       const notifyResult = (message, icon) =>
-        this.notify({ message, icon, timeout: 5e3 });
+        this.notify({ message, icon, position: "top-right", timeout: 5e3 });
 
       if (!navigator.serviceWorker) {
         return notifyResult(this.$t("error.updateCheckUnsupported"), "error");
@@ -1111,6 +1111,7 @@ export default {
       const dismissProgress = this.notify({
         message: this.$t("hint.checkingForUpdates"),
         icon: "update",
+        position: "top-right",
         timeout: 0,
       });
 

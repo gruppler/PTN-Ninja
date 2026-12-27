@@ -3,7 +3,7 @@
   "changes": [
     {
       "type": "changed",
-      "description": "Update notifications use the theme's colors, and no longer have a Changelog button."
+      "description": "Update notifications appear in the top-right corner, in the theme's colors, and no longer have a Changelog button."
     }
   ]
 }
