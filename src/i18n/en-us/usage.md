@@ -150,7 +150,7 @@ The round buttons in the corner of the board area are, in order:
 | **Board Preferences** | Opens the board's settings menu. Right-click for **Settings**.                                                           |
 | **3D**                | Switches between 2D and the tilted view you used last (<kbd>D</kbd>). Right-click for the other tilted view, 2.5D or 3D. |
 | **Transform Board**   | Rotates or flips the board. Right-click to reset.                                                                        |
-| **Annotate**          | Draws highlights and arrows on the board (<kbd>H</kbd>, <kbd>A</kbd>).                                                   |
+| **Annotate**          | Draws highlights and arrows on the board (<kbd>H</kbd>, <kbd>A</kbd>). Right-click for the other mode.                   |
 
 ## Place a Piece
 
@@ -272,8 +272,8 @@ Annotations belong to the position you draw them on. Step through the game and e
 
 :::
 
-- **Click** the **Annotate** button (the highlighter) in the corner of the board area. It opens the mode you used last: the **Highlighter** the first time.
-- Switch modes with the mode switch at the left of the toolbar, or press <kbd>H</kbd> for the **Highlighter** and <kbd>A</kbd> for **Arrows**.
+- **Click** the **Annotate** button in the corner of the board area. It opens the mode you used last, which its icon shows: the **Highlighter** the first time.
+- Switch modes with the mode switch at the left of the toolbar, or **right-click** the **Annotate** button, or press <kbd>H</kbd> for the **Highlighter** and <kbd>A</kbd> for **Arrows**.
 - Press the open mode's key, or **click** the **Annotate** button again, to close it.
 
 :::

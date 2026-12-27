@@ -6,6 +6,10 @@
       "description": "The highlighter is now Annotate, with two modes: Highlighter (H) paints squares, Arrows (A) draws arrows."
     },
     {
+      "type": "added",
+      "description": "Right-click the Annotate button to switch modes."
+    },
+    {
       "type": "changed",
       "description": "Annotate's color swatches are the colors you used last."
     },

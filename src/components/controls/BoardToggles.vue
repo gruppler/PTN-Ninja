@@ -210,13 +210,16 @@
         </q-menu>
       </q-btn>
 
+      <!-- Shows the mode that's on, or the one it opens. A right-click or
+           long-press switches to the other -->
       <q-btn
         v-if="shown.includes('highlighter')"
-        @contextmenu.prevent
+        @contextmenu.prevent="switchAnnotationMode"
         @click="toggleAnnotating"
         @shortkey="annotationHotkey"
         v-shortkey="annotationHotkeys"
-        icon="highlighter"
+        :icon="annotationMode === 'arrow' ? 'arrows' : 'highlighter'"
+        class="annotate-btn"
         :class="{ 'dimmed-btn': !isAnnotating }"
         v-ripple="false"
         :color="isAnnotating ? '' : fg"
@@ -234,6 +237,17 @@
           <div v-if="hotkeys.ANNOTATIONS.arrows">
             {{ $t("Toggle Arrows") }}:
             {{ hotkeysFormatted.ANNOTATIONS.arrows }}
+          </div>
+          <div>
+            {{
+              $t("hint.rightClick", {
+                action: $t(
+                  annotationMode === "arrow"
+                    ? "Switch to Highlighter"
+                    : "Switch to Arrows"
+                ),
+              })
+            }}
           </div>
         </hint>
       </q-btn>
@@ -361,6 +375,13 @@ export default {
     // A open the Highlighter and Arrows
     isAnnotating() {
       return this.$store.getters["game/isAnnotating"];
+    },
+    // The mode that's on, or the one the button opens: the one used last
+    annotationMode() {
+      return (
+        this.$store.getters["game/annotationMode"] ||
+        this.$store.state.ui.lastAnnotationMode
+      );
     },
     annotationColor() {
       const ui = this.$store.state.ui;
@@ -513,6 +534,14 @@ export default {
     // Opens the mode used last, or closes the one that's on
     toggleAnnotating() {
       this.$store.dispatch("game/TOGGLE_ANNOTATING");
+    },
+    // A right-click or long-press: the other mode, opened if none is on, as
+    // the 3D button's opens the other tilted view
+    switchAnnotationMode() {
+      this.$store.dispatch(
+        "game/SET_ANNOTATION_MODE",
+        this.annotationMode === "arrow" ? "highlight" : "arrow"
+      );
     },
     // H and A: the key of the mode that's on closes it, the other's switches
     annotationHotkey({ srcKey }) {

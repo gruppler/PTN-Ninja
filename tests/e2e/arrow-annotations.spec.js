@@ -104,6 +104,8 @@ async function withKey(page, key, fn) {
 
 /** A fresh game at its end, with the mode off */
 async function fresh(page) {
+  // (a test of the toolbar on a phone leaves it narrow)
+  await page.setViewportSize({ width: 1280, height: 720 });
   await loadPTN(page, PTN);
   await page.evaluate(async () => {
     const store = window.app.$store;
@@ -281,6 +283,38 @@ test.describe("drawing", () => {
       .toBe("0.75");
     await page.mouse.up();
     await expect(arrowsDrawn(page)).toHaveCount(1);
+  });
+});
+
+test.describe("the Annotate button", () => {
+  test.beforeEach(({ page }) => fresh(page));
+
+  test("a right-click switches modes, and its icon shows the mode", async ({
+    page,
+  }) => {
+    const button = page.locator(".annotate-btn");
+    const arrows = button.locator(".mdi-arrow-top-right");
+    const highlighter = button.locator(".mdi-format-color-highlight");
+    const mode = () =>
+      page.evaluate(() => window.app.$store.getters["game/annotationMode"]);
+    await expect(highlighter).toHaveCount(1);
+
+    // With none on, it opens the other than a click would
+    await button.click({ button: "right" });
+    await expect.poll(mode).toBe("arrow");
+    await expect(arrows).toHaveCount(1);
+    await button.click({ button: "right" });
+    await expect.poll(mode).toBe("highlight");
+    await expect(highlighter).toHaveCount(1);
+
+    // Closed, it shows the mode a click opens
+    await button.click({ button: "right" });
+    await expect.poll(mode).toBe("arrow");
+    await button.click();
+    await expect.poll(mode).toBe(null);
+    await expect(arrows).toHaveCount(1);
+    await button.click();
+    await expect.poll(mode).toBe("arrow");
   });
 });
 
@@ -635,7 +669,7 @@ test.describe("the toolbar", () => {
   test("the mode switch turns the other mode on, and the board's button opens the last", async ({
     page,
   }) => {
-    const button = page.locator(".board-toggles .mdi-format-color-highlight");
+    const button = page.locator(".board-toggles .annotate-btn");
     const modeSwitch = page.locator(".highlighter .annotation-mode-switch");
     // One annotation button over the board
     await expect(button).toHaveCount(1);
