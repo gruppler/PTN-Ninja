@@ -59,6 +59,7 @@ import {
   isHorizontalArrow,
   squaresOnSegment,
 } from "../../utils/annotations";
+import { alphaOf, opaque } from "../../utils/oklch";
 
 // Drawn arrows share their geometry with the analysis move visualizations
 // (see utils/arrowGeometry), minus the pickup and drop-count markers.
@@ -172,7 +173,10 @@ export default {
         return null;
       }
 
-      const color = arrow.color || this.$store.state.ui.theme.colors.primary;
+      // A see-through colour fades the whole arrow, drawn in it opaque: its
+      // outline lies under its line, and would show through it
+      const own = arrow.color || this.$store.state.ui.theme.colors.primary;
+      const color = opaque(own);
       const borderWidth = this.pieceBorderWidth;
 
       return {
@@ -188,7 +192,9 @@ export default {
         borderStrokeWidth: ARROW_STROKE_WIDTH + borderWidth * 2,
         headBorderWidth: borderWidth,
         opacity:
-          this.arrowOpacity * (arrow.removing ? REMOVING_ARROW_OPACITY : 1),
+          this.arrowOpacity *
+          alphaOf(own) *
+          (arrow.removing ? REMOVING_ARROW_OPACITY : 1),
         style: this.board3D ? arrow3DStyle(squares, this.boardSquares) : {},
       };
     },

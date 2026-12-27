@@ -203,6 +203,31 @@ test.describe("drawing", () => {
     await expect.poll(opacity).toBe("0.4");
   });
 
+  test("a see-through color fades the whole arrow, its outline with it", async ({
+    page,
+  }) => {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["arrowColor", "#785a3c29"])
+    );
+    await toggleMode(page);
+    await drag(page, "a2", "a5");
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    const group = arrowsDrawn(page).locator("g").first();
+    // (0x29 is 16%)
+    await expect
+      .poll(async () => Number(await group.getAttribute("opacity")))
+      .toBeCloseTo(0.75 * 0.16, 2);
+    const colors = await group.evaluate((el) =>
+      [...el.querySelectorAll("*")].flatMap((part) =>
+        ["fill", "stroke"]
+          .map((name) => part.getAttribute(name))
+          .filter((color) => color && color.startsWith("#"))
+      )
+    );
+    expect(colors).toContain("#785a3c");
+    colors.forEach((color) => expect(color).toMatch(/^#[0-9a-f]{6}$/i));
+  });
+
   test("dragging over an arrow in its color dims it, and releasing removes it at once", async ({
     page,
   }) => {
