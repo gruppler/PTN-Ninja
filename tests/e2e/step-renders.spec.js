@@ -55,6 +55,8 @@ const show = (page, open, tab) =>
 
 test("a step renders only the plies it changes", async ({ page }) => {
   await openApp(page);
+  // (an open analysis panel has plies of its own)
+  await show(page, false, "notes");
   await loadPTN(page, PTN);
   await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
   await expect(page.locator("#left-drawer .ptn.ply")).toHaveCount(16);
