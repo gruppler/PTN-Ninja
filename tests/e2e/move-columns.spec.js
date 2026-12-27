@@ -63,7 +63,8 @@ for (const [name, showAllBranches, inlineBranches] of [
     await setUI(page, "showAllBranches", showAllBranches);
     await setUI(page, "inlineBranches", inlineBranches);
 
-    // Off by default: they follow player 1's moves
+    // Off, they follow player 1's moves
+    await setUI(page, "alignMoveColumns", false);
     await expect
       .poll(async () => new Set((await rows(page)).map((r) => r.left)).size)
       .toBeGreaterThan(1);

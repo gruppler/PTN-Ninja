@@ -3,7 +3,7 @@
   "changes": [
     {
       "type": "added",
-      "description": "Align Moves in Columns, in Settings, lines up player 2's moves in the PTN panel."
+      "description": "Player 2's moves line up in a column in the PTN panel by default."
     }
   ]
 }

@@ -29,11 +29,11 @@ const EMBED = {
   showToolbarAnalysis: true,
 };
 
-const pickUI = (target) =>
+const pickUI = (target, keys = KEYS) =>
   target.evaluate((keys) => {
     const { ui } = window.app.$store.state;
     return Object.fromEntries(keys.map((key) => [key, ui[key]]));
-  }, KEYS);
+  }, keys);
 
 const embedURL = (page, ui) =>
   page.evaluate((ui) => {
@@ -45,7 +45,7 @@ const embedURL = (page, ui) =>
   }, ui);
 
 // The UI of the app inside a frame at `url`
-const inFrame = async (page, url) => {
+const inFrame = async (page, url, keys) => {
   await page.evaluate((url) => {
     document.querySelectorAll("iframe.test").forEach((el) => el.remove());
     const el = document.createElement("iframe");
@@ -60,7 +60,7 @@ const inFrame = async (page, url) => {
     null,
     { timeout: 30000 }
   );
-  return pickUI(frame);
+  return pickUI(frame, keys);
 };
 
 test.beforeEach(async ({ page }) => {
@@ -90,4 +90,13 @@ test("an embed's link names the options that differ from an embed's defaults", a
   const url = await embedURL(page, APP);
   KEYS.forEach((key) => expect(url).toContain(`${key}=${APP[key]}`));
   expect(await inFrame(page, url)).toEqual(APP);
+});
+
+test("moves line up in columns in the app, and in an embed stay as they were", async ({
+  page,
+}) => {
+  const keys = ["alignMoveColumns"];
+  expect(await pickUI(page, keys)).toEqual({ alignMoveColumns: true });
+  const url = await embedURL(page, {});
+  expect(await inFrame(page, url, keys)).toEqual({ alignMoveColumns: false });
 });

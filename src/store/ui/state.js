@@ -13,7 +13,7 @@ import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
-  alignMoveColumns: false,
+  alignMoveColumns: true,
   offline: !navigator.onLine,
   // Whether an embed saves the app for offline use (register-service-worker.js)
   offlineCache: false,
@@ -330,7 +330,10 @@ if (!state.embed && !LocalStorage.isEmpty()) {
   state.theme = load("theme", state.theme);
 }
 if (state.embed) {
-  Object.assign(state, cloneDeep(embedUIDefaults));
+  Object.assign(state, cloneDeep(embedUIDefaults), {
+    // (no link can set it, so it isn't among the embed's options)
+    alignMoveColumns: false,
+  });
 }
 
 // Quality is a tier or Auto, and the tier Auto settled on a tier or none
