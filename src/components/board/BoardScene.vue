@@ -1017,6 +1017,9 @@ export default {
       this.scene.setSquareMarks(marks, {
         animate: this.animate && this.started,
         primary: this.$store.state.ui.theme.colors.primary,
+        order: this.$store.state.ui.flatWinHighlights
+          ? this.$store.getters["game/flatWinOrder"]
+          : null,
       });
     },
     // The last move's pieces, outlined in the theme's primary colour, fading

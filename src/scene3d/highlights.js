@@ -33,6 +33,7 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
+import { FLATS_EASING, FLATS_LIGHT, FLATS_SWEEP } from "../utils/flatWinOrder";
 import { ROAD_LIGHT, ROAD_SWEEP } from "../utils/roadOrder";
 import { parseHexRgba } from "../themes";
 import { INSET_LIFT } from "./dimensions";
@@ -42,6 +43,7 @@ import { ease } from "./motion";
 
 // The layers, bottom up, as Square.vue stacks its .hl layers
 export const LAYERS = ["current", "player", "highlighter"];
+const PLAYER = LAYERS.indexOf("player");
 // The first layer's render order; each next one is drawn after it
 export const HIGHLIGHT_ORDER = 0.2;
 const ORDER_STEP = 0.1;
@@ -118,6 +120,12 @@ export function createHighlights(parent) {
   let from = [];
   let to = [];
   let start = [];
+  // For the squares of a flat win yet to light up, by coord, how long after
+  // the ripple's own start (`flatsAt`: their player layer's `start` is none
+  // till then); and those lighting up now
+  let flatsWait = new Map();
+  let flatsLit = new Set();
+  let flatsAt = null;
   // While the board flips: what each place showed before it, per layer and
   // square, and how far the marks have come from that (setPlaceFade)
   let placeFrom = null;
@@ -208,15 +216,33 @@ export function createHighlights(parent) {
     });
   };
 
-  // Where a fade is at `now`
-  const advance = (now) => {
+  // Where a fade is at `now`; `landing`: when the last piece on its way is
+  // down, or null
+  const advance = (now, landing) => {
     let finished = true;
+    if (flatsAt !== null) {
+      // (a move can be put off, its landing with it: followed till it comes)
+      if (landing !== null) flatsAt = landing;
+      if (now >= flatsAt) {
+        squares.forEach(({ coord }, i) => {
+          if (flatsWait.has(coord)) {
+            start[PLAYER][i] = flatsAt + flatsWait.get(coord);
+            flatsLit.add(coord);
+          }
+        });
+        flatsWait.clear();
+        flatsAt = null;
+      } else {
+        finished = false;
+      }
+    }
     LAYERS.forEach((layer, l) => {
       squares.forEach((square, i) => {
         if (start[l][i] === null) {
           return;
         }
-        const t = (now - start[l][i]) / FADE_DURATION;
+        const lit = l === PLAYER && flatsLit.has(square.coord);
+        const t = (now - start[l][i]) / (lit ? FLATS_LIGHT : FADE_DURATION);
         const a = from[l][i];
         const b = to[l][i];
         const s = shown[l][i];
@@ -224,6 +250,7 @@ export function createHighlights(parent) {
           s.color.copy(b.color);
           s.opacity = b.opacity;
           start[l][i] = null;
+          if (lit) flatsLit.delete(square.coord);
           return;
         }
         finished = false;
@@ -234,7 +261,12 @@ export function createHighlights(parent) {
           b.opacity > 0 ? b.color : a.color,
           k
         );
-        s.opacity = a.opacity + (b.opacity - a.opacity) * k;
+        // (a flat win's flashes past where it is going)
+        const reach = lit ? flatsEase(Math.max(t, 0)) : k;
+        s.opacity = Math.min(
+          Math.max(a.opacity + (b.opacity - a.opacity) * reach, 0),
+          1
+        );
       });
     });
     return finished;
@@ -322,9 +354,13 @@ export function createHighlights(parent) {
     // The marks, squareMarks's, by coord: `current` an opacity, in
     // `primary`'s colour, `player` and `highlighter` { color, opacity }.
     // With `animate`, each change fades from what is shown, from `now` (the
-    // scene's clock); without it, it is shown at once. Returns whether
-    // anything changed.
-    set(marks, { animate = false, primary = "#000000", now = lastNow } = {}) {
+    // scene's clock); without it, it is shown at once. A flat win's squares
+    // light up by `order` (utils/flatWinOrder.js), where given. Returns
+    // whether anything changed.
+    set(
+      marks,
+      { animate = false, primary = "#000000", now = lastNow, order = null } = {}
+    ) {
       const index = new Map(squares.map((square, i) => [square.coord, i]));
       const wanted = LAYERS.map(() => squares.map(() => null));
       Object.keys(marks || {}).forEach((coord) => {
@@ -363,16 +399,31 @@ export function createHighlights(parent) {
           }
           changed = true;
           to[l][i] = next;
+          if (l === PLAYER) {
+            flatsWait.delete(square.coord);
+            flatsLit.delete(square.coord);
+          }
           if (animate) {
             const s = shown[l][i];
             from[l][i] = { color: s.color.clone(), opacity: s.opacity };
             start[l][i] = now;
+            if (
+              l === PLAYER &&
+              order &&
+              square.coord in order &&
+              next.opacity > 0
+            ) {
+              flatsWait.set(square.coord, order[square.coord] * FLATS_SWEEP);
+              start[l][i] = null;
+              flatsAt = now;
+            }
           } else {
             shown[l][i] = { color: next.color.clone(), opacity: next.opacity };
             start[l][i] = null;
           }
         });
       });
+      if (!flatsWait.size) flatsAt = null;
       if (changed) {
         write();
       }
@@ -380,14 +431,30 @@ export function createHighlights(parent) {
     },
 
     // Shows the fades at `now`, the scene's clock in seconds; returns
-    // whether they have all ended. Infinity ends them.
-    step(now) {
+    // whether they have all ended. Infinity ends them. `landing`: when the
+    // last piece on its way to the board is down, or null: a flat win waits
+    // for it.
+    step(now, landing = null) {
       if (Number.isFinite(now)) {
         lastNow = now;
       }
-      const finished = advance(now);
+      const finished = advance(now, landing);
       write();
       return finished;
+    },
+
+    // The marks as drawn, by coord: each layer's opacity, where it has any
+    state() {
+      const list = {};
+      squares.forEach(({ coord }, i) =>
+        LAYERS.forEach((layer, l) => {
+          const mark = drawn[l] && drawn[l][i];
+          if (mark && mark.opacity > 0) {
+            list[coord] = { ...list[coord], [layer]: mark.opacity };
+          }
+        })
+      );
+      return list;
     },
 
     // The marks shown: the squares' layers with any opacity
@@ -461,6 +528,8 @@ export const cubicBezier = (x1, y1, x2, y2) => {
 // $transition-easing-road-in and -out
 export const roadIn = cubicBezier(1, 0, 0.5, 0);
 export const roadOut = cubicBezier(0, 1, 0.5, 1);
+// A flat win's squares': $flats-easing
+const flatsEase = cubicBezier(...FLATS_EASING);
 
 // The board's sides as the squares lie: [dx, dz] toward the next file (E)
 // and rank (N) under the transform they were laid out by

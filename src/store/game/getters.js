@@ -6,6 +6,7 @@ import { parsePV } from "../../utilities";
 import { normalizeWDL } from "../../bots/wdl";
 import { bothPlayersHaveFlats } from "../../Game/PTN/TPS";
 import { getLiveSuggestionInSavedMode } from "../../utils/evalDisplaySource";
+import { flatWinOrder as orderOfFlats } from "../../utils/flatWinOrder";
 import { roadOrder as orderOfRoad } from "../../utils/roadOrder";
 import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 const hasProtectedMainlineInState = (state) =>
@@ -105,6 +106,10 @@ export const plyReservePieces = (state) => {
 // The order a completed road lights up in, or null (utils/roadOrder.js)
 export const roadOrder = (state) =>
   state.board && state.board.squares ? orderOfRoad(state) : null;
+
+// The order a flat win's squares light up in, or null (utils/flatWinOrder.js)
+export const flatWinOrder = (state) =>
+  state.board && state.board.squares ? orderOfFlats(state) : null;
 
 // Whether an annotation mode (the Highlighter or Arrows) is on
 export const isAnnotating = (state) =>

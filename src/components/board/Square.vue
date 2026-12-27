@@ -37,7 +37,7 @@
   >
     <div v-if="ring" class="hl ring" :class="`ring${ring}`" />
     <div class="hl current" />
-    <div class="hl player" />
+    <div class="hl player" :style="flatWinStyle" />
     <div
       class="hl highlighter"
       :style="{ backgroundColor: highlighterColor }"
@@ -409,6 +409,11 @@ export default {
     road() {
       return this.square.roads.length > 0;
     },
+    // When a flat win lights the square up (utils/flatWinOrder.js)
+    flatWinStyle() {
+      const order = this.flatwin && this.$store.getters["game/flatWinOrder"];
+      return order ? { "--flats-order": order[this.coord] || 0 } : null;
+    },
     roadOrder() {
       const order = this.road && this.$store.getters["game/roadOrder"];
       return order ? order[this.coord] : null;
@@ -446,6 +451,12 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
 $road-landing: $transition-duration * 0.9;
 $road-sweep: 0.3s;
 $road-light: 0.2s;
+// A flat win ripples out from the last move as the last piece comes down,
+// each square flashing past its opacity (utils/flatWinOrder.js, whose
+// FLATS_SWEEP, FLATS_LIGHT and FLATS_EASING these are)
+$flats-sweep: 0.45s;
+$flats-light: 0.45s;
+$flats-easing: cubic-bezier(0.3, 4, 0.5, 1);
 
 .square {
   position: relative;
@@ -666,6 +677,16 @@ $road-light: 0.2s;
   }
   &.flatwin .hl.player {
     opacity: 0.4;
+    // (its colour is there before it lights up)
+    transition-property: background-color, opacity;
+    transition-duration: $board-transition-duration,
+      calc(#{$flats-light} / var(--animation-speed, 1));
+    transition-timing-function: $transition-easing, $flats-easing;
+    transition-delay: 0s,
+      calc(
+        (#{$road-landing} + var(--flats-order, 0) * #{$flats-sweep}) /
+          var(--animation-speed, 1)
+      );
   }
   &.eog.p1 .hl.player {
     background-color: var(--q-color-player1road);

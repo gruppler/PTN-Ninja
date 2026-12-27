@@ -4318,8 +4318,13 @@ export function createScene(
     // The marks laid on the squares: `list` is marks.squareMarks's, by
     // coord; `primary` the colour of their `current` layer. With `animate`,
     // each change fades over highlights.FADE_DURATION, in the frame loop.
+    // A flat win's squares light up by `order` (utils/flatWinOrder.js), once
+    // the pieces on their way to the board are down.
     // They cast no shadow, so the shadow maps are left alone.
-    setSquareMarks(list, { animate = false, primary = PLACEHOLDER } = {}) {
+    setSquareMarks(
+      list,
+      { animate = false, primary = PLACEHOLDER, order = null } = {}
+    ) {
       if (disposed) {
         return;
       }
@@ -4330,6 +4335,7 @@ export function createScene(
         animate: fading,
         primary,
         now: clock(),
+        order,
       });
       if (!changed) {
         return;
@@ -4337,7 +4343,7 @@ export function createScene(
       if (fading && !animations.some((animation) => animation.highlights)) {
         animations.push({
           highlights: true,
-          step: (now) => highlights.step(now),
+          step: (now) => highlights.step(now, lastLanding()),
           finish: () => highlights.step(Infinity),
         });
       }
@@ -5619,6 +5625,7 @@ export function createScene(
           }),
         marks: markList.map((mark) => ({ ...mark })),
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
+        squareMarksDrawn: highlights.state(),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
         // ANALYSIS-3D: the suggested moves as last given, and each one
