@@ -1081,6 +1081,7 @@ The **opening explorer** shows the outcomes of [PlayTak games](https://www.playt
 - The database is updated daily, and counts every transposition of the position. It covers the first eight plies of a game.
 - The Top Games section lists the games with the highest-rated players that reached the current position.
 - Games that begin with the **Double Black Stack** opening have statistics of their own, on 5x5 and 6x6 boards. The explorer follows the opening of the game you have open, so there's nothing to select.
+- Games that begin with the **No-Edge Swap** opening use the statistics of standard games, without the first moves on an edge.
 
 :::
 
