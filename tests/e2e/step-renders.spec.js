@@ -53,9 +53,15 @@ const show = (page, open, tab) =>
     [open, tab]
   );
 
-test("a step renders only the plies it changes", async ({ page }) => {
+test("a step renders only the plies it changes", async ({
+  browser,
+  baseURL,
+}) => {
+  // A page of its own: an analysis panel has plies too, and one that another
+  // spec opened stays alive, behind a closed drawer too
+  const context = await browser.newContext({ baseURL });
+  const page = await context.newPage();
   await openApp(page);
-  // (an open analysis panel has plies of its own)
   await show(page, false, "notes");
   await loadPTN(page, PTN);
   await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
@@ -79,6 +85,7 @@ test("a step renders only the plies it changes", async ({ page }) => {
   );
   await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
   await expect(selected).toContainText("b3");
+  await context.close();
 });
 
 test("a closed drawer's panel waits until it is opened", async ({ page }) => {

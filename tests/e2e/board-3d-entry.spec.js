@@ -32,15 +32,20 @@ const CACHE_OFF_ENV = {
   MESA_SHADER_CACHE_DISABLE: "true",
 };
 
-// A browser of its own, as the specs' (WEBGL_ARGS where given), with the
-// caches off
+// The graphics card's flags, where the run asks for it: GPU=1's are
+// playwright.config.js's own
+const GPU_ARGS = [
+  ...(process.env.GPU
+    ? require("../playwright.config").use.launchOptions.args
+    : []),
+  ...(process.env.WEBGL_ARGS || "").split(" ").filter(Boolean),
+];
+
+// A browser of its own, as the specs' (GPU or WEBGL_ARGS where given), with
+// the caches off
 const freshBrowser = (browserType) =>
   browserType.launch({
-    args: [
-      "--disable-web-security",
-      ...(process.env.WEBGL_ARGS || "").split(" ").filter(Boolean),
-      ...CACHE_OFF_ARGS,
-    ],
+    args: ["--disable-web-security", ...GPU_ARGS, ...CACHE_OFF_ARGS],
     env: { ...process.env, ...CACHE_OFF_ENV },
   });
 
@@ -785,6 +790,8 @@ const enterFresh = async (
   await expect(showing(page)).toHaveCount(1, { timeout: 240000 });
   await find(page, "Board");
   await find(page, "BoardScene");
+  // (the board eases from 2D into 3D as the scene shows, every piece moving)
+  await page.waitForFunction(() => !window.__vm.BoardScene.viewEasing());
   const entry = await page.evaluate(() => {
     const log = window.__programs;
     return {
