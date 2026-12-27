@@ -9,6 +9,7 @@ export default {
   "Add Game": "New Game",
   "Add Note": "Add Note",
   Added: "Added",
+  "Align Moves in Columns": "Align Moves in Columns",
   "All Branches": "All Branches",
   Always: "Always",
   Analysis: "Analysis",

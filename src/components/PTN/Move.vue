@@ -58,15 +58,21 @@
         :no-menu-btn="noMenuBtn"
       />
       <template v-if="!player || player === 1">
-        <span v-if="splitPly === 'split2'" class="ptn nop">--</span>
-        <span v-else-if="ply1 && ply1.isNop" class="ptn nop">{{
-          ply1.text
-        }}</span>
+        <span v-if="splitPly === 'split2'" class="ptn nop" :style="ply1Style"
+          >--</span
+        >
+        <span
+          v-else-if="ply1 && ply1.isNop"
+          class="ptn nop"
+          :style="ply1Style"
+          >{{ ply1.text }}</span
+        >
         <Ply
           v-else-if="ply1"
           :key="ply1.id"
           :ply="ply1"
           :inline-branches="inlineBranches"
+          :style="ply1Style"
         />
       </template>
       <template v-if="ply2 && !ply2.isNop && (!player || player === 2)">
@@ -210,6 +216,8 @@ export default {
     noBranch: Boolean,
     showEval: Boolean,
     splitPly: String,
+    // The least width of player 1's move, which lines up player 2's moves
+    ply1Width: String,
   },
   mixins: [settled(SETTLED)],
   computed: {
@@ -262,6 +270,9 @@ export default {
     },
     alignLinenumToEvalMidpoint() {
       return this.fixedLinenumberWidth && this.showEval;
+    },
+    ply1Style() {
+      return this.ply1Width ? { minWidth: this.ply1Width } : null;
     },
     linenumStyle() {
       if (!this.fixedLinenumberWidth) {

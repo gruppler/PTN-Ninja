@@ -13,6 +13,7 @@ import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
+  alignMoveColumns: false,
   offline: !navigator.onLine,
   // Whether an embed saves the app for offline use (register-service-worker.js)
   offlineCache: false,

@@ -614,6 +614,8 @@ PTN Ninja records several lines of play, called "branches." The PTN panel shows 
 - **Inline Branches**: every branch inline, with collapsible branch points (the default).
 - **All Branches**: every branch in an indented tree.
 
+To line up player 2's moves in a column of their own, turn on **Align Moves in Columns**, in **Settings** under General.
+
 ::: tip
 
 **Right-click** a branch name wherever it appears for things you can do with it.

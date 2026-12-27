@@ -838,6 +838,13 @@ export const SETTINGS = [
     section: "general",
     sync: "always",
   }),
+  ui("alignMoveColumns", {
+    label: "Align Moves in Columns",
+    keywords: ["PTN", "panel", "player 2", "moves", "table"],
+    category: "general",
+    section: "general",
+    sync: "always",
+  }),
   ui("nativeSharing", {
     label: "Native Sharing",
     category: "general",
