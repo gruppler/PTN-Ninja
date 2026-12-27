@@ -33,7 +33,9 @@ async function pinQuality(page) {
 /**
  * Every load of a page opened here has the 3D view's Spotlight and Disorder
  * at 0, unless it has them stored: the plain lighting and the squarely set
- * pieces the specs measure against. (The app's own defaults are 0.5.)
+ * pieces the specs measure against. (The app's own defaults are 0.5.) And the
+ * layout they measure: small axis labels, the Suggestion Bar and no Play button,
+ * as the defaults were (default-options.spec.js has those of today).
  */
 const PLAIN_SCENE = new WeakSet();
 async function plainScene(page) {
@@ -41,9 +43,15 @@ async function plainScene(page) {
   PLAIN_SCENE.add(page);
   await page.addInitScript(() => {
     try {
-      ["board3DSpotlight", "board3DStacking"].forEach((key) => {
+      Object.entries({
+        board3DSpotlight: "__q_numb|0",
+        board3DStacking: "__q_numb|0",
+        axisLabelsSmall: "__q_bool|1",
+        showPlayButton: "__q_bool|0",
+        showToolbarAnalysis: "__q_bool|1",
+      }).forEach(([key, value]) => {
         if (localStorage.getItem(key) === null) {
-          localStorage.setItem(key, "__q_numb|0");
+          localStorage.setItem(key, value);
         }
       });
     } catch (error) {

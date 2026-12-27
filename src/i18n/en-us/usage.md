@@ -211,12 +211,6 @@ With a keyboard and mouse, you can move stacks faster:
 
 Step, play or scrub through a game's timeline freely.
 
-::: tip
-
-The Play/Pause button is hidden by default. Show it with **Play Button**, in **Settings** under Navigation, Controls.
-
-:::
-
 :::
 
 - Use the Play/Pause button to play through the game.
@@ -865,7 +859,7 @@ The **Suggestion Bar**, below the board, shows suggestions from one source at a 
 
 :::
 
-- To show or hide the suggestions, **click** the expand/collapse button in the bottom-right, press <kbd>Shift</kbd><kbd>A</kbd>, or use **Suggestion Bar** in the board menu or in **Settings** under Analysis, On the Board. The source selector stays visible.
+- The suggestions are hidden by default. To show or hide them, **click** the expand/collapse button in the bottom-right, press <kbd>Shift</kbd><kbd>A</kbd>, or use **Suggestion Bar** in the board menu or in **Settings** under Analysis, On the Board. The source selector stays visible.
 - **Click** the source selector icon to choose which suggestions to show.
   - Use the **scroll wheel** over it to cycle through sources (when scroll navigation is on).
   - **Right-click** it to show or hide all analysis visuals together (board visualizations, evaluation bars, and evaluation marks).

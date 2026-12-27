@@ -30,7 +30,7 @@ const defaultState = {
   arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
-  axisLabelsSmall: true,
+  axisLabelsSmall: false,
   board3D: false,
   // How the 2.5D and 3D views draw the pieces buried past the carry limit:
   // "fade", see-through, "mini", small beside their stack as the 2D board
@@ -148,13 +148,13 @@ const defaultState = {
   showHeader: true,
   showHints: true,
   showMove: true,
-  showPlayButton: false,
+  showPlayButton: true,
   showPTN: Platform.is.desktop,
   showRoads: false,
   showScrubber: false,
   showText: false,
   skipToEndOnLoad: true,
-  showToolbarAnalysis: true,
+  showToolbarAnalysis: false,
   showToolbarAnalysisBtn: true,
   size: "6",
   sound: "moves",
@@ -228,12 +228,22 @@ export const embedUIOptions = [
   "verticalLayoutStyle",
 ];
 
+// An embed's defaults, which its URL leaves out. They're part of every embed
+// already on someone's page, so where the app's own default has changed since,
+// the embed's stays.
+export const embedUIDefaults = {
+  ...pick(defaultState, embedUIOptions),
+  axisLabelsSmall: true,
+  showPlayButton: false,
+  showToolbarAnalysis: true,
+};
+
 defaultState.embedConfig = {
   width: "100%",
   height: "600px",
   includeNames: false,
   state: true,
-  ui: pick(defaultState, embedUIOptions),
+  ui: cloneDeep(embedUIDefaults),
 };
 
 export const imgUIOptions = [
@@ -318,6 +328,9 @@ if (!state.embed && !LocalStorage.isEmpty()) {
   }
 } else if (!LocalStorage.isEmpty()) {
   state.theme = load("theme", state.theme);
+}
+if (state.embed) {
+  Object.assign(state, cloneDeep(embedUIDefaults));
 }
 
 // Quality is a tier or Auto, and the tier Auto settled on a tier or none

@@ -9,6 +9,7 @@ import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
 import { spotlightAmount, surroundings } from "../../utils/lighting";
+import { embedUIDefaults } from "./state";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -255,7 +256,9 @@ export const url =
       }
       Object.keys(options.ui).forEach((key) => {
         const value = options.ui[key];
-        if (key in state.defaults && value !== state.defaults[key]) {
+        const initial =
+          key in embedUIDefaults ? embedUIDefaults[key] : state.defaults[key];
+        if (key in state.defaults && value !== initial) {
           params[key] = value;
         }
       });
