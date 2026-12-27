@@ -29,7 +29,7 @@
     </ColorPicker>
 
     <q-btn
-      v-for="(color, i) in shownColors"
+      v-for="({ color, index }, i) in shownColors"
       :key="i"
       class="recent-color"
       :class="{ selected: isSelected(color) }"
@@ -37,7 +37,9 @@
       round
       @click="selectedColor = color"
     >
-      <hint>{{ $t(colorNames["color" + (i + 1)]) }}</hint>
+      <hint v-if="index >= 0">
+        {{ $t(colorNames["color" + (index + 1)]) }}
+      </hint>
     </q-btn>
 
     <template v-if="!$store.state.ui.disableUndo">
@@ -92,10 +94,12 @@ import ColorPicker from "./ColorPicker";
 import { HOTKEYS, HOTKEYS_FORMATTED, HOTKEY_NAMES } from "../../keymap";
 import { isModalRoute } from "../../utils/seamlessDialogs";
 import {
+  RECENT_ANNOTATION_COLORS,
   addRecentAnnotationColor,
   isSameColor,
   pickerAnnotationColors,
   recentAnnotationColors,
+  shownAnnotationColors,
   themeAnnotationColors,
 } from "../../utils/annotations";
 import { isEmpty, pick } from "lodash";
@@ -184,11 +188,16 @@ export default {
         this.themeColors
       );
     },
-    // As many as there's room for: all of them, or on a phone, three
+    // As many as there's room for: all of them, or on a phone, three; the
+    // selected color always among them. (A new color still being picked
+    // waits for the picker to close, when it goes first.)
     shownColors() {
-      return this.recentColors.slice(
-        0,
-        this.$q.screen.gt.xs ? this.recentColors.length : 3
+      const isNew =
+        this.picked && !this.recentColors.some((c) => this.isSelected(c));
+      return shownAnnotationColors(
+        this.recentColors,
+        isNew ? null : this.selectedColor,
+        this.$q.screen.gt.xs ? RECENT_ANNOTATION_COLORS : 3
       );
     },
     // The selected color's swatch is ringed in the toolbar's text color

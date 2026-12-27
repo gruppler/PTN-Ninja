@@ -304,17 +304,17 @@ Annotations belong to the position you draw them on. Step through the game and e
 
 While you annotate, the toolbar under the board holds the tools:
 
-| Control            | What it does                                                                     |
-| ------------------ | -------------------------------------------------------------------------------- |
-| **Mode switch**    | Switches between the Highlighter and Arrows.                                     |
-| **Color picker**   | Picks any color. It offers your theme's main colors, and a green and a red.      |
-| **Swatches**       | Your most recent colors (up to six; three on a phone). **Click** one to use it.  |
-| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too). |
-| **Save**           | Saves all annotations to the game's notes.                                       |
-| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.        |
+| Control            | What it does                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **Mode switch**    | Switches between the Highlighter and Arrows.                                                                       |
+| **Color picker**   | Picks any color. It offers your theme's main colors, and a green and a red.                                        |
+| **Swatches**       | Your most recent colors (up to six; three on a phone), always including the selected one. **Click** one to use it. |
+| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too).                                   |
+| **Save**           | Saves all annotations to the game's notes.                                                                         |
+| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.                                          |
 
 - Each mode keeps its own selected color.
-- The swatches start with your theme's colors. Each color you pick in the picker goes first, and the oldest drops off.
+- The swatches start with your theme's colors. Each color you pick in the picker goes first, and the oldest drops off. Swatches and hotkeys select a color without moving it.
 - Hotkeys while annotating:
 
 | Hotkey                                   | Action                                                        |
