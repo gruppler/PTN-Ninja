@@ -1498,6 +1498,15 @@ export default {
         container.classList.add("finishing");
         void container.offsetWidth;
         container.classList.remove("finishing");
+        // Each piece has arrived, so it takes the z-index of its place. The
+        // browser says its slide was cut short too late for that (Firefox),
+        // and a piece from the reserve would cover the next ones to move.
+        forEach(this.board.pieces, (piece, id) => {
+          const component = this.$refs[id] && this.$refs[id][0];
+          if (component) {
+            component.releaseZIndex();
+          }
+        });
         // (and the board's size, with the coordinates)
         this.sizeEased();
       }

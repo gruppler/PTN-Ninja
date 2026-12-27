@@ -259,6 +259,49 @@ test.describe("board animation", () => {
     expect(await sliding(page, "e5")).toBe(true);
   });
 
+  // While it slides, a piece has a z-index of its own (Piece.vue), above the
+  // stacks in its way. One put on its square takes that square's at once: in
+  // Firefox it used to keep it for a while, over the next pieces to move.
+  test("a slide ended by the wheel leaves its piece at its place's z-index", async ({
+    page,
+  }) => {
+    // Slowly, so that the second step is in time on a loaded machine
+    await setUI(page, {
+      animationSpeed: 0.25,
+      scrollNavigation: true,
+      scrollThreshold: 100,
+    });
+    await wheelStep(page);
+    await drawn(page);
+    expect(await sliding(page, "a1")).toBe(true);
+    // Before the browser gets to say that the slide was cut short
+    await page.evaluate(() => {
+      const held = () => {
+        const walk = (vm) =>
+          vm.$options.name === "Piece" && vm.piece && vm.piece.square === "a1"
+            ? vm
+            : vm.$children.map(walk).find(Boolean);
+        return walk(window.app).heldZIndex;
+      };
+      window.__held = [held()];
+      const unwatch = window.app.$store.watch(
+        (state) => state.game.position.tps,
+        () => {
+          unwatch();
+          window.app.$nextTick(() =>
+            window.app.$nextTick(() => window.__held.push(held()))
+          );
+        },
+        { sync: true }
+      );
+    });
+    await wheelStep(page);
+    await expect.poll(() => page.evaluate(() => window.__held.length)).toBe(2);
+    const [before, after] = await page.evaluate(() => window.__held);
+    expect(before).not.toBeNull();
+    expect(after).toBeNull();
+  });
+
   test("positions further apart each animate to the end", async ({ page }) => {
     await dispatch(page, "game/NEXT");
     await drawn(page);

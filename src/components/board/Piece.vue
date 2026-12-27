@@ -575,6 +575,12 @@ export default {
           this.releaseZIndex,
           Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
         );
+        // Sent back before its slide began, it has nowhere to go
+        this.$nextTick(() => {
+          if (this.heldZIndex !== null && !this.isSliding()) {
+            this.releaseZIndex();
+          }
+        });
       }
     },
     // Between the reserve and the board, its share of the gap under the
@@ -631,18 +637,25 @@ export default {
       if (
         event.target !== this.$el ||
         event.propertyName !== "transform" ||
-        (this.$el.getAnimations &&
-          this.$el
-            .getAnimations()
-            .some(
-              (animation) =>
-                animation.transitionProperty === "transform" &&
-                animation.playState === "running"
-            ))
+        (this.$el.getAnimations && this.isSliding())
       ) {
         return;
       }
       this.releaseZIndex();
+    },
+    // Whether it is on its way to its place (or may be, where the browser
+    // can't tell)
+    isSliding() {
+      return (
+        !this.$el.getAnimations ||
+        this.$el
+          .getAnimations()
+          .some(
+            (animation) =>
+              animation.transitionProperty === "transform" &&
+              animation.playState === "running"
+          )
+      );
     },
     transitionEnded(event) {
       this.releaseZIndex(event);
