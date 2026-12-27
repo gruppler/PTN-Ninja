@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Moving through a game stutters much less, especially in Firefox."
+    }
+  ]
+}

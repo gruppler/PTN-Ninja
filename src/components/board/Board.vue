@@ -310,6 +310,8 @@ const WHEEL_ZOOM = 0.002;
 // wheel's notch reaches it; a trackpad's pinch, sent as many small events,
 // stays under it and keeps its speed.
 const MAX_WHEEL_ZOOM = 0.1;
+// The least the 2.5D board is refitted by, in px (see zoomFitNow)
+const MIN_REFIT = 0.1;
 // The longest a change of layout (Vertical Layout) is given to settle, in
 // ms: the scene's view jumps until the board's size has been measured, and
 // no longer than this
@@ -4294,14 +4296,27 @@ export default {
         // Vertically bound
         scale = spaceBB.height / boardBB.height;
       }
-      this.x =
+      const x =
         (this.x + spaceBB.x - boardBB.x) * scale +
         ((spaceBB.width - boardBB.width) / 2) * scale;
-      this.y =
+      const y =
         (this.y + spaceBB.y - boardBB.y) * scale +
         ((spaceBB.height - boardBB.height) / 2) * scale;
-      scale *= this.scale;
-      this.scale = scale;
+      // A board that fits already stays as it is. What is measured differs
+      // by a hair from one move to the next, and easing over that would have
+      // the whole board drawn anew for every frame of it, with the pieces
+      // and the names moving on it (slow in Firefox).
+      const size = Math.max(boardBB.width, boardBB.height);
+      if (
+        Math.abs(x - this.x) < MIN_REFIT &&
+        Math.abs(y - this.y) < MIN_REFIT &&
+        Math.abs(scale - 1) * size < MIN_REFIT
+      ) {
+        return;
+      }
+      this.x = x;
+      this.y = y;
+      this.scale *= scale;
     },
     // From 2.5D to 2D, the board lies down as it stood: seen in perspective,
     // its pieces' heights easing down with it. Without that, its stacks

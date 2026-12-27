@@ -1042,8 +1042,15 @@ import { formatCount, NPS_LABELS } from "../../utilities";
 import { cloneDeep, isEmpty, isEqual } from "lodash";
 import { exportFile } from "quasar";
 
+import renderWhileShown from "../../mixins/renderWhileShown";
+
 export default {
   name: "BotSuggestions",
+  mixins: [
+    renderWhileShown(({ $store: { state } }) =>
+      Boolean(state.ui.showText && state.ui.textTab === "engines")
+    ),
+  ],
   components: {
     BotAnalysisItem,
     AnalysisItemPlaceholder,

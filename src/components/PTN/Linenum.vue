@@ -81,6 +81,34 @@ import BranchContextMenu from "../controls/BranchContextMenu";
 
 import { isNumber } from "lodash";
 
+import settled from "../../mixins/settled";
+
+// What changes with any of the game's plies
+const SETTLED = {
+  ply() {
+    return (
+      this.activePly || this.$store.state.game.ptn.branches[this.linenum.branch]
+    );
+  },
+  isSelected() {
+    return (
+      !this.unselected &&
+      Boolean(this.ply) &&
+      this.$store.state.game.ptn.branchPlies.some((p) => p.id === this.ply.id)
+    );
+  },
+  branchPointPly() {
+    if (!this.ply || !this.ply.branches || this.ply.branches.length <= 1) {
+      return null;
+    }
+    const first = this.ply.branches[0];
+    const parentId = isNumber(first) ? first : first && first.id;
+    return parentId != null && this.plies && this.plies[parentId]
+      ? this.plies[parentId]
+      : null;
+  },
+};
+
 export default {
   name: "Linenum",
   components: { BranchMenu, BranchContextMenu },
@@ -106,6 +134,7 @@ export default {
       newBranch: "",
     };
   },
+  mixins: [settled(SETTLED)],
   computed: {
     branch() {
       const text = document.createElement("textarea");
@@ -116,12 +145,6 @@ export default {
     plies() {
       return this.$store.state.game.ptn.allPlies;
     },
-    ply() {
-      return (
-        this.activePly ||
-        this.$store.state.game.ptn.branches[this.linenum.branch]
-      );
-    },
     branches() {
       return this.ply.branches.map((ply) =>
         isNumber(ply) ? this.plies[ply] : ply
@@ -130,27 +153,11 @@ export default {
     showBranch() {
       return !this.noBranch && this.linenum.branch;
     },
-    isSelected() {
-      return (
-        !this.unselected &&
-        this.$store.state.game.ptn.branchPlies.some((p) => p.id === this.ply.id)
-      );
-    },
     isInlineMode() {
       return (
         this.$store.state.ui.showAllBranches &&
         this.$store.state.ui.inlineBranches
       );
-    },
-    branchPointPly() {
-      if (!this.ply || !this.ply.branches || this.ply.branches.length <= 1) {
-        return null;
-      }
-      const first = this.ply.branches[0];
-      const parentId = isNumber(first) ? first : first && first.id;
-      return parentId != null && this.plies && this.plies[parentId]
-        ? this.plies[parentId]
-        : null;
     },
   },
   methods: {

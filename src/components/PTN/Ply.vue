@@ -93,6 +93,68 @@ import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
 import inlineMarkdown from "../../utils/inlineMarkdown";
 import { computePlyEvalSuffix } from "../../utils/evalDisplaySource";
 
+import settled from "../../mixins/settled";
+
+// What follows the position, or changes with any of the game's plies
+const SETTLED = {
+  isBranchParent() {
+    if (!this.hasBranches) {
+      return false;
+    }
+    const first =
+      this.branches && this.branches.length ? this.branches[0] : null;
+    return Boolean(first && first.id === this.ply.id);
+  },
+  // In a live PlayTak game, any ply that isn't one of the synced main-line
+  // plies is a scratch move, not one that has been played: on the main
+  // line past the live position, or in any branch
+  isUnsynced() {
+    const config = this.$store.state.game.config;
+    if (!this.ply || !config || !config.playtakLive || !config.playtakID) {
+      return false;
+    }
+    // Depend on the count so this updates as live moves arrive
+    const synced = config.playtakSyncedMainline;
+    const ply = this.ply;
+    if (ply.text === "--" || synced === undefined) {
+      return false;
+    }
+    const stored = this.ptn.allPlies[ply.id];
+    if (!stored || stored.text !== ply.text) {
+      return false;
+    }
+    return !this.$store.getters["game/isProtectedMainlinePly"](ply.id);
+  },
+  isSelected() {
+    return isBoolean(this.selected)
+      ? this.selected
+      : Boolean(this.ply) && this.position.plyID === this.ply.id;
+  },
+  isInBranch() {
+    return Boolean(this.ply) && this.branchPlyIDs.has(this.ply.id);
+  },
+  isDone() {
+    return isBoolean(this.done)
+      ? this.done
+      : !this.ply
+      ? false
+      : this.position.plyID === this.ply.id
+      ? this.position.plyIsDone
+      : this.isInBranch && this.position.plyIndex > this.ply.index;
+  },
+  displayEvaluation() {
+    if (!this.ply) return null;
+
+    // In embed mode the analysis module isn't registered; fall back to the
+    // pure helper which still renders tak/tinue and manual ?/! marks.
+    const getSuffix = this.$store.getters["analysis/plyEvalSuffix"];
+    const suffix = getSuffix
+      ? getSuffix(this.ply)
+      : computePlyEvalSuffix(this.ply, {});
+    return suffix || null;
+  },
+};
+
 export default {
   name: "Ply",
   components: { BranchMenu, Result },
@@ -133,6 +195,7 @@ export default {
       menu: false,
     };
   },
+  mixins: [settled(SETTLED)],
   computed: {
     tpsAfterValue() {
       return this.tpsAfter || this.ply.tpsAfter;
@@ -162,14 +225,6 @@ export default {
         this.ply && this.ply.branches && this.ply.branches.length > 1
       );
     },
-    isBranchParent() {
-      if (!this.hasBranches) {
-        return false;
-      }
-      const first =
-        this.branches && this.branches.length ? this.branches[0] : null;
-      return Boolean(first && first.id === this.ply.id);
-    },
     showBranchButton() {
       if (!this.hasBranches) {
         return false;
@@ -188,31 +243,6 @@ export default {
       }
       return !this.branchUI.isExpanded(this.ply);
     },
-    // In a live PlayTak game, any ply that isn't one of the synced main-line
-    // plies is a scratch move, not one that has been played: on the main
-    // line past the live position, or in any branch
-    isUnsynced() {
-      const config = this.$store.state.game.config;
-      if (!config || !config.playtakLive || !config.playtakID) {
-        return false;
-      }
-      // Depend on the count so this updates as live moves arrive
-      const synced = config.playtakSyncedMainline;
-      const ply = this.ply;
-      if (ply.text === "--" || synced === undefined) {
-        return false;
-      }
-      const stored = this.ptn.allPlies[ply.id];
-      if (!stored || stored.text !== ply.text) {
-        return false;
-      }
-      return !this.$store.getters["game/isProtectedMainlinePly"](ply.id);
-    },
-    isSelected() {
-      return isBoolean(this.selected)
-        ? this.selected
-        : this.position.plyID === this.ply.id;
-    },
     branchPlyIDs() {
       const plies = this.ptn.branchPlies;
       const ids = new Set();
@@ -220,16 +250,6 @@ export default {
         ids.add(plies[i].id);
       }
       return ids;
-    },
-    isInBranch() {
-      return this.branchPlyIDs.has(this.ply.id);
-    },
-    isDone() {
-      return isBoolean(this.done)
-        ? this.done
-        : this.position.plyID === this.ply.id
-        ? this.position.plyIsDone
-        : this.isInBranch && this.position.plyIndex > this.ply.index;
     },
     userNotes() {
       const allNotes = this.$store.state.game.comments.notes;
@@ -284,17 +304,6 @@ export default {
         return "2";
       }
       return this.ply ? this.ply.minPieceCount : null;
-    },
-    displayEvaluation() {
-      if (!this.ply) return null;
-
-      // In embed mode the analysis module isn't registered; fall back to the
-      // pure helper which still renders tak/tinue and manual ?/! marks.
-      const getSuffix = this.$store.getters["analysis/plyEvalSuffix"];
-      const suffix = getSuffix
-        ? getSuffix(this.ply)
-        : computePlyEvalSuffix(this.ply, {});
-      return suffix || null;
     },
   },
   methods: {
