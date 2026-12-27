@@ -1599,6 +1599,56 @@ test("coordinates are placed where the 2D board has them", async ({ page }) => {
     .toBeLessThan(2);
 });
 
+// The canvas's own "middle" is not the middle of a line of text, and a font
+// smaller than a pixel, scaled up, is measured in whole pixels by Firefox
+test("rank numbers are painted as low in their line as the 2D board has them", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await setUI(page, "axisLabelsSmall", false);
+  const { painted, page: dom } = await page.evaluate(async () => {
+    const { labels } = await window.app.$scene3d();
+    const style = getComputedStyle(document.querySelector(".board-container"));
+    // In a line one em high, how far under its middle the baseline is
+    const line = document.createElement("div");
+    line.style.cssText = `position:absolute;line-height:1em;font:400 200px/1 ${style.fontFamily}`;
+    line.innerHTML =
+      '4<span style="display:inline-block;width:0;height:0"></span>';
+    document.body.append(line);
+    const box = line.getBoundingClientRect();
+    const foot = line.lastChild.getBoundingClientRect().bottom;
+    line.remove();
+    const em = 0.23;
+    const group = { add: (mesh) => meshes.push(mesh), remove() {} };
+    const meshes = [];
+    const made = labels.createLabels(group, () => {});
+    made.set(
+      {
+        size: 6,
+        gap: 0,
+        hole: { z1: 3 },
+        frame: { x0: -3.5, z1: 3.5 },
+      },
+      [{ text: "4", x: -3.4, z: 0, align: "left" }],
+      { color: "#000", font: style.fontFamily, em }
+    );
+    // The lowest row of the number's ink (its foot is flat)
+    const { canvas, scale } = meshes[meshes.length - 1].userData;
+    const { data, width, height } = canvas
+      .getContext("2d")
+      .getImageData(0, 0, canvas.width, canvas.height);
+    let bottom = null;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 127) bottom = Math.floor(i / 4 / width) + 1;
+    }
+    return {
+      painted: (bottom - height / 2) / (em * scale),
+      page: (foot - box.top) / 200 - 0.5,
+    };
+  });
+  expect(Math.abs(painted - dom)).toBeLessThan(0.03);
+});
+
 // With the coordinates on the frame, each band that holds them has as much
 // frame outside a label's line box as between it and the squares (the
 // panel, under it in the vertical layout): the rank numbers' across the

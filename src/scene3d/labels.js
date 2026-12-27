@@ -9,7 +9,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
-import { letterInk } from "../utils/letterInk";
+import { letterInk, lineBaseline } from "../utils/letterInk";
 import { LIP } from "./dimensions";
 import { litShader } from "./lights";
 
@@ -81,24 +81,27 @@ function disposePlane(mesh) {
 // is painted with its ink's middle on its `z`: its baseline half the height
 // of a letter with an ascender under it (utils/letterInk.js), as
 // Board.vue's .x-axis sets the letters between the board and the reserve.
-// One beside the board, with the middle of its em on its `z`.
+// One beside the board, with the middle of its line on its `z`, as the page
+// sets the 2D board's .y-axis. The text is drawn at its size in the canvas's
+// own pixels, not scaled up from a fraction of one: Firefox measures a font
+// in whole pixels, and would set it far off.
 function paint(mesh, labels, { color, family, em }) {
   const { canvas, rect, scale } = mesh.userData;
   const ctx = canvas.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.scale(scale, scale);
-  ctx.font = `400 ${em}px ${family}`;
+  const px = em * scale;
+  ctx.font = `400 ${px}px ${family}`;
   ctx.fillStyle = color;
-  const ink = letterInk(family) * em;
+  ctx.textBaseline = "alphabetic";
+  const ink = (letterInk(family) / 2) * px;
+  const line = lineBaseline(family) * px;
   labels.forEach((label) => {
-    const centred = label.align === "center";
     ctx.textAlign = label.align;
-    ctx.textBaseline = centred ? "alphabetic" : "middle";
     ctx.fillText(
       label.text,
-      label.x - rect.x0,
-      label.z - rect.z0 + (centred ? ink / 2 : 0)
+      (label.x - rect.x0) * scale,
+      (label.z - rect.z0) * scale + (label.align === "center" ? ink : line)
     );
   });
   mesh.material.map.needsUpdate = true;

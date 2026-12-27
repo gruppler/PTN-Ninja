@@ -5,12 +5,23 @@
 // it; scene3d/labels.js on the 3D frame). Measured anew each time: a font
 // still loading measures as its fallback until it has loaded.
 let inkContext = null;
-export function letterInk(family, weight = 400) {
+const measure = (family, weight) => {
   if (!inkContext) {
     inkContext = document.createElement("canvas").getContext("2d");
   }
   inkContext.font = `${weight} 100px ${family}`;
-  return inkContext.measureText("b").actualBoundingBoxAscent / 100;
+  return inkContext.measureText("b");
+};
+export function letterInk(family, weight = 400) {
+  return measure(family, weight).actualBoundingBoxAscent / 100;
+}
+
+// How far under the middle of its line the page sets a text's baseline, in
+// em: the line's middle is halfway between the font's ascent and descent.
+// (A canvas's "middle" is the middle of the em, which is higher.)
+export function lineBaseline(family, weight = 400) {
+  const metrics = measure(family, weight);
+  return (metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 200;
 }
 
 // How wide the line of `text` is as the page lays it out in `host`'s font
