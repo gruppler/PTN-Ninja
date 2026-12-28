@@ -15,6 +15,7 @@
           <q-item
             v-else
             clickable
+            v-close-popup="!item.children"
             @click="
               item.disable || item.children
                 ? null
@@ -250,6 +251,16 @@ export default {
           this.share(option.children, option.label);
         };
       });
+
+      const discordUrl = this.$store.getters["online/discordUrl"];
+      if (discordUrl) {
+        actions.push({
+          id: "discord",
+          label: this.$t("Open in Discord"),
+          icon: "discord",
+          action: () => window.open(discordUrl, "_blank", "noopener"),
+        });
+      }
 
       return actions;
     },

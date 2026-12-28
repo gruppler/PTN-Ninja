@@ -33,6 +33,15 @@ export const isMirrored = (state, getters, rootState) =>
     (state.currentGame && state.currentGame.game) || rootState.game.config
   );
 
+// The current game's Discord thread, if takBot says it has one that's still
+// there. Null until its document arrives
+export const discordUrl = (state, getters) => {
+  const discord = getters.isCurrentGame && state.currentGame.game?.discord;
+  return discord && discord.exists === true
+    ? `https://discord.com/channels/${discord.guildId}/${discord.channelId}`
+    : null;
+};
+
 export const mySeat = (state, getters) => {
   const game = state.currentGame && state.currentGame.game;
   return state.user && !getters.isMirrored

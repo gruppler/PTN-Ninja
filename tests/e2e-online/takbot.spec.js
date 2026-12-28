@@ -538,6 +538,56 @@ test("a takBot game that ends shows its result and moves to Recent", async ({
   ).toBe("R-0");
 });
 
+const DISCORD = { guildId: "1", channelId: "2", parentId: "3", exists: true };
+
+/** Open the Share menu of a takBot game once its document has arrived */
+async function openShareMenu(page, discord) {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES, discord });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await page.waitForFunction(
+    () => window.app.$store.state.online.currentGame.game,
+    null,
+    { timeout: TIMEOUT }
+  );
+  await page.locator("#left-drawer .q-btn:has(.mdi-export)").first().click();
+  await expect(shareItem(page, "Copy")).toBeVisible();
+}
+
+const shareItem = (page, label) =>
+  page.locator(".q-menu .q-item", { hasText: label });
+
+test("Share opens a takBot game's Discord thread in a new tab", async ({
+  page,
+}) => {
+  await openShareMenu(page, DISCORD);
+  await page.evaluate(() => {
+    window.opened = [];
+    window.open = (...args) => {
+      window.opened.push(args);
+      return null;
+    };
+  });
+  await shareItem(page, "Open in Discord").click();
+  expect(await page.evaluate(() => window.opened)).toEqual([
+    ["https://discord.com/channels/1/2", "_blank", "noopener"],
+  ]);
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+});
+
+for (const [which, discord] of [
+  ["whose thread was deleted", { ...DISCORD, exists: false }],
+  ["without a thread", null],
+]) {
+  test(`Share has no Discord action for a takBot game ${which}`, async ({
+    page,
+  }) => {
+    await openShareMenu(page, discord);
+    await expect(shareItem(page, "Open in Discord")).toHaveCount(0);
+  });
+}
+
 test("a missing takBot game is unavailable", async ({ page }) => {
   await signInAsGuest(page);
   await page.goto(`/g/${takbotGameID()}`);

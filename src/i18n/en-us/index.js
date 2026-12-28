@@ -267,6 +267,7 @@ export default {
   "Online Game": "Online Game | Online Games",
   Opacity: "Opacity",
   Open: "Open", // Games with an open seat
+  "Open in Discord": "Open in Discord",
   Opening: "Opening",
   "Opening Explorer": "Opening Explorer",
   Openings: "Openings",
