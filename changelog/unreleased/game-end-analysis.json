@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "The suggestion bar's analysis buttons still work at the end of a finished game."
+    }
+  ]
+}

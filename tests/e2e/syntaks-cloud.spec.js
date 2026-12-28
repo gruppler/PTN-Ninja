@@ -265,12 +265,14 @@ test("it's on by default, with no settings button", async ({
     await page.waitForFunction(
       () => window.app && window.app.$store && window.app.$game
     );
-    const engines = await page.evaluate(async () => {
+    const engines = await page.evaluate(async (ptn) => {
       const store = window.app.$store;
+      // (the starting game, still loading, would bring back its own tab)
+      await store.dispatch("game/ADD_GAME", { ptn, name: "First Visit" });
       await store.dispatch("ui/SET_UI", ["showText", true]);
       await store.dispatch("ui/SET_UI", ["textTab", "engines"]);
       return store.state.analysis.activeBots;
-    });
+    }, PTN);
     expect(engines).toEqual(["tiltak", "syntaks-cloud", "tinue-solver"]);
 
     // The others have limits to set; the server sets this one's

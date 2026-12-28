@@ -516,8 +516,18 @@ export default {
           (this.pieceCounts[this.piece.type] -
             this.stackIndex -
             1 +
-            this.dbsExtra) %
+            (this.piece.isCapstone ? 0 : this.dbsExtra)) %
           this.config.size;
+        if (
+          this.dbsExtra &&
+          !this.piece.isCapstone &&
+          this.stackColor === 2 &&
+          this.stackIndex === 0
+        ) {
+          // The flat lent to player 2 has two empty places under it (where
+          // the double stack would be): it rests on what's below them
+          z -= Math.min(z, 2);
+        }
       } else {
         // 2D
         z = (this.pieceCounts.total - this.stackIndex) / this.pieceCounts.total;

@@ -382,7 +382,11 @@
     </div>
     <smooth-reflow class="relative-position">
       <template v-if="!collapsed">
-        <q-item v-if="isGameEnd" class="flex-center toolbar-analysis">
+        <!-- At the end of a game, only when there are no buttons to show -->
+        <q-item
+          v-if="isGameEnd && !showBigButtons"
+          class="flex-center toolbar-analysis"
+        >
           {{ $t("analysis.gameOver") }}
         </q-item>
         <template
@@ -942,7 +946,7 @@ export default {
       const state = this.resolvedBotState;
       return (
         !this.isEmbedded &&
-        !this.isGameEnd &&
+        this.analysisSource !== "openings" &&
         !this.botSuggestion &&
         (!state ||
           (!state.isInteractiveEnabled &&
