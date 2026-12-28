@@ -1,6 +1,7 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { generateName, isDefaultName } from "../../Game/base";
 import { isMirrored } from "../../Game/online";
+import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
 import Tag from "../../Game/PTN/Tag";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
 import {
@@ -860,10 +861,19 @@ const removeServerPlies = (dispatch, rootState, kept) => {
   }
 };
 
+// Server comments as notes. Like the user's own, they're marked as text, not to
+// be read as an analysis, a time or a player's message, and have no braces,
+// which would end them in the PTN.
+const commentNotes = (comments) =>
+  (comments || [])
+    .map((comment) => String(comment).replace(/[{}]/g, "").trim())
+    .filter(Boolean)
+    .map((comment) => USER_NOTE_PREFIX + comment);
+
 // Append server plies ({ ply, comments }) to the synced main line, and add
 // their comments, if any, to their notes. That only happens here, as a ply
-// arrives. game/APPEND_PLIES commits
-// synchronously, so a ply that fails to apply throws here.
+// arrives. game/APPEND_PLIES commits synchronously, so a ply that fails to
+// apply throws here.
 const appendServerPlies = (dispatch, rootState, plies, syncedMainlineCount) => {
   dispatch(
     "game/APPEND_PLIES",
@@ -872,13 +882,14 @@ const appendServerPlies = (dispatch, rootState, plies, syncedMainlineCount) => {
   );
 
   const notes = {};
-  if (plies.some(({ comments }) => comments && comments.length)) {
-    const mainline = localMainline(rootState);
-    plies.forEach(({ comments }, i) => {
-      if (comments && comments.length) {
-        notes[mainline[syncedMainlineCount + i].id] = comments;
-      }
-    });
+  const mainline = localMainline(rootState);
+  plies.forEach(({ comments }, i) => {
+    const messages = commentNotes(comments);
+    if (messages.length) {
+      notes[mainline[syncedMainlineCount + i].id] = messages;
+    }
+  });
+  if (Object.keys(notes).length) {
     dispatch("game/ADD_SERVER_NOTES", notes, { root: true });
   }
 };

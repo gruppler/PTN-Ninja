@@ -96,7 +96,7 @@ const expectPanelNotes = (page, notes) =>
     )
     .toEqual(notes);
 
-/** Every note of the local game, by ply ID */
+/** Every note of the local game as it's stored, by ply ID */
 const allNotes = (page) =>
   page.evaluate(() =>
     Object.fromEntries(
@@ -105,6 +105,9 @@ const allNotes = (page) =>
       )
     )
   );
+
+const expectAllNotes = (page, notes) =>
+  expect.poll(() => allNotes(page), { timeout: TIMEOUT }).toEqual(notes);
 
 const openList = async (page, filter) => {
   await page.evaluate((filter) => {
@@ -260,8 +263,8 @@ test("move comments are that move's notes", async ({ page }) => {
   await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
   await page.waitForTimeout(500);
   expect(await allNotes(page)).toEqual({
-    1: ["good luck"],
-    3: ["nice", "again"],
+    1: ["*good luck"],
+    3: ["*nice", "*again"],
   });
 
   // A note the viewer adds stays when more of the game arrives, and all of
@@ -271,7 +274,7 @@ test("move comments are that move's notes", async ({ page }) => {
   );
   await setTakbotPlies(id, [...withComments, "b2"]);
   await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
-  const notes = { 1: ["good luck"], 3: ["nice", "again", "mine"] };
+  const notes = { 1: ["*good luck"], 3: ["*nice", "*again", "mine"] };
   expect(await allNotes(page)).toEqual(notes);
   await page.waitForTimeout(500);
   await page.goto("/");
@@ -282,7 +285,7 @@ test("move comments are that move's notes", async ({ page }) => {
   // Moves undone in Discord take their notes with them
   await setTakbotPlies(id, withComments.slice(0, 3));
   await expectPanelPlies(page, PLIES);
-  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+  expect(await allNotes(page)).toEqual({ 1: ["*good luck"] });
 
   // Another move in their place has its own
   await setTakbotPlies(id, [
@@ -290,7 +293,7 @@ test("move comments are that move's notes", async ({ page }) => {
     { ply: "b4", comments: ["instead"] },
   ]);
   await expectPanelPlies(page, [...PLIES, "b4"]);
-  expect(await allNotes(page)).toEqual({ 1: ["good luck"], 3: ["instead"] });
+  expect(await allNotes(page)).toEqual({ 1: ["*good luck"], 3: ["*instead"] });
 });
 
 /** Play moves of the viewer's own from the current position */
@@ -301,10 +304,8 @@ const playAhead = (page, plies) =>
     }
   }, plies);
 
-const undo = async (page) => {
-  await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
-  await page.waitForTimeout(500);
-};
+const undo = (page) =>
+  page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
 
 test("undoing a move played ahead keeps the comments that came since", async ({
   page,
@@ -318,16 +319,16 @@ test("undoing a move played ahead keeps the comments that came since", async ({
   await playAhead(page, ["d4", "b2"]);
   await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
   await setTakbotPlies(id, [...PLIES, { ply: "d4", comments: ["nice"] }]);
-  await expect.poll(() => allNotes(page)).toEqual({ 3: ["nice"] });
+  await expectAllNotes(page, { 3: ["*nice"] });
 
   await undo(page);
   await expectPanelPlies(page, [...PLIES, "d4"]);
-  expect(await allNotes(page)).toEqual({ 3: ["nice"] });
+  await expectAllNotes(page, { 3: ["*nice"] });
 
   // Redoing it does too
   await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
   await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
-  expect(await allNotes(page)).toEqual({ 3: ["nice"] });
+  await expectAllNotes(page, { 3: ["*nice"] });
 });
 
 test("Undo after an undo in Discord keeps the comments of the moves left", async ({
@@ -342,10 +343,12 @@ test("Undo after an undo in Discord keeps the comments of the moves left", async
 
   await setTakbotPlies(id, plies);
   await expectPanelPlies(page, PLIES);
-  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+  await expectAllNotes(page, { 1: ["*good luck"] });
   await undo(page);
+  // Nothing may change
+  await page.waitForTimeout(500);
   await expectPanelPlies(page, PLIES);
-  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+  await expectAllNotes(page, { 1: ["*good luck"] });
 });
 
 test("comments join the notes the viewer made on a move played ahead", async ({
@@ -365,14 +368,85 @@ test("comments join the notes the viewer made on a move played ahead", async ({
     ...PLIES,
     { ply: "d4", comments: ["nice", "again"] },
   ]);
-  await expect
-    .poll(() => allNotes(page))
-    .toEqual({ 3: ["nice", "again", "mine"] });
+  await expectAllNotes(page, { 3: ["*nice", "*again", "mine"] });
 
   // Undoing the viewer's note leaves the comments
   await undo(page);
   await expectPanelPlies(page, [...PLIES, "d4"]);
-  expect(await allNotes(page)).toEqual({ 3: ["nice", "again"] });
+  await expectAllNotes(page, { 3: ["*nice", "*again"] });
+});
+
+test("comments show as they were typed in Discord", async ({ page }) => {
+  // Each of these means something else in PTN: an evaluation, a time, a
+  // player's message, a drawing, and the end of a comment
+  const typed = {
+    a1: ["+1", "100% agree"],
+    e5: ["12:34 hi", "50% sure"],
+    c3: ["@bob look: nice"],
+    d4: ["draw: a1=#ff0000", "a } b {"],
+  };
+  const shown = { ...typed, d4: ["draw: a1=#ff0000", "a  b"] };
+  const plies = Object.keys(typed);
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: plies.map((ply) => ({ ply, comments: typed[ply] })),
+  });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await showNotes(page);
+
+  const check = async () => {
+    await expectPanelPlies(page, plies);
+    for (const ply of plies) {
+      await selectPly(page, ply);
+      await expectPanelNotes(page, shown[ply]);
+    }
+    // None is taken for a chat message or a saved analysis
+    expect(
+      await page.evaluate(() => {
+        const { chatlog, notes } = window.app.$store.state.game.comments;
+        return {
+          chatlog: Object.keys(chatlog),
+          evaluations: Object.values(notes)
+            .flat()
+            .filter((note) => note.evaluation !== null).length,
+        };
+      })
+    ).toEqual({ chatlog: [], evaluations: 0 });
+  };
+  await check();
+  await page.waitForTimeout(500);
+  await page.goto("/");
+  await waitForGame(page, id);
+  await showNotes(page);
+  await check();
+});
+
+test("comments changed in Discord replace those a move brought back", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  const withD4 = (...comments) => [...PLIES, { ply: "d4", comments }];
+  await seedTakbotGame(id, { plies: withD4("nice") });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/ADD_NOTE", { message: "mine", plyID: 3 })
+  );
+  await playAhead(page, ["b2"]);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+
+  // The move is undone in Discord, and the viewer's Undo brings it back
+  await setTakbotPlies(id, PLIES);
+  await expectPanelPlies(page, PLIES);
+  await undo(page);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await expectAllNotes(page, { 3: ["*nice", "mine"] });
+
+  // It's played again in Discord, with another comment
+  await setTakbotPlies(id, withD4("nice", "again"));
+  await expectAllNotes(page, { 3: ["*nice", "*again", "mine"] });
 });
 
 const names = (page) =>

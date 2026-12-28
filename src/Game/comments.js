@@ -353,12 +353,15 @@ export default class GameComments {
       const own = this.notes[id] || [];
       this.notes = omit(this.notes, id);
       messages.forEach((message) => this._addComment("notes", message, id));
-      // Redoing a move the server took back brings its notes back too, so
-      // they may be here already when the server has the move again
-      const hasThem = this.notes[id].every(
-        (note, j) => own[j] && own[j].message === note.message
-      );
-      this.notes[id].push(...(hasThem ? own.slice(messages.length) : own));
+      // Redoing a move the server took back brings its notes back too, so some
+      // or all of them may lead the move's own when the server has it again
+      let known = 0;
+      this.notes[id].forEach(({ message }) => {
+        if (own[known] && own[known].message === message) {
+          known++;
+        }
+      });
+      this.notes[id].push(...own.slice(known));
       hasAdded = true;
     }
     return hasAdded;
