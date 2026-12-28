@@ -508,6 +508,7 @@ export default {
   // Abbreviations for tight spaces, like game lists
   openingsShort: {
     "double black stack": "DBS",
+    "no-edge swap": "No-Edge",
     "no-swap": "No Swap",
     swap: "Swap",
   },
