@@ -4,6 +4,11 @@ name: Build and deploy
 #   dev    -> ptn-ninja-staging
 #   online -> ptn-ninja-dev
 #   main   -> ptn-ninja (live)
+#
+# `online` also deploys the Cloud Functions, Firestore rules and indexes. The
+# three sites share one Firebase project, so those are the whole project's:
+# only one branch may deploy them, or each push would undo the other's.
+# `online` holds the newest of each. Its site reads the staging takBot's games.
 on:
   push:
     branches: [dev, online, main]
@@ -53,11 +58,25 @@ jobs:
         # Every site but the live one gets a debug build, which uses the PlayTak
         # beta and lists the unreleased changes in What's New
         run: yarn ${{ github.ref_name == 'main' && 'build' || 'build:dev' }}
+        env:
+          # The collection of public online games: the staging takBot's for
+          # the dev site, and the real one everywhere else
+          GAMES_PREFIX: ${{ github.ref_name == 'online' && 'staging_' || '' }}
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PTN_NINJA }}
+
+      # Before the site, so the site never runs ahead of its rules
+      - name: Install the functions' dependencies
+        if: github.ref_name == 'online'
+        run: npm ci
+        working-directory: functions
+
+      - name: Deploy functions, Firestore rules and indexes
+        if: github.ref_name == 'online'
+        run: npx firebase deploy --project ptn-ninja --only functions,firestore:rules,firestore:indexes --non-interactive
 
       - name: Deploy to ${{ steps.site.outputs.name }}
         run: npx firebase deploy --project ptn-ninja --only "hosting:${{ steps.site.outputs.name }}" --non-interactive
