@@ -360,7 +360,6 @@
 <script>
 import PlyPreview from "../components/controls/PlyPreview";
 import Result from "../components/PTN/Result";
-import { getLocalConfig } from "../Game/online";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -425,7 +424,7 @@ export default {
         : true;
     },
     isDuplicable() {
-      return !this.game.config.isOnline || this.hasEnded;
+      return this.$store.getters["game/canDuplicate"];
     },
     playtakID() {
       return getPlaytakIDFromGame(this.game);
@@ -498,10 +497,7 @@ export default {
       }
     },
     duplicate() {
-      this.$store.dispatch("game/ADD_GAME", {
-        ...this.$game,
-        config: getLocalConfig(this.$game.config),
-      });
+      this.$store.dispatch("game/DUPLICATE_GAME");
     },
   },
 };

@@ -10,6 +10,7 @@ import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
+import { getLocalConfig } from "../../Game/online";
 import TPS from "../../Game/PTN/TPS";
 import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
@@ -478,7 +479,7 @@ export const IMPORT_FROM_CLIPBOARD = async function ({ dispatch, getters }) {
 };
 
 export const REPLACE_GAME = function (
-  { commit, dispatch, state },
+  { commit, dispatch, getters, state },
   { index, ptn, gameState }
 ) {
   if (index < 0) {
@@ -515,17 +516,25 @@ export const REPLACE_GAME = function (
           dispatch("UNDO", game);
         },
         options: {
-          actions: [
-            {
-              icon: "open_in_new",
-              label: i18n.t("Duplicate"),
-              color: "primary",
-              handler: () => {
-                dispatch("UNDO", game);
-                dispatch("ADD_GAME", game);
-              },
-            },
-          ],
+          actions: getters.canDuplicate
+            ? [
+                {
+                  icon: "open_in_new",
+                  label: i18n.t("Duplicate"),
+                  color: "primary",
+                  handler: () => {
+                    // The copy is made as it's dispatched, before the undo.
+                    // Undo is for the current game, so if another has been
+                    // opened since, this one stays replaced
+                    const isCurrent = Vue.prototype.$game === game;
+                    dispatch("DUPLICATE_GAME", game);
+                    if (isCurrent) {
+                      dispatch("UNDO", game);
+                    }
+                  },
+                },
+              ]
+            : [],
         },
       });
     });
@@ -535,6 +544,31 @@ export const REPLACE_GAME = function (
     dispatch("SAVE_CURRENT_GAME_STATE");
   }
   return game;
+};
+
+// Add a copy of a game, by default the current one, as a local one, unless it's
+// an online game that's still being played (game/canDuplicate). Every way of
+// duplicating a game comes through here
+export const DUPLICATE_GAME = function (
+  { dispatch, getters },
+  game = Vue.prototype.$game
+) {
+  const isAllowed =
+    game === Vue.prototype.$game
+      ? getters.canDuplicate
+      : !game.config.isOnline || game.config.hasEnded;
+  if (!isAllowed) {
+    return;
+  }
+  return dispatch("ADD_GAME", {
+    ...game,
+    // Getters, which the spread leaves out
+    state: game.minState,
+    annotations: game.annotations,
+    config: getLocalConfig(game.config),
+    // Not shared: each goes on to record its own changes
+    history: game.history.concat(),
+  });
 };
 
 export const REMOVE_GAME = async function (

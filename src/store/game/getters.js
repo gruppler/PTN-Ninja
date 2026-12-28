@@ -76,6 +76,17 @@ export const disabledOptions = (state, getters, rootState, rootGetters) => {
   return disabled;
 };
 
+// Whether the current game can be duplicated: any local game, and an online one
+// once it has ended, by its document or, without it, the local game's config
+export const canDuplicate = (state, getters, rootState, rootGetters) => {
+  const config = state.config || {};
+  return Boolean(
+    !config.isOnline ||
+      config.hasEnded ||
+      (rootGetters["online/isCurrentGame"] && rootGetters["online/hasEnded"])
+  );
+};
+
 export const currentBranchIndex = (state) => {
   const branches = state.ptn.branchMenu;
   const index = findLastIndex(

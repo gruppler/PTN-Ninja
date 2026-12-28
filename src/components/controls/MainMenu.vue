@@ -39,7 +39,11 @@
             </q-item-label>
           </q-item-section>
         </q-item>
-        <q-item @click="$emit('duplicate')" clickable>
+        <q-item
+          @click="canDuplicate && $emit('duplicate')"
+          :disable="!canDuplicate"
+          clickable
+        >
           <q-item-section side>
             <q-icon name="copy" />
           </q-item-section>
@@ -122,6 +126,9 @@ import {
 export default {
   name: "MainMenu",
   computed: {
+    canDuplicate() {
+      return this.$store.getters["game/canDuplicate"];
+    },
     appVersion() {
       return getShownVersion();
     },
