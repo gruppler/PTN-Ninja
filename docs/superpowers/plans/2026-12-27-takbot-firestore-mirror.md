@@ -72,7 +72,7 @@ Both documents are written whole (`set`, not `update`) from the same reading of 
     players: [null, null], // PTN Ninja uids: none in this plan
     discordIds: [player1Id, player2Id], // [null, null] when unknown
     playerNames: [player1, player2],
-    // flatCounts, stackCounts, showRoads: copied when game.json has them
+    // flatCounts, stackCounts, showRoads: always written (false when game.json says false, else true); omitted when the game has no game.json
   },
   tags: {
     player1, player2, size, // size a number
@@ -232,7 +232,7 @@ Assertions:
 **Interfaces:**
 
 - Produces, from `mirror/config.js`:
-  - `loadConfig(file = path.join(__dirname, "..", "mirror.json")): object | null` — `null` when the file is missing. Otherwise the parsed file with defaults `collectionPrefix: ""`, `guilds: {}`, `appUrl: null`. Throws `Error("mirror.json: <what>")` when `projectId` is missing, when `collectionPrefix` has characters outside `[A-Za-z0-9_]`, or when the JSON is invalid.
+  - `loadConfig(file = path.join(__dirname, "..", "mirror.json")): object | null` — `null` when the file is missing. Otherwise the parsed file with defaults `guilds: {}`, `appUrl: null`. Throws `Error("mirror.json: <what>")` when `projectId` or `collectionPrefix` is missing (`""` is production's), when `appUrl` isn't an http(s) URL, when `collectionPrefix` has characters outside `[A-Za-z0-9_]`, or when the JSON is invalid.
 - `mirror.json.template`:
 
 ```json
@@ -359,7 +359,7 @@ Assertions:
   - For a game id found in a `data/*/meta/game.json` without `tps/`, `buildGame` gets that `channelId`, and `discord` from its `meta/discord.json` (`exists: true`) if the file is there, else `null`. Every other game gets `channelId: null, discord: null`.
   - `buildGame` returning `null` puts the id in `noResult`; throwing puts it in `failed` with the message; neither stops the run.
   - Writes are sequential, at most 20 a second; `dryRun` builds everything and writes nothing.
-- `scripts/import-history.js [--dry-run]`: loads the config (exits 1 with a message if there is none), runs `importHistory`, prints the four counts and the `failed` list, exits 0.
+- `scripts/import-history.js [--dry-run]`: loads the config (exits 1 with a message if there is none), runs `importHistory`, prints the collection, the four counts and the `failed` list. It stops after 10 failed writes in a row, and exits 1 if any write failed (0 when the only failures are unreadable files).
 
 - [ ] **Step 1: Write the failing tests** (`test/mirror-import.test.js`, fake store): four PTN files in a temp root (one ended with a result, one ended belonging to a channel folder with `game.json` and `discord.json`, one ongoing with `tps/`, one with moves and no result) plus one with an illegal ply. Assert the four lists; that the channel game's `discordIds` are its `game.json`'s; that `dryRun` makes no store call and returns the same lists; that running twice calls `writeGame` with equal documents both times.
 - [ ] **Step 2: Write the failing emulator test** (`test/firestore/import.test.js`): import two games, run again, the collection holds exactly two games.
@@ -465,7 +465,7 @@ In order. Each is reversible except the import, which only adds documents and ca
 1. **Service account.** In the `ptn-ninja` Firebase project, create a service account with the Cloud Datastore User role and a key. Put the key on the host at `/root/takbot-firebase/key.json` (mode 600), outside both checkouts.
 2. **Rules and indexes.** From this worktree: `firebase deploy --only firestore:rules,firestore:indexes`. This publishes `online`'s whole rules file, including the online v1 rules that are not in production today. If that is not wanted yet, deploy only after trimming, or wait.
 3. **Staging config.** In `/root/takBot-staging`, write `mirror.json` from the template: `collectionPrefix` `"staging_"`, `appUrl` the staging site, `guilds` the server the staging bot plays in. Deploy branch `mirror` with `scripts/deploy.sh staging mirror`.
-4. **Staging check.** Note the staging bot's memory before and after (`pm2 list`); more than about 150 MB over the old figure is worth stopping for. Play a game through in Discord with the staging PTN Ninja open on it (built with `GAMES_PREFIX=staging_`): start, moves, undo, draw offer, resignation, rematch, `/end`, deleting a thread. Then rename `key.json` for a minute mid-game, play on, put it back, restart the bot, and confirm the game catches up.
+4. **Staging check.** Note the staging bot's memory before and after (`pm2 list`); more than about 150 MB over the old figure is worth stopping for. Play a game through in Discord with the staging PTN Ninja open on it (built with `GAMES_PREFIX=staging_`): start, moves, undo, draw offer, resignation, rematch, `/end`, deleting a thread. Check the log line `Mirroring to staging_gamesPublic` at start. Then test an outage: block the host's access to Firestore mid-game (or take the service account's role away for a minute), play on, restore it without restarting, and confirm the game catches up; repeat with a restart during the outage. Renaming the key proves nothing: it is read once, at start.
 5. **Staging import.** `npm run import-history -- --dry-run`, read the counts and the failed list, then without `--dry-run`.
 6. **Production.** `mirror.json` in `/root/takBot-prod` with an empty prefix, the main Tak server's id and `#tak-challenges` as its home channel, and no `appUrl` until the PTN Ninja side is released. Deploy, check memory, run the import. Add `appUrl` when PTN Ninja ships.
 
