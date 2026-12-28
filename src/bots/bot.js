@@ -755,11 +755,11 @@ export default class Bot {
     );
   }
 
+  // At the end of a game too: it waits there for a position to search
   get isInteractiveAvailable() {
     return (
       this.state.isInteractiveEnabled ||
       (this.meta.isInteractive &&
-        !this.isGameEnd &&
         this.state.isReady &&
         !this.state.isAnalyzingGame &&
         !this.state.isAnalyzingBranch &&
