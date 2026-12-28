@@ -5,5 +5,6 @@
       "type": "added",
       "description": "Watch Discord games played through takBot: find them under Online, and jump to a game's Discord thread from the Share menu."
     }
-  ]
+  ],
+  "deploy": "Deploy the functions, the Firestore rules and the Firestore indexes too: firebase deploy --only functions,firestore"
 }

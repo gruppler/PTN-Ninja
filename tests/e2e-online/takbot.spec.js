@@ -514,6 +514,48 @@ test("tags PTN can't hold are left out, and the game still opens", async ({
   expect(warnings[0]).toContain("abandoned");
 });
 
+/** How a display option's row shows in Settings */
+const settingRow = async (page, key) => {
+  const toggle = page.locator(`[data-setting="ui:${key}"] .q-toggle`);
+  await expect(toggle).toBeVisible();
+  return {
+    on: (await toggle.getAttribute("aria-checked")) === "true",
+    disabled: (await toggle.getAttribute("aria-disabled")) === "true",
+  };
+};
+
+for (const [which, config, flatCounts] of [
+  [
+    "with flat counts off turns that option off and disables it",
+    { flatCounts: false },
+    { on: false, disabled: true },
+  ],
+  ["leaves its options on by default", {}, { on: true, disabled: false }],
+]) {
+  test(`an ongoing takBot game ${which}`, async ({ page }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: PLIES, config });
+    await signInAsGuest(page);
+    await openLink(page, id);
+    await expectPanelPlies(page, PLIES);
+    // The viewer's own choice is to show them all
+    await page.evaluate(async () => {
+      const { $router, $store } = window.app;
+      for (const key of ["flatCounts", "stackCounts", "showRoads"]) {
+        await $store.dispatch("ui/SET_UI", [key, true]);
+      }
+      $router.push("/settings/board");
+    });
+    expect(await settingRow(page, "flatCounts")).toEqual(flatCounts);
+    for (const key of ["stackCounts", "showRoads"]) {
+      expect(await settingRow(page, key)).toEqual({
+        on: true,
+        disabled: false,
+      });
+    }
+  });
+}
+
 /** The listed games: their names, online ids and storage keys */
 const listedGames = (page) =>
   page.evaluate(async () => {

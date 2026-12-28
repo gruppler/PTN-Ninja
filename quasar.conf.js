@@ -23,6 +23,11 @@ module.exports = function (ctx) {
     fs.readFileSync(path.join(__dirname, "package.json"), "utf-8")
   ).version;
 
+  // .env's values. dotenv also puts those that the shell doesn't set in
+  // process.env, so there GAMES_PREFIX is the shell's if it has one.
+  const dotenv = require("dotenv").config().parsed;
+  const { GAMES_PREFIX } = process.env;
+
   return {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
@@ -69,7 +74,8 @@ module.exports = function (ctx) {
 
     build: {
       env: {
-        ...require("dotenv").config().parsed,
+        ...dotenv,
+        ...(GAMES_PREFIX === undefined ? {} : { GAMES_PREFIX }),
         PLAYTAK_BETA: ctx.dev || ctx.debug,
         PLAYTAK_USE_PROXY: ctx.dev,
         APP_VERSION: appVersion,

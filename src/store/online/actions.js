@@ -14,9 +14,12 @@ import {
 export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 
 // The Firestore collection of public games. Staging reads its own copy of the
-// games mirrored from takBot, under a prefix set in .env. Only the path
-// changes: the Vuex state keys are the same.
+// games mirrored from takBot, under a prefix set in the environment or .env.
+// Only the path changes: the Vuex state keys are the same.
 const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
+if (process.env.GAMES_PREFIX) {
+  console.info(`Public online games: ${GAMES_PUBLIC}`);
+}
 
 // One init promise per store instance (`this` in an action is the store)
 const initPromises = new WeakMap();
