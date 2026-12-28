@@ -194,6 +194,7 @@ import GameThumbnail from "./GameThumbnail.vue";
 import ListSelect from "./ListSelect.vue";
 import Result from "../PTN/Result";
 
+import { isMirrored } from "../../Game/online";
 import { uiOptions } from "../../dialogs/GameInfo";
 import { compact, sortBy, uniqBy, without } from "lodash";
 
@@ -570,7 +571,11 @@ export default {
       return this.activeGameIDs.includes(game.config.id);
     },
     canClose(game) {
-      return game.config.isOpen && game.createdBy === this.user.uid;
+      return (
+        !isMirrored(game) &&
+        game.config.isOpen &&
+        game.createdBy === this.user.uid
+      );
     },
     close(game) {
       this.prompt({

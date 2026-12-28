@@ -96,8 +96,127 @@ async function signInAsGuest(page) {
   return page.evaluate(() => window.app.$store.state.online.user.uid);
 }
 
+/** A JSON value in the Firestore REST API's form */
+function toValue(value) {
+  if (value === null || value === undefined) {
+    return { nullValue: null };
+  }
+  if (value instanceof Date) {
+    return { timestampValue: value.toISOString() };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(toValue) } };
+  }
+  switch (typeof value) {
+    case "boolean":
+      return { booleanValue: value };
+    case "number":
+      return Number.isInteger(value)
+        ? { integerValue: String(value) }
+        : { doubleValue: value };
+    case "object":
+      return { mapValue: { fields: toFields(value) } };
+    default:
+      return { stringValue: String(value) };
+  }
+}
+
+const toFields = (data) =>
+  Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, toValue(value)])
+  );
+
+/** Write a whole document as takBot does, past the security rules */
+async function setDocument(path, data) {
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/${path}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+      body: JSON.stringify({ fields: toFields(data) }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`${path} write failed: ${await response.text()}`);
+  }
+}
+
+/** A game id as takBot makes them: 13 digits of Date.now(), and more */
+const takbotGameID = () => `${Date.now()}${100 + (counter++ % 900)}`;
+
+/** The players of a seeded takBot game, with names no other game has */
+const takbotPlayers = (id) => [`White${id}`, `Black${id}`];
+
+// The Discord channel each seeded game was given
+const takbotChannels = {};
+
+/**
+ * Write a 5x5 game mirrored from takBot: its document and its root branch.
+ * A ply is a string, or { ply, comments }.
+ */
+async function seedTakbotGame(
+  id,
+  { plies = [], hasEnded = false, result = "", discord = null } = {}
+) {
+  takbotChannels[id] = discord;
+  const [player1, player2] = takbotPlayers(id);
+  const createdAt = new Date(Number(id.slice(0, 13)));
+  const updatedAt = new Date();
+  await setDocument(`gamesPublic/${id}`, {
+    source: "takbot",
+    name: "",
+    config: {
+      isPrivate: false,
+      isOpen: false,
+      players: [null, null],
+      discordIds: [null, null],
+      playerNames: [player1, player2],
+    },
+    tags: { player1, player2, size: 5, ...(hasEnded ? { result } : {}) },
+    state: {
+      tps: "x5/x5/x5/x5/x5 1 1",
+      plyIndex: plies.length,
+      hasEnded,
+      result,
+      drawOffer: null,
+    },
+    discord,
+    createdBy: null,
+    updatedBy: null,
+    createdAt,
+    updatedAt,
+  });
+  await setDocument(`gamesPublic/${id}/branches/root`, {
+    parent: null,
+    name: "root",
+    uid: null,
+    plies: plies.map((ply, index) => ({
+      index,
+      ...(typeof ply === "string" ? { ply } : ply),
+    })),
+    createdAt,
+    updatedAt,
+  });
+}
+
+/** Rewrite a seeded takBot game with these plies, as takBot does */
+const setTakbotPlies = (id, plies, { hasEnded = false, result = "" } = {}) =>
+  seedTakbotGame(id, {
+    plies,
+    hasEnded,
+    result,
+    discord: takbotChannels[id],
+  });
+
 module.exports = {
   createAccount,
+  seedTakbotGame,
+  setTakbotPlies,
+  takbotGameID,
+  takbotPlayers,
   openApp,
   signIn,
   signInAsGuest,

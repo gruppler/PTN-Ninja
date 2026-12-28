@@ -296,6 +296,19 @@ export default class GameComments {
     this.board.updateCommentsOutput();
   }
 
+  // Set the notes of plies ({ [plyID]: messages }) as a live game's server has
+  // them. Not recorded in the undo history.
+  setServerNotes(notes) {
+    for (const plyID in notes) {
+      this.notes = omit(this.notes, plyID);
+      notes[plyID].forEach((message) => {
+        this._addComment("notes", message, plyID);
+      });
+    }
+    this._updatePTN();
+    this.board.updateCommentsOutput();
+  }
+
   // The moves leading to a ply, joined by spaces ("" for the position before
   // the first ply). Annotations are stored by this key, which stays the same
   // when the game is parsed again and its plies get new ids.

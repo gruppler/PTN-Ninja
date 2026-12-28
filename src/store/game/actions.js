@@ -2722,6 +2722,13 @@ export const SET_NOTES = ({ commit, dispatch }, { plyID, messages }) => {
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
+// The notes that came with a live game's moves ({ [plyID]: messages }). Like
+// the moves (APPEND_PLIES with `liveSync`), they aren't the user's to undo.
+export const SET_SERVER_NOTES = ({ commit, dispatch }, notes) => {
+  commit("SET_SERVER_NOTES", notes);
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
 export const REMOVE_NOTE = ({ commit, dispatch }, { plyID, index }) => {
   commit("REMOVE_NOTE", { plyID, index });
   dispatch("SAVE_CURRENT_GAME", true);

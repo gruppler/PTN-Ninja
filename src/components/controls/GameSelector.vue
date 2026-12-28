@@ -276,6 +276,10 @@ export default {
     account() {
       const user = this.$store.state.online.user;
       const player = this.games[0].config.player;
+      if (this.$store.getters["online/isMirrored"]) {
+        // Only to be watched: there's no seat to join
+        return;
+      }
       if (!player) {
         this.$router.push({ name: "join" });
       } else if (user && !user.isAnonymous) {

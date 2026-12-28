@@ -1,5 +1,6 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { generateName, isDefaultName } from "../../Game/base";
+import { isMirrored } from "../../Game/online";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
 import {
   call,
@@ -9,6 +10,11 @@ import {
   commentConverter,
 } from "../../utilities";
 export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
+
+// The Firestore collection of public games. Staging reads its own copy of the
+// games mirrored from takBot, under a prefix set in .env. Only the path
+// changes: the Vuex state keys are the same.
+const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
 
 // One init promise per store instance (`this` in an action is the store)
 const initPromises = new WeakMap();
@@ -379,7 +385,7 @@ export const REMOVE_GAME = async function ({ commit, dispatch }, game) {
   try {
     // Delete the game document - cloud function will automatically delete subcollections
     const gameDoc = db
-      .collection(game.config.isPrivate ? "gamesPrivate" : "gamesPublic")
+      .collection(game.config.isPrivate ? "gamesPrivate" : GAMES_PUBLIC)
       .doc(game.config.id);
     await gameDoc.delete();
 
@@ -413,7 +419,7 @@ export const JOIN_GAME = async function (
 //#region Current game
 
 const gamePath = (id, isPrivate) =>
-  `${isPrivate ? "gamesPrivate" : "gamesPublic"}/${id}`;
+  `${isPrivate ? "gamesPrivate" : GAMES_PUBLIC}/${id}`;
 
 const emptyTPS = (size) => `${Array(size).fill(`x${size}`).join("/")} 1 1`;
 
@@ -580,6 +586,7 @@ export const OPEN_GAME = async function (
   const players = config.players || [];
   const joinable = Boolean(
     user &&
+      !isMirrored(game) &&
       !(game.state && game.state.hasEnded) &&
       !players.includes(user.uid) &&
       players.includes(null) &&
@@ -601,7 +608,8 @@ export const LISTEN_GAME = async function (
     return;
   }
   const path = gamePath(id, isPrivate);
-  const collection = isPrivate ? "gamesPrivate" : "gamesPublic";
+  // The state key, whatever the collection's prefix
+  const stateKey = isPrivate ? "gamesPrivate" : "gamesPublic";
   // Drop both listeners (e.g. permission denied) so a later LISTEN_GAME can
   // start over
   const error = (reason) => {
@@ -612,7 +620,7 @@ export const LISTEN_GAME = async function (
     dispatch("LISTEN_DOC", {
       converter: gameConverter,
       path,
-      stateKey: collection,
+      stateKey,
       listenerPath: gameKey,
       unlisten: true,
       next: (game) => game && dispatch("APPLY_REMOTE", { id, isPrivate, game }),
@@ -621,7 +629,7 @@ export const LISTEN_GAME = async function (
     dispatch("LISTEN_DOC", {
       converter: branchConverter,
       path: `${path}/branches/root`,
-      stateKey: `${collection}_branches`,
+      stateKey: `${stateKey}_branches`,
       listenerPath: rootKey,
       unlisten: true,
       next: (root) => root && dispatch("APPLY_REMOTE", { id, isPrivate, root }),
@@ -747,12 +755,12 @@ export const APPLY_REMOTE = function (
       }
     }
 
-    const plies = root.plies.slice(syncedMainlineCount).map(({ ply }) => ply);
+    const plies = root.plies.slice(syncedMainlineCount);
     if (plies.length) {
       try {
         // APPEND_PLIES advances config.syncedMainline to the server's count,
         // and saves
-        appendServerPlies(dispatch, plies, syncedMainlineCount);
+        appendServerPlies(dispatch, rootState, plies, syncedMainlineCount);
         return;
       } catch (error) {
         notifyError(error);
@@ -826,14 +834,28 @@ const removeServerPlies = (dispatch, rootState, kept) => {
   }
 };
 
-// game/APPEND_PLIES commits synchronously, so a ply that fails to apply
-// throws here
-const appendServerPlies = (dispatch, plies, syncedMainlineCount) =>
+// Append server plies ({ ply, comments }) to the synced main line, and make
+// their comments, if any, their notes. Notes are only set here, as a ply
+// arrives, so those the user adds later are kept. game/APPEND_PLIES commits
+// synchronously, so a ply that fails to apply throws here.
+const appendServerPlies = (dispatch, rootState, plies, syncedMainlineCount) => {
   dispatch(
     "game/APPEND_PLIES",
-    { plies, liveSync: { syncedMainlineCount } },
+    { plies: plies.map(({ ply }) => ply), liveSync: { syncedMainlineCount } },
     { root: true }
   );
+
+  const notes = {};
+  if (plies.some(({ comments }) => comments && comments.length)) {
+    const mainline = localMainline(rootState);
+    plies.forEach(({ comments }, i) => {
+      if (comments && comments.length) {
+        notes[mainline[syncedMainlineCount + i].id] = comments;
+      }
+    });
+    dispatch("game/SET_SERVER_NOTES", notes, { root: true });
+  }
+};
 
 // Rebuild the local game from the server's snapshot after a ply failed to
 // apply. Plies the user added locally are lost.
@@ -854,11 +876,7 @@ const resyncGame = ({ commit, dispatch, rootState }, game, root) => {
     { root: true }
   );
   try {
-    appendServerPlies(
-      dispatch,
-      root.plies.map(({ ply }) => ply),
-      0
-    );
+    appendServerPlies(dispatch, rootState, root.plies, 0);
   } catch (error) {
     notifyError(error);
   }
@@ -877,7 +895,7 @@ export const LISTEN_PUBLIC_GAMES = async function (
     stateKey = "gamesPublic";
   }
   const converter = gameConverter;
-  const path = "gamesPublic";
+  const path = GAMES_PUBLIC;
   return dispatch("LISTEN_COLLECTION", {
     converter,
     path,

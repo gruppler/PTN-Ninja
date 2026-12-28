@@ -87,8 +87,12 @@ export const currentBranchIndex = (state) => {
   return index >= 0 ? index : 0;
 };
 
-export const openPlayer = (state) => {
+export const openPlayer = (state, getters, rootState, rootGetters) => {
   if (state.config.isOnline) {
+    if (rootGetters["online/isMirrored"]) {
+      // Nobody can take a seat in a game mirrored from Discord
+      return 0;
+    }
     return state.config.players ? state.config.players.indexOf(null) + 1 : 1;
   } else {
     return null;

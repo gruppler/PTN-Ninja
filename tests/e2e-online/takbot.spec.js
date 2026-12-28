@@ -1,0 +1,350 @@
+// @ts-check
+// Games mirrored from takBot (a Discord bot): nobody is seated in them, and
+// only the bot writes them, so everyone here only watches.
+const { test, expect } = require("@playwright/test");
+const {
+  createAccount,
+  seedTakbotGame,
+  setTakbotPlies,
+  signIn,
+  signInAsGuest,
+  takbotGameID,
+  takbotPlayers,
+} = require("./helpers");
+
+test.describe.configure({ timeout: 60000 });
+
+const TIMEOUT = 15000;
+const PLIES = ["a1", "e5", "c3"];
+
+let counter = 0;
+const uniqueName = (prefix) =>
+  `${prefix}${Date.now().toString(36)}${counter++}`;
+
+/** Wait until the page's current game is the online game `id` */
+const waitForGame = (page, id) =>
+  page.waitForFunction(
+    (id) => {
+      const store = window.app && window.app.$store;
+      return (
+        store &&
+        store.state.game.config &&
+        store.state.game.config.id === id &&
+        store.state.online.currentGame &&
+        store.state.online.currentGame.id === id
+      );
+    },
+    id,
+    { timeout: 30000 }
+  );
+
+const signInRegistered = async (page) =>
+  signIn(page, await createAccount(uniqueName("Watcher")));
+
+/** Open a game by its link */
+async function openLink(page, id) {
+  await page.goto(`/g/${id}`);
+  await waitForGame(page, id);
+}
+
+/** The game's plies as the PTN panel shows them */
+const expectPanelPlies = (page, plies) =>
+  expect
+    .poll(
+      () =>
+        page
+          .locator("#left-drawer .ptn.ply")
+          .evaluateAll((els) =>
+            els.map((el) => el.getAttribute("data-ply-text"))
+          ),
+      { timeout: TIMEOUT }
+    )
+    .toEqual(plies);
+
+/** Go to a move in the PTN panel */
+async function selectPly(page, text) {
+  await page
+    .locator(`#left-drawer .ptn.ply[data-ply-text="${text}"] .q-chip`)
+    .click();
+  // Off the move, so its preview doesn't cover the others
+  await page.mouse.move(640, 360);
+}
+
+/** Show the Notes tab of the right panel */
+const showNotes = (page) =>
+  page.evaluate(async () => {
+    const { $store } = window.app;
+    await $store.dispatch("ui/SET_UI", ["showText", true]);
+    await $store.dispatch("ui/SET_UI", ["textTab", "notes"]);
+  });
+
+/** The notes the Notes panel shows for the current position */
+const expectPanelNotes = (page, notes) =>
+  expect
+    .poll(
+      async () =>
+        (
+          await page
+            .locator("#right-drawer .note-item .q-message-text")
+            .allInnerTexts()
+        )
+          // Without the menu button's icon
+          .map((text) => text.replace(/[^\x20-\x7e]/g, "").trim()),
+      { timeout: TIMEOUT }
+    )
+    .toEqual(notes);
+
+/** Every note of the local game, by ply ID */
+const allNotes = (page) =>
+  page.evaluate(() =>
+    Object.fromEntries(
+      Object.entries(window.app.$store.state.game.comments.notes).map(
+        ([id, notes]) => [id, notes.map((note) => note.message)]
+      )
+    )
+  );
+
+const openList = async (page, filter) => {
+  await page.evaluate((filter) => {
+    window.app.$router
+      .push({ name: "load-online", params: { filter } })
+      .catch(() => {});
+  }, filter);
+  await expect(page.locator(".game-table")).toBeVisible();
+};
+
+const listRow = (page, id) =>
+  page.locator(".game-table tbody tr", { hasText: takbotPlayers(id)[0] });
+
+const selectFilter = (page, label) =>
+  page.locator(".game-table .q-btn-group .q-btn", { hasText: label }).click();
+
+for (const [who, enter] of [
+  ["a registered user", signInRegistered],
+  ["a guest", signInAsGuest],
+]) {
+  test(`${who} opens a takBot game from the Ongoing list and follows it`, async ({
+    page,
+  }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: PLIES });
+    await enter(page);
+
+    await openList(page, "ongoing");
+    const row = listRow(page, id);
+    await expect(row).toBeVisible({ timeout: TIMEOUT });
+    for (const name of takbotPlayers(id)) {
+      await expect(row).toContainText(name);
+    }
+    await row.click();
+    await page.getByRole("button", { name: "OK", exact: true }).click();
+    await waitForGame(page, id);
+    await expect(page.locator(".game-table")).toBeHidden();
+    await expectPanelPlies(page, PLIES);
+
+    // The game's own link is the public one
+    expect(
+      await page.evaluate(() =>
+        window.app.$store.getters["ui/url"](window.app.$game)
+      )
+    ).toMatch(new RegExp(`/g/${id}$`));
+
+    // A move made in Discord arrives without a reload
+    await setTakbotPlies(id, [...PLIES, "d4"]);
+    await expectPanelPlies(page, [...PLIES, "d4"]);
+  });
+
+  test(`${who} is only offered to watch a takBot game`, async ({ page }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: PLIES });
+    await enter(page);
+
+    expect(
+      await page.evaluate(
+        (id) =>
+          window.app.$store.dispatch("online/OPEN_GAME", {
+            id,
+            isPrivate: false,
+          }),
+        id
+      )
+    ).toEqual({ joinable: false });
+
+    // Its link doesn't offer a seat either
+    await openLink(page, id);
+    await expectPanelPlies(page, PLIES);
+    await page.waitForTimeout(1500);
+    const dialog = page.locator(".q-dialog", { hasText: "Join Game" });
+    await expect(dialog).toBeHidden();
+    // Nor does the icon beside the game's name
+    await page
+      .locator(".game-selector .q-field__prepend .q-btn")
+      .last()
+      .click();
+    await page.waitForTimeout(500);
+    await expect(dialog).toBeHidden();
+
+    // No Send, Resign, draw or takeback, and nobody is waited for
+    await expect(page.locator(".gameplay-controls")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /^(join|send|resign)/i })
+    ).toHaveCount(0);
+    await expect(page.getByText(/waiting for/i)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => {
+        const { getters } = window.app.$store;
+        return {
+          isMirrored: getters["online/isMirrored"],
+          mySeat: getters["online/mySeat"],
+          isPlayer: getters["online/isPlayer"],
+          isMyTurn: getters["online/isMyTurn"],
+          canRequest: getters["online/canRequest"],
+          openPlayer: getters["game/openPlayer"],
+        };
+      })
+    ).toEqual({
+      isMirrored: true,
+      mySeat: 0,
+      isPlayer: false,
+      isMyTurn: false,
+      canRequest: false,
+      openPlayer: 0,
+    });
+  });
+}
+
+test("an empty seat isn't taken for a user who isn't signed in yet", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  expect(
+    await page.evaluate(() => {
+      const { commit, getters } = window.app.$store;
+      commit("online/SET_USER", null);
+      return getters["online/isPlayer"];
+    })
+  ).toBe(false);
+});
+
+test("move comments are that move's notes", async ({ page }) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: ["a1", { ply: "e5", comments: ["good luck"] }, "c3"],
+  });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await showNotes(page);
+  await expectPanelPlies(page, PLIES);
+  await selectPly(page, "e5");
+  await expectPanelNotes(page, ["good luck"]);
+  await selectPly(page, "c3");
+  await expectPanelNotes(page, []);
+
+  // A move that arrives with comments while the game is open
+  const withComments = [
+    "a1",
+    { ply: "e5", comments: ["good luck"] },
+    "c3",
+    { ply: "d4", comments: ["nice", "again"] },
+  ];
+  await setTakbotPlies(id, withComments);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await expectPanelNotes(page, ["nice", "again"]);
+
+  // They aren't the viewer's own changes to undo
+  await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+  await page.waitForTimeout(500);
+  expect(await allNotes(page)).toEqual({
+    1: ["good luck"],
+    3: ["nice", "again"],
+  });
+
+  // A note the viewer adds stays when more of the game arrives, and all of
+  // them are still there, once each, after a reload
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/ADD_NOTE", { message: "mine", plyID: 3 })
+  );
+  await setTakbotPlies(id, [...withComments, "b2"]);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+  const notes = { 1: ["good luck"], 3: ["nice", "again", "mine"] };
+  expect(await allNotes(page)).toEqual(notes);
+  await page.waitForTimeout(500);
+  await page.goto("/");
+  await waitForGame(page, id);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+  expect(await allNotes(page)).toEqual(notes);
+
+  // Moves undone in Discord take their notes with them
+  await setTakbotPlies(id, withComments.slice(0, 3));
+  await expectPanelPlies(page, PLIES);
+  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+
+  // Another move in their place has its own
+  await setTakbotPlies(id, [
+    ...withComments.slice(0, 3),
+    { ply: "b4", comments: ["instead"] },
+  ]);
+  await expectPanelPlies(page, [...PLIES, "b4"]);
+  expect(await allNotes(page)).toEqual({ 1: ["good luck"], 3: ["instead"] });
+});
+
+test("an undo in Discord removes the moves", async ({ page }) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: [...PLIES, "d4"] });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await setTakbotPlies(id, PLIES.slice(0, 2));
+  await expectPanelPlies(page, PLIES.slice(0, 2));
+});
+
+test("a takBot game that ends shows its result and moves to Recent", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  await openList(page, "ongoing");
+  await expect(listRow(page, id)).toBeVisible({ timeout: TIMEOUT });
+
+  await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+  await expect(listRow(page, id)).toBeHidden({ timeout: TIMEOUT });
+  await selectFilter(page, "Recent");
+  await expect(listRow(page, id)).toBeVisible({ timeout: TIMEOUT });
+
+  // Its row has both players, its result and no remove button
+  await page.evaluate(() => {
+    window.app.$router.replace({
+      name: "load-online",
+      params: { filter: "recent", fullscreen: "table" },
+    });
+  });
+  const row = listRow(page, id);
+  for (const name of takbotPlayers(id)) {
+    await expect(row).toContainText(name);
+  }
+  await expect(row.locator(".ptn.result")).toBeVisible();
+  await expect(row.locator(".q-btn")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.app.$router.replace("/");
+  });
+  await expect(page.locator(".game-table")).toBeHidden();
+  await expect(page.locator("#left-drawer .ptn.result")).toBeVisible();
+  expect(
+    await page.evaluate(() => window.app.$store.state.game.ptn.tags.result.text)
+  ).toBe("R-0");
+});
+
+test("a missing takBot game is unavailable", async ({ page }) => {
+  await signInAsGuest(page);
+  await page.goto(`/g/${takbotGameID()}`);
+  await expect(page.getByText("That game is unavailable.")).toBeVisible({
+    timeout: TIMEOUT,
+  });
+});

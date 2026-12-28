@@ -1,7 +1,7 @@
 import { LocalStorage } from "quasar";
 import Vue from "vue";
 import { parseTPS } from "tps-ninja/src/Board.js";
-import { getPlayer } from "../../Game/online";
+import { getPlayer, isMirrored as isMirroredGame } from "../../Game/online";
 
 export const playerName =
   (state) =>
@@ -26,9 +26,15 @@ export const hasEnded = (state, getters) =>
 export const result = (state, getters) =>
   (getters.hasEnded && getters.currentState.result) || "";
 
-export const mySeat = (state) => {
+// Whether the current game is mirrored from takBot, so it can only be watched
+export const isMirrored = (state) =>
+  isMirroredGame(state.currentGame && state.currentGame.game);
+
+export const mySeat = (state, getters) => {
   const game = state.currentGame && state.currentGame.game;
-  return state.user ? getPlayer(game, state.user.uid) : 0;
+  return state.user && !getters.isMirrored
+    ? getPlayer(game, state.user.uid)
+    : 0;
 };
 
 export const player = (state, getters) => getters.mySeat;
@@ -45,11 +51,11 @@ export const canEdit = (state) => (game) => {
 
 export const isPlayer = (state, getters, rootState, rootGetters) => {
   const config = rootState.game.config;
-  if (!config || !config.players) {
+  const userUid = state.user && state.user.uid;
+  // Without a user, an empty seat (null) mustn't count as theirs
+  if (!config || !config.players || !userUid || getters.isMirrored) {
     return false;
   }
-
-  const userUid = state.user && state.user.uid;
   return config.players.includes(userUid);
 };
 
