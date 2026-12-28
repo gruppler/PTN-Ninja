@@ -736,7 +736,7 @@ export default class Bot {
 
   get isAnalyzeGameAvailable() {
     return (
-      !this.isGameLocked &&
+      !this.isAnalysisHidden &&
       this.state.isReady &&
       !this.state.isAnalyzingPosition &&
       !this.state.isAnalyzingGame &&
@@ -748,7 +748,7 @@ export default class Bot {
 
   get isAnalyzePositionAvailable() {
     return (
-      !this.isGameLocked &&
+      !this.isAnalysisHidden &&
       !this.isGameEnd &&
       this.state.isReady &&
       !this.state.isAnalyzingGame &&
@@ -761,7 +761,7 @@ export default class Bot {
   get isInteractiveAvailable() {
     return (
       this.state.isInteractiveEnabled ||
-      (!this.isGameLocked &&
+      (!this.isAnalysisHidden &&
         this.meta.isInteractive &&
         this.state.isReady &&
         !this.state.isAnalyzingGame &&
@@ -1307,9 +1307,9 @@ export default class Bot {
     store.dispatch("game/REMOVE_ANALYSIS_NOTES");
   }
 
-  // Whether the current game doesn't allow analysis yet (online/isLocked)
-  get isGameLocked() {
-    return Boolean(store.getters["online/isLocked"]);
+  // Whether analysis is unavailable in the current game (game/hidesAnalysis)
+  get isAnalysisHidden() {
+    return Boolean(store.getters["game/hidesAnalysis"]);
   }
 
   // Stop whatever this engine is doing, interactive mode included
@@ -1324,7 +1324,7 @@ export default class Bot {
   //#region validatePosition
   // Every search starts by coming through here
   validatePosition(tps, plyID) {
-    if (this.isGameLocked) {
+    if (this.isAnalysisHidden) {
       // Not an error: the search just doesn't start
       throw "";
     }
@@ -2011,7 +2011,7 @@ export default class Bot {
 
         // (a sweep goes on to the plies of a game that's opened during it)
         const isFullAnalysisActive = () =>
-          !this.isGameLocked &&
+          !this.isAnalysisHidden &&
           (this.state.isAnalyzingGame || this.state.isAnalyzingBranch);
 
         this._sweepBackward = backward;
@@ -2762,8 +2762,8 @@ export default class Bot {
 
   saveEvalComments(tps = null, { immediateSave = false } = {}) {
     // A position being edited isn't part of the game, and results that arrive
-    // once a locked game is open aren't its own
-    if (this.isEditingTPS || this.isGameLocked) {
+    // once a game that hides them is open aren't its own
+    if (this.isEditingTPS || this.isAnalysisHidden) {
       return;
     }
     const pvLimit = store.state.analysis.pvLimit;

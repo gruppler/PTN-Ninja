@@ -159,7 +159,7 @@ export default class TinueSolverBot extends Bot {
   // where only the saved results survive.
   async markPlayedPly(ply) {
     const size = this.game.config && this.game.config.size;
-    if (!this.settings.autoMarkTinue || !size || this.isGameLocked) return;
+    if (!this.settings.autoMarkTinue || !size || this.isAnalysisHidden) return;
     try {
       const result = await sweepPosition(ply.tpsBefore, size, {
         maxPlies: Number(this.settings.depth) || 9,
@@ -234,7 +234,7 @@ export default class TinueSolverBot extends Bot {
   // move the attacker played, whether or not it was the quickest one. A win
   // thrown away and handed back later starts over at the later blunder.
   async findOrigin(plyID) {
-    if (plyID == null || !this.game || this.isGameLocked) {
+    if (plyID == null || !this.game || this.isAnalysisHidden) {
       return null;
     }
     // The walk needs a Ply *instance*: it follows `parent` backward, which
@@ -363,7 +363,7 @@ export default class TinueSolverBot extends Bot {
   // attacker moves that win at the same depth via `winningFirstMoves`;
   // we mark any played ply that matches any of those winners.
   maybeAnnotate(tps, _plyID, winningFirstMoves, plies) {
-    if (!this.settings.autoMarkTinue || this.isGameLocked) return;
+    if (!this.settings.autoMarkTinue || this.isAnalysisHidden) return;
     if (!Array.isArray(winningFirstMoves) || winningFirstMoves.length === 0)
       return;
     // A 1-ply "Tinuë" is just the side-to-move completing a road on

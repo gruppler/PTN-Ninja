@@ -158,13 +158,7 @@
           align="justify"
           inline-label
         >
-          <q-tab
-            v-if="hasAnalysis || isLocked"
-            name="openings"
-            data-test="openings"
-            :disable="isLocked"
-          >
-            <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
+          <q-tab v-if="hasAnalysis" name="openings" data-test="openings">
             <div class="row no-wrap items-center">
               <q-icon name="opening" class="q-tab__icon" />
               <smooth-reflow width-only>
@@ -176,13 +170,7 @@
               </smooth-reflow>
             </div>
           </q-tab>
-          <q-tab
-            v-if="hasAnalysis || isLocked"
-            name="engines"
-            data-test="engines"
-            :disable="isLocked"
-          >
-            <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
+          <q-tab v-if="hasAnalysis" name="engines" data-test="engines">
             <div class="row no-wrap items-center">
               <q-icon name="engine" class="q-tab__icon" />
               <smooth-reflow width-only>
@@ -220,7 +208,7 @@
             </div>
           </q-tab>
         </q-tabs>
-        <div v-if="isLocked" class="bg-ui text-center q-px-sm q-pt-sm">
+        <div v-if="!hasAnalysis" class="bg-ui text-center q-px-sm q-pt-sm">
           {{ $t("hint.gameLocked") }}
         </div>
         <div
@@ -443,6 +431,13 @@ const LOCKED_ROUTES = [
   "rename-branch",
 ];
 
+// The hotkeys that show or hide analysis over and around the board
+const ANALYSIS_HOTKEYS = [
+  "showAnalysisBoard",
+  "showToolbarAnalysis",
+  "toggleAnalysisVisuals",
+];
+
 export default {
   name: "MainLayout",
   mixins: [drawersToWidth],
@@ -523,10 +518,13 @@ export default {
       return this.$store.getters["online/isLocked"];
     },
     isLockedRoute() {
-      return this.isLocked && LOCKED_ROUTES.includes(this.$route.name);
+      return (
+        (this.isLocked && LOCKED_ROUTES.includes(this.$route.name)) ||
+        (!this.hasAnalysis && this.$route.name === "eval-graph")
+      );
     },
     hasAnalysis() {
-      return !this.isLocked && (!this.isOnline || this.hasEnded);
+      return !this.$store.getters["game/hidesAnalysis"];
       // TODO: Allow for spectators and online analyses.
     },
     textTabToggle() {
@@ -934,7 +932,10 @@ export default {
       return this.$store.dispatch("game/REDO_OR_REDRAW");
     },
     uiShortkey({ srcKey }) {
-      if (this.disabledOptions.includes(srcKey)) {
+      if (
+        this.disabledOptions.includes(srcKey) ||
+        (!this.hasAnalysis && ANALYSIS_HOTKEYS.includes(srcKey))
+      ) {
         return;
       }
       if (srcKey === "toggleAnalysisVisuals") {
@@ -1292,6 +1293,14 @@ export default {
       immediate: true,
       handler(isLocked) {
         if (isLocked) {
+          this.$store.dispatch("analysis/STOP_ALL");
+        }
+      },
+    },
+    hasAnalysis: {
+      immediate: true,
+      handler(hasAnalysis) {
+        if (!hasAnalysis) {
           this.$store.dispatch("analysis/STOP_ALL");
         }
       },

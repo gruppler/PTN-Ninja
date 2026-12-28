@@ -324,7 +324,6 @@ export default {
     return {
       hotkeys: HOTKEYS,
       hotkeysFormatted: HOTKEYS_FORMATTED,
-      sections: SECTIONS,
       menuReflow: {
         transitionEvent: {
           selector: ".q-expansion-item__content",
@@ -335,6 +334,11 @@ export default {
     };
   },
   computed: {
+    sections() {
+      return this.$store.getters["game/hidesAnalysis"]
+        ? SECTIONS.filter(({ key }) => key !== "analysis")
+        : SECTIONS;
+    },
     isEmbedded() {
       return this.$store.state.ui.embed;
     },

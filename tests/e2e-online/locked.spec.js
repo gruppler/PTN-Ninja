@@ -1,7 +1,7 @@
 // @ts-check
-// What an ongoing online game lets the people watching it do: a mirrored game
-// that forbids help is locked until it ends, and no online game can be
-// duplicated before then.
+// What an ongoing online game lets the people in it or watching it do: a
+// mirrored game that forbids help is locked until it ends, and no online game
+// can be analyzed or duplicated before then.
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
@@ -239,6 +239,146 @@ async function expectDuplicates(page) {
 /** Show the right panel */
 const showPanel = (page) => dispatch(page, "ui/SET_UI", ["showText", true]);
 
+/**
+ * Play the moves in a local game and have an engine evaluate every position, as
+ * it's remembered: by position, whichever game it's in
+ */
+async function evaluateElsewhere(page) {
+  const [bot] = await withBots(page);
+  await dispatch(page, "game/ADD_GAME", {
+    name: "Elsewhere",
+    ptn: `[Size "5"]\n\n1. a1 e5 2. c3`,
+    config: {},
+  });
+  await page.evaluate((botID) => {
+    const { commit, dispatch } = window.app.$store;
+    window.app.$game.plies.forEach(({ tpsAfter }) =>
+      commit("analysis/SET_BOT_POSITION", {
+        botID,
+        tps: tpsAfter,
+        suggestions: [{ ply: "d4", pv: ["d4"], evaluation: 40, visits: 100 }],
+      })
+    );
+    dispatch("analysis/SELECT_ENGINE", botID);
+    dispatch("ui/SET_UI", ["showPTN", true]);
+    dispatch("ui/SET_UI", ["showText", true]);
+    dispatch("game/LAST");
+  }, bot);
+}
+
+/** What the app shows of what engines and openings say, and where */
+const analysisShown = (page) =>
+  page.evaluate(() => {
+    const { getters } = window.app.$store;
+    const { tpsAfter } = window.app.$game.plies[2];
+    const has = (selector) => Boolean(document.querySelector(selector));
+    return {
+      boardBar: has(".board-container .evaluation"),
+      moveBars: has("#left-drawer .evaluations"),
+      suggestionBar: has(".toolbar-analysis-container"),
+      tabs: has('[data-test="openings"]') || has('[data-test="engines"]'),
+      evaluation: getters["game/evaluationForTps"](tpsAfter) !== null,
+      wdl: getters["game/wdlForTps"](tpsAfter) !== null,
+      suggestions: Boolean(
+        getters["analysis/pngSuggestionsForTps"](tpsAfter)?.length
+      ),
+    };
+  });
+
+const everywhere = (isShown) => ({
+  boardBar: isShown,
+  moveBars: isShown,
+  suggestionBar: isShown,
+  tabs: isShown,
+  evaluation: isShown,
+  wdl: isShown,
+  suggestions: isShown,
+});
+
+const expectAnalysisShown = (page, isShown) =>
+  expect
+    .poll(() => analysisShown(page), { timeout: TIMEOUT })
+    .toEqual(everywhere(isShown));
+
+const boardMenuAnalysis = (page) =>
+  page.locator(".board-menu").getByText("Analysis", { exact: true });
+
+async function closeBoardMenu(page) {
+  await page.locator(".q-header").click({ position: { x: 5, y: 5 } });
+  await expect(page.locator(".board-menu")).toHaveCount(0);
+}
+
+/** Nothing about analysis is there, but the line that says why */
+async function expectNoAnalysis(page) {
+  await dispatch(page, "game/LAST");
+  await expectAnalysisShown(page, false);
+  await expect(page.locator("#right-drawer").getByText(HINT)).toBeVisible();
+  // (asking an engine selects it)
+  const botID = await page.evaluate(
+    () => window.app.$store.state.analysis.botID
+  );
+  expect(await startEngines(page)).toEqual([]);
+  await dispatch(page, "analysis/SELECT_ENGINE", botID);
+
+  // Its hotkeys do nothing
+  const visuals = () =>
+    page.evaluate(() => {
+      const { showAnalysisBoard, showEval, showToolbarAnalysis } =
+        window.app.$store.state.ui;
+      return { showAnalysisBoard, showEval, showToolbarAnalysis };
+    });
+  const before = await visuals();
+  for (const keys of ["v", "Shift+V", "Shift+A"]) {
+    await page.keyboard.press(keys);
+    expect(await visuals()).toEqual(before);
+  }
+
+  await page.locator(".board-prefs-btn").click();
+  await expect(page.locator(".board-menu")).toBeVisible();
+  await expect(boardMenuAnalysis(page)).toHaveCount(0);
+  await closeBoardMenu(page);
+
+  await page.evaluate(() => {
+    window.app.$router.push({ name: "eval-graph" });
+  });
+  await page.waitForTimeout(500);
+  await expect(page.locator(".eval-graph")).toHaveCount(0);
+}
+
+async function expectAnalysis(page) {
+  await dispatch(page, "game/LAST");
+  await expectAnalysisShown(page, true);
+  await expect(page.locator("#right-drawer").getByText(HINT)).toHaveCount(0);
+  await page.locator(".board-prefs-btn").click();
+  await expect(boardMenuAnalysis(page)).toHaveCount(1);
+  await closeBoardMenu(page);
+}
+
+for (const [which, config] of [
+  ["a locked game", LOCKED],
+  ["a mirrored game that allows a scratchboard", { scratchboard: true }],
+]) {
+  test(`${which} shows no analysis until it ends, wherever it's from`, async ({
+    page,
+  }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: PLIES, config });
+    await signInAsGuest(page);
+    await evaluateElsewhere(page);
+    await expectAnalysis(page);
+
+    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await waitForGame(page, id);
+    await expectNoAnalysis(page);
+
+    await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+    await expect
+      .poll(() => getter(page, "online/hasEnded"), { timeout: TIMEOUT })
+      .toBe(true);
+    await expectAnalysis(page);
+  });
+}
+
 test.describe("a locked game", () => {
   test("plays no moves and can't be edited", async ({ page }) => {
     await openTakbotGame(page, LOCKED);
@@ -328,15 +468,12 @@ test.describe("a locked game", () => {
     const panel = page.locator("#right-drawer");
     await expect(panel.getByText(HINT)).toBeVisible();
     for (const name of ["openings", "engines"]) {
-      const tab = panel.locator(`.q-tab[data-test="${name}"]`);
-      await expect(tab).toBeVisible();
-      await expect(tab).toHaveClass(/disabled/);
-      await tab.hover({ force: true });
-      await expect(page.locator(".q-tooltip", { hasText: HINT })).toBeVisible();
-      await page.mouse.move(640, 360);
-      await expect(page.locator(".q-tooltip")).toHaveCount(0);
+      await expect(panel.locator(`.q-tab[data-test="${name}"]`)).toHaveCount(0);
     }
     await expect(page.locator(".toolbar-analysis-container")).toHaveCount(0);
+    await dispatch(page, "ui/SET_UI", ["showPTN", true]);
+    await expect(page.locator("#left-drawer .ptn").first()).toBeVisible();
+    await expect(page.locator(".evaluation-buttons")).toHaveCount(0);
   });
 
   test("stops an engine that was running when it opened", async ({ page }) => {
@@ -492,7 +629,7 @@ test.describe("a locked game", () => {
     for (const name of ["openings", "engines"]) {
       await expect(
         page.locator(`#right-drawer .q-tab[data-test="${name}"]`)
-      ).not.toHaveClass(/disabled/);
+      ).toBeVisible();
     }
     expect((await startEngines(page)).length).toBeGreaterThan(0);
 
@@ -516,11 +653,22 @@ for (const [which, config] of [
     await openTakbotGame(page, config);
     await showPanel(page);
     expect(await getter(page, "online/isLocked")).toBe(false);
-    await expect(page.locator("#right-drawer").getByText(HINT)).toHaveCount(0);
     await clickSquare(page, "d4");
     await expect.poll(() => plies(page)).toEqual([...PLIES, "d4"]);
-    expect((await startEngines(page)).length).toBeGreaterThan(0);
+    // It isn't analyzed either, but its moves can be marked
+    expect(await startEngines(page)).toEqual([]);
     expect(await checksTak(page)).toBe(true);
+    await dispatch(page, "ui/SET_UI", ["showPTN", true]);
+    await page
+      .locator(".evaluation-buttons .q-btn", { hasText: "!" })
+      .click({ timeout: TIMEOUT });
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Boolean(window.app.$store.state.game.position.ply.evaluation?.["!"])
+        )
+      )
+      .toBe(true);
     expect(labels(await shareItems(page, "Generate"))).toContain("PTN File");
     // But no live game is duplicated
     await expectNoDuplicate(page);
@@ -579,6 +727,51 @@ test("an online game is duplicated only once it has ended", async ({
       .toBe(true);
     await expectDuplicates(page);
   }
+  await Promise.all(pages.map((page) => page.context().close()));
+});
+
+test("a game without a scratchboard shows its players no analysis until it ends", async ({
+  browser,
+}) => {
+  const pages = [];
+  for (const name of ["Alice", "Bob"]) {
+    const page = await (await browser.newContext()).newPage();
+    await signIn(page, await createAccount(uniqueName(name)));
+    pages.push(page);
+  }
+  const [alice, bob] = pages;
+  const game = await callFunction(alice, "createGame", {
+    config: { isPrivate: false, playerSeat: 1, scratchboard: false },
+    tags: { size: 5, komi: 0, opening: "swap" },
+    tps: "x5/x5/x5/x5/x5 1 1",
+  });
+  await callFunction(bob, "joinGame", game);
+  await evaluateElsewhere(alice);
+  await dispatch(bob, "online/OPEN_GAME", game);
+  await dispatch(alice, "online/OPEN_GAME", game);
+  for (const page of pages) {
+    await waitForGame(page, game.id);
+  }
+  for (const [i, square] of PLIES.entries()) {
+    await dispatch(pages[i % 2], "game/SELECT_SQUARE", {
+      square,
+      alt: false,
+      selectedPiece: { color: 1, type: "F" },
+    });
+    for (const page of pages) {
+      await expect
+        .poll(() => plies(page), { timeout: TIMEOUT })
+        .toEqual(PLIES.slice(0, i + 1));
+    }
+  }
+  expect(await getter(alice, "online/isPlayer")).toBe(true);
+  await expectNoAnalysis(alice);
+
+  await callFunction(bob, "resign", { id: game.id, isPrivate: false });
+  await expect
+    .poll(() => getter(alice, "online/hasEnded"), { timeout: TIMEOUT })
+    .toBe(true);
+  await expectAnalysis(alice);
   await Promise.all(pages.map((page) => page.context().close()));
 });
 

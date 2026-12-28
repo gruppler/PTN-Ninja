@@ -87,6 +87,13 @@ const isOngoingOnline = (state, rootGetters) => {
   );
 };
 
+// Whether analysis is unavailable in the current game: in any online game, until
+// it ends. Everything that analyzes, or shows what engines or openings say
+// about a position (wherever that was found out), goes by this. Annotations,
+// notes and the marks on moves don't
+export const hidesAnalysis = (state, getters, rootState, rootGetters) =>
+  isOngoingOnline(state, rootGetters);
+
 // Whether the current game can be duplicated: any local game, and an online one
 // once it has ended
 export const canDuplicate = (state, getters, rootState, rootGetters) =>
@@ -426,7 +433,7 @@ export const tpsNoteIndex = (state) => {
 export const suggestions =
   (state, getters) =>
   (tps, context = {}) => {
-    if (!tps) {
+    if (!tps || getters.hidesAnalysis) {
       return [];
     }
 
@@ -760,10 +767,10 @@ export const suggestion =
 
 // Get evaluation for a TPS based on preferSavedResults and savedBotName/botID
 export const evaluationForTps =
-  (state, getters, rootState, rootGetters) =>
+  (state, getters, rootState) =>
   (tps, context = {}) => {
     // (results from other games are known by their position alone)
-    if (!tps || rootGetters["online/isLocked"]) return null;
+    if (!tps || getters.hidesAnalysis) return null;
 
     const analysis = rootState.analysis;
     if (!analysis) {
@@ -820,10 +827,10 @@ export const evaluationForTps =
 
 // Get WDL percentages for a TPS based on preferSavedResults and savedBotName/botID
 export const wdlForTps =
-  (state, getters, rootState, rootGetters) =>
+  (state, getters, rootState) =>
   (tps, context = {}) => {
     // (results from other games are known by their position alone)
-    if (!tps || rootGetters["online/isLocked"]) return null;
+    if (!tps || getters.hidesAnalysis) return null;
 
     const analysis = rootState.analysis;
     if (!analysis) {

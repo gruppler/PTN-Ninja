@@ -60,7 +60,7 @@ function rawMoves({ state, getters }) {
   if (
     !state.ui.showAnalysisBoard ||
     getters["game/annotationsActive"] ||
-    getters["online/isLocked"]
+    getters["game/hidesAnalysis"]
   ) {
     return [];
   }

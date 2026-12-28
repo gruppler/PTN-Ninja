@@ -53,7 +53,10 @@ export default {
         (note) =>
           note.clock1 === null && note.clock2 === null && !note.annotation
       );
-      if (!this.$store.state.ui.notifyAnalysisNotes) {
+      if (
+        !this.$store.state.ui.notifyAnalysisNotes ||
+        this.$store.getters["game/hidesAnalysis"]
+      ) {
         notes = notes.filter(
           (note) =>
             note.evaluation === null &&

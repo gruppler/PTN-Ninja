@@ -110,7 +110,7 @@ export const savedBotNames = (state, getters) => {
 
 const rawSuggestionsForTps = (state, tps, rootState, rootGetters) => {
   let rawMoves = [];
-  if (rootGetters["online/isLocked"]) {
+  if (rootGetters["game/hidesAnalysis"]) {
     return rawMoves;
   }
 
@@ -236,7 +236,7 @@ export const plyEvalSuffix = (state, getters) => (ply) => {
 // For live results: computes dynamically from thresholds
 export const getEvalMarkOverride =
   (state, getters, rootState, rootGetters) => (ply) => {
-    if (!ply || rootGetters["online/isLocked"]) return null;
+    if (!ply || rootGetters["game/hidesAnalysis"]) return null;
     if (state.analysisSource === "openings") return null;
 
     if (state.preferSavedResults) {

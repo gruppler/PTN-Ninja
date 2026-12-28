@@ -144,9 +144,12 @@ async function expectLocal(page, id, name) {
       ).filter((record) => record.key === id || record.name === name)
     )
     .toEqual([{ key: name, name, isOnline: false }]);
-  await expect(page.locator('[data-test="engines"]')).not.toHaveClass(
-    /disabled/
-  );
+  expect(
+    await page.evaluate(() =>
+      Boolean(window.app.$store.getters["game/hidesAnalysis"])
+    )
+  ).toBe(false);
+  await expect(page.locator('[data-test="engines"]')).toHaveCount(1);
 }
 
 for (const scratchboard of [true, false]) {

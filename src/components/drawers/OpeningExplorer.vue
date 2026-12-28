@@ -658,8 +658,8 @@ export default {
     },
 
     async queryDBPosition() {
-      // (a locked game's positions aren't looked up)
-      if (this.isOffline || this.$store.getters["online/isLocked"]) {
+      // (nothing is looked up while analysis is unavailable)
+      if (this.isOffline || this.$store.getters["game/hidesAnalysis"]) {
         this.loadingDBMoves = false;
         return;
       }

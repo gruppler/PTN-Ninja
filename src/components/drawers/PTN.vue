@@ -112,7 +112,7 @@
       <q-toolbar class="footer-toolbar bg-ui q-pa-none">
         <BranchMenuButton
           v-if="!$store.state.ui.disableNavigation && !hideBranchControls"
-          :class="{ 'full-width': $store.state.ui.disablePTNTools }"
+          :class="{ 'full-width': !showEvalButtons }"
           spread
           stretch
           flat
@@ -120,14 +120,14 @@
         />
         <q-separator
           v-if="
-            !$store.state.ui.disablePTNTools &&
+            showEvalButtons &&
             !$store.state.ui.disableNavigation &&
             !hideBranchControls
           "
           vertical
         />
         <EvalButtons
-          v-if="!$store.state.ui.disablePTNTools"
+          v-if="showEvalButtons"
           class="full-width"
           spread
           stretch
@@ -176,6 +176,13 @@ export default {
     };
   },
   computed: {
+    // Nothing can be marked in a locked game
+    showEvalButtons() {
+      return (
+        !this.$store.state.ui.disablePTNTools &&
+        !this.$store.getters["online/isLocked"]
+      );
+    },
     gameExists() {
       return Boolean(this.ptn);
     },
