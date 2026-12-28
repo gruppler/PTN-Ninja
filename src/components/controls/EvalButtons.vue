@@ -1,5 +1,6 @@
 <template>
   <q-btn-group class="evaluation-buttons" v-bind="$attrs">
+    <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
     <q-btn
       v-if="!$store.state.ui.embed && !isOnline"
       :color="autoAnnotateTak ? 'primary' : undefined"
@@ -52,7 +53,12 @@
       }"
       dense
     />
-    <q-btn icon="clear" :disable="!hasEvalMarks" @click="removeEvalMarks" dense>
+    <q-btn
+      icon="clear"
+      :disable="isLocked || !hasEvalMarks"
+      @click="removeEvalMarks"
+      dense
+    >
       <hint v-if="hasEvalMarks">{{ $t("analysis.removeEvalMarks") }}</hint>
     </q-btn>
     <q-separator v-if="!isOnline" vertical />
@@ -113,7 +119,11 @@ export default {
       return this.$store.state.game.selected.pieces.length !== 0;
     },
     disable() {
-      return !this.ply || (this.player && this.player !== this.ply.player);
+      return (
+        this.isLocked ||
+        !this.ply ||
+        (this.player && this.player !== this.ply.player)
+      );
     },
     deletePlyDisabled() {
       return (
@@ -150,6 +160,9 @@ export default {
     },
     isDoubleBang() {
       return this.evaluation && this.evaluation.isDouble["!"];
+    },
+    isLocked() {
+      return this.$store.getters["online/isLocked"];
     },
     isOnline() {
       return Boolean(
@@ -218,7 +231,7 @@ export default {
       this.$store.dispatch("game/TOGGLE_EVALUATION", { type, double });
     },
     removeEvalMarks() {
-      if (!this.hasEvalMarks) return;
+      if (this.isLocked || !this.hasEvalMarks) return;
       this.$store.dispatch("game/REMOVE_EVAL_MARKS");
       this.notifyUndo({
         icon: "eval",

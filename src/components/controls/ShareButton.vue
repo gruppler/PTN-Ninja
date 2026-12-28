@@ -95,6 +95,10 @@ export default {
         !this.$store.getters["online/hasEnded"]
       );
     },
+    // Nothing with a locked game's moves or position is shared: only its link
+    isLocked() {
+      return this.$store.getters["online/isLocked"];
+    },
     bottomSheetActions() {
       return this.actions.map((action) => {
         if (!action.children) {
@@ -127,7 +131,7 @@ export default {
 
       const onlineActions = [];
 
-      if (this.$store.state.game.board.ply) {
+      if (this.$store.state.game.board.ply && !this.isLocked) {
         copyActions.push({
           id: "ply",
           label: this.$t("Ply"),
@@ -136,30 +140,31 @@ export default {
         });
       }
 
-      copyActions.push({
-        id: "tps",
-        label: this.$t("TPS"),
-        icon: "board",
-        action: async () => await this.shareText("tps"),
-        disable: this.isOngoingOnlineGame,
-      });
-
-      copyActions.push(
-        {
-          id: "moves",
-          label: this.$t("Moves"),
-          icon: "moves",
-          action: async () => await this.shareText("moves"),
-          disable: this.isOngoingOnlineGame,
-        },
-        {
-          id: "ptn",
-          label: this.$t("PTN"),
-          icon: "text",
-          action: async () => await this.shareText("ptn"),
-          disable: this.isOngoingOnlineGame,
-        }
-      );
+      if (!this.isLocked) {
+        copyActions.push(
+          {
+            id: "tps",
+            label: this.$t("TPS"),
+            icon: "board",
+            action: async () => await this.shareText("tps"),
+            disable: this.isOngoingOnlineGame,
+          },
+          {
+            id: "moves",
+            label: this.$t("Moves"),
+            icon: "moves",
+            action: async () => await this.shareText("moves"),
+            disable: this.isOngoingOnlineGame,
+          },
+          {
+            id: "ptn",
+            label: this.$t("PTN"),
+            icon: "text",
+            action: async () => await this.shareText("ptn"),
+            disable: this.isOngoingOnlineGame,
+          }
+        );
+      }
 
       if (!this.$store.state.ui.embed) {
         onlineActions.push({
@@ -207,20 +212,20 @@ export default {
         );
       }
 
-      generateActions.push(
-        {
+      if (!this.isLocked) {
+        generateActions.push({
           id: "download",
           label: this.$t("PTN File"),
           icon: "file",
           action: this.shareFile,
-        },
-        {
-          id: "qrcode",
-          label: this.$t("QR Code"),
-          icon: "qrcode",
-          action: this.qrCode,
-        }
-      );
+        });
+      }
+      generateActions.push({
+        id: "qrcode",
+        label: this.$t("QR Code"),
+        icon: "qrcode",
+        action: this.qrCode,
+      });
 
       const actions = [
         {
@@ -298,6 +303,10 @@ export default {
       }
     },
     async shareText(type) {
+      // (the hotkeys come here too)
+      if (this.isLocked && type !== "url") {
+        return;
+      }
       let output;
       switch (type) {
         case "url":

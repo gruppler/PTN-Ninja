@@ -158,7 +158,13 @@
           align="justify"
           inline-label
         >
-          <q-tab v-if="hasAnalysis" name="openings">
+          <q-tab
+            v-if="hasAnalysis || isLocked"
+            name="openings"
+            data-test="openings"
+            :disable="isLocked"
+          >
+            <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
             <div class="row no-wrap items-center">
               <q-icon name="opening" class="q-tab__icon" />
               <smooth-reflow width-only>
@@ -170,7 +176,13 @@
               </smooth-reflow>
             </div>
           </q-tab>
-          <q-tab v-if="hasAnalysis" name="engines">
+          <q-tab
+            v-if="hasAnalysis || isLocked"
+            name="engines"
+            data-test="engines"
+            :disable="isLocked"
+          >
+            <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
             <div class="row no-wrap items-center">
               <q-icon name="engine" class="q-tab__icon" />
               <smooth-reflow width-only>
@@ -208,6 +220,9 @@
             </div>
           </q-tab>
         </q-tabs>
+        <div v-if="isLocked" class="bg-ui text-center q-px-sm q-pt-sm">
+          {{ $t("hint.gameLocked") }}
+        </div>
         <div
           class="row items-center justify-between bg-ui q-px-sm"
           style="height: 34px"
@@ -357,7 +372,7 @@
       </div>
     </q-footer>
 
-    <router-view ref="dialog" go-back no-route-dismiss />
+    <router-view v-if="!isLockedRoute" ref="dialog" go-back no-route-dismiss />
 
     <ErrorNotifications :errors="errors" />
     <GameNotifications ref="gameNotifications" />
@@ -417,6 +432,16 @@ import { openOnlineGame } from "../utilities";
 
 import { Platform } from "quasar";
 import drawersToWidth from "./drawersToWidth";
+
+// The dialogs that edit a game, or take its moves or its evaluations elsewhere
+const LOCKED_ROUTES = [
+  "edit",
+  "embed",
+  "eval-graph",
+  "gif",
+  "info-edit",
+  "rename-branch",
+];
 
 export default {
   name: "MainLayout",
@@ -494,8 +519,14 @@ export default {
     hasEnded() {
       return this.$store.getters["online/hasEnded"];
     },
+    isLocked() {
+      return this.$store.getters["online/isLocked"];
+    },
+    isLockedRoute() {
+      return this.isLocked && LOCKED_ROUTES.includes(this.$route.name);
+    },
     hasAnalysis() {
-      return !this.isOnline || this.hasEnded;
+      return !this.isLocked && (!this.isOnline || this.hasEnded);
       // TODO: Allow for spectators and online analyses.
     },
     textTabToggle() {
@@ -1257,6 +1288,22 @@ export default {
     },
   },
   watch: {
+    isLocked: {
+      immediate: true,
+      handler(isLocked) {
+        if (isLocked) {
+          this.$store.dispatch("analysis/STOP_ALL");
+        }
+      },
+    },
+    isLockedRoute: {
+      immediate: true,
+      handler(isLockedRoute) {
+        if (isLockedRoute) {
+          this.$router.replace("/").catch(() => {});
+        }
+      },
+    },
     gamesInitialized() {
       this.init();
     },

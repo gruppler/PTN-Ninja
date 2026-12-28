@@ -21,6 +21,7 @@ import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
 import { storedUI } from "../../utils/materials";
 import { themeID } from "../../utils/themeNames";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
+import { isLockedConfig } from "../../Game/online";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
 import {
@@ -391,11 +392,21 @@ export const WITHOUT_BOARD_ANIM = ({ commit, state }, action) => {
   }
 };
 
-export const EXPORT_PTN = ({ dispatch }, games) => {
+export const EXPORT_PTN = ({ dispatch, rootGetters, rootState }, games) => {
   if (!games) {
     games = [Vue.prototype.$game];
   } else if (!isArray(games)) {
     games = [games];
+  }
+
+  // A locked game's moves stay here
+  games = games.filter((game) =>
+    game === Vue.prototype.$game || game === rootState.game.list[0]
+      ? !rootGetters["online/isLocked"]
+      : !isLockedConfig(game.config)
+  );
+  if (!games.length) {
+    return;
   }
 
   return dispatch(

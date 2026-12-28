@@ -736,6 +736,7 @@ export default class Bot {
 
   get isAnalyzeGameAvailable() {
     return (
+      !this.isGameLocked &&
       this.state.isReady &&
       !this.state.isAnalyzingPosition &&
       !this.state.isAnalyzingGame &&
@@ -747,6 +748,7 @@ export default class Bot {
 
   get isAnalyzePositionAvailable() {
     return (
+      !this.isGameLocked &&
       !this.isGameEnd &&
       this.state.isReady &&
       !this.state.isAnalyzingGame &&
@@ -759,7 +761,8 @@ export default class Bot {
   get isInteractiveAvailable() {
     return (
       this.state.isInteractiveEnabled ||
-      (this.meta.isInteractive &&
+      (!this.isGameLocked &&
+        this.meta.isInteractive &&
         this.state.isReady &&
         !this.state.isAnalyzingGame &&
         !this.state.isAnalyzingBranch &&
@@ -1304,8 +1307,28 @@ export default class Bot {
     store.dispatch("game/REMOVE_ANALYSIS_NOTES");
   }
 
+  // Whether the current game doesn't allow analysis yet (online/isLocked)
+  get isGameLocked() {
+    return Boolean(store.getters["online/isLocked"]);
+  }
+
+  // Stop whatever this engine is doing, interactive mode included
+  stopAll() {
+    if (this.state.isInteractiveEnabled) {
+      this.isInteractiveEnabled = false;
+    } else if (this.state.isRunning) {
+      this.terminate();
+    }
+  }
+
   //#region validatePosition
+  // Every search starts by coming through here
   validatePosition(tps, plyID) {
+    if (this.isGameLocked) {
+      // Not an error: the search just doesn't start
+      throw "";
+    }
+
     let init = {
       isNewGame: false,
       halfKomi: this.halfKomi,
@@ -1986,8 +2009,10 @@ export default class Bot {
           enqueuePositions(latestPositions);
         };
 
+        // (a sweep goes on to the plies of a game that's opened during it)
         const isFullAnalysisActive = () =>
-          this.state.isAnalyzingGame || this.state.isAnalyzingBranch;
+          !this.isGameLocked &&
+          (this.state.isAnalyzingGame || this.state.isAnalyzingBranch);
 
         this._sweepBackward = backward;
         this._sweepShown = null;
@@ -2736,8 +2761,9 @@ export default class Bot {
   }
 
   saveEvalComments(tps = null, { immediateSave = false } = {}) {
-    // A position being edited isn't part of the game
-    if (this.isEditingTPS) {
+    // A position being edited isn't part of the game, and results that arrive
+    // once a locked game is open aren't its own
+    if (this.isEditingTPS || this.isGameLocked) {
       return;
     }
     const pvLimit = store.state.analysis.pvLimit;

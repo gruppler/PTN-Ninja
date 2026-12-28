@@ -474,6 +474,10 @@ const getRemoteConfig = (game, uid) => {
     reservedFor: config.reservedFor || null,
     // Kept with the local game, to know it's mirrored without its document
     ...(isMirrored(game) ? { source: game.source } : {}),
+    // And whether it forbids help
+    ...(isMirrored(game) && typeof config.scratchboard === "boolean"
+      ? { scratchboard: config.scratchboard }
+      : {}),
     hasEnded: !!(game.state && game.state.hasEnded),
   };
 };

@@ -57,7 +57,11 @@ function sourceOf(state) {
 function rawMoves({ state, getters }) {
   const tps = state.game.position.tps;
   const turn = state.game.position.turn;
-  if (!state.ui.showAnalysisBoard || getters["game/annotationsActive"]) {
+  if (
+    !state.ui.showAnalysisBoard ||
+    getters["game/annotationsActive"] ||
+    getters["online/isLocked"]
+  ) {
     return [];
   }
 

@@ -825,6 +825,7 @@ export default {
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",
     followsColor: "Same as {color}",
+    gameLocked: "This game doesn't allow analysis until it ends.",
     glassEverything: "Glass on Everything is for the pieces",
     importSettings: "Load settings from a file",
     materialNeedsTexture: "Needs a texture",

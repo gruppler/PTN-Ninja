@@ -1,7 +1,11 @@
 import { LocalStorage } from "quasar";
 import Vue from "vue";
 import { parseTPS } from "tps-ninja/src/Board.js";
-import { getPlayer, isMirrored as isMirroredGame } from "../../Game/online";
+import {
+  getPlayer,
+  isLockedConfig,
+  isMirrored as isMirroredGame,
+} from "../../Game/online";
 
 export const playerName =
   (state) =>
@@ -32,6 +36,27 @@ export const isMirrored = (state, getters, rootState) =>
   isMirroredGame(
     (state.currentGame && state.currentGame.game) || rootState.game.config
   );
+
+// Whether the current game is a mirrored one that forbids help and hasn't
+// ended: no moves or edits, no analysis, and nothing that takes it elsewhere.
+// Its document decides once it's here; until then, or without it, the local
+// game's config does
+export const isLocked = (state, getters, rootState) => {
+  const config = rootState.game.config;
+  if (!config || !config.isOnline) {
+    return false;
+  }
+  const game = getters.isCurrentGame ? state.currentGame.game : null;
+  if (!game) {
+    return isLockedConfig(config);
+  }
+  return isLockedConfig({
+    isOnline: true,
+    source: game.source,
+    scratchboard: game.config && game.config.scratchboard,
+    hasEnded: getters.hasEnded || config.hasEnded,
+  });
+};
 
 // The current game's Discord thread, if takBot says it has one that's still
 // there. Null until its document arrives
@@ -233,10 +258,14 @@ export const isAtSyncedFrontier = (state, getters, rootState) => {
     : prevID === lastID && !!position.ply;
 };
 
-// Whether the board refuses input: at the end of an ended game's main line;
-// otherwise, without a scratchboard, a player may
-// only play their next move, and nothing further until it's sent
+// Whether the board refuses input: everywhere in a locked game, with or without
+// its document; at the end of an ended game's main line; otherwise, without a
+// scratchboard, a player may only play their next move, and nothing further
+// until it's sent
 export const blocksInput = (state, getters, rootState) => {
+  if (getters.isLocked) {
+    return true;
+  }
   if (!isCurrentOnlineGame(state, rootState)) {
     return false;
   }

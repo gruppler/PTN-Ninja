@@ -21,6 +21,19 @@ export const getPlayer = (game, uid) => {
 // here watches.
 export const isMirrored = (game) => Boolean(game && game.source === "takbot");
 
+// Whether a local game's config is that of a mirrored game that forbids help and
+// is still being played: until it ends there's no scratchboard, no analysis,
+// and no way to take it elsewhere. Only an explicit `scratchboard: false`
+// forbids help
+export const isLockedConfig = (config) =>
+  Boolean(
+    config &&
+      config.isOnline &&
+      isMirrored(config) &&
+      config.scratchboard === false &&
+      !config.hasEnded
+  );
+
 // What a local game's config has because it's a copy of an online game: which
 // one, who's in it, and how far it's synced
 const ONLINE_CONFIG = [

@@ -1,7 +1,7 @@
 import Vue from "vue";
 import { Loading, Platform } from "quasar";
 import { i18n } from "../../boot/i18n";
-import { compact, isEmpty, isString, throttle } from "lodash";
+import { compact, isEmpty, isEqual, isString, throttle } from "lodash";
 import { notifyError, notifyWarning, notifyUndo } from "../../utilities";
 import { TPStoPNG } from "tps-ninja/src/TPStoPNG.js";
 import { TPStoSVGString } from "tps-ninja/src/TPStoSVG.js";
@@ -10,7 +10,7 @@ import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
-import { getLocalConfig } from "../../Game/online";
+import { getLocalConfig, isLockedConfig } from "../../Game/online";
 import TPS from "../../Game/PTN/TPS";
 import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
@@ -75,6 +75,24 @@ const saveCurrentGameForNotes = (dispatch, immediate = false) => {
   }
   scheduleNotesSaveCurrentGame(dispatch);
 };
+
+// Whether the current game is locked (see online/isLocked), so nobody but the
+// server may change it. Undefined in embeds, which have no online module
+const isLocked = (rootGetters) => Boolean(rootGetters["online/isLocked"]);
+
+// Every move of a game's PTN and the branch it's in, without the notes and
+// marks
+const movesOf = (ptn) =>
+  new Game({ ptn }).plies.map((ply) => ply && [ply.branch, ply.text]);
+
+// Whether undoing or redoing to `ptn` would change a locked game's moves. Its
+// notes are still the viewer's to undo
+const isLockedChange = (rootGetters, ptn) =>
+  Boolean(
+    ptn &&
+      isLocked(rootGetters) &&
+      !isEqual(movesOf(ptn), movesOf(Vue.prototype.$game.ptn))
+  );
 
 const preservesProtectedMainlineForBranchMutation = (game, mutation, arg) => {
   if (!game || !game.getProtectedMainlinePlies().length) {
@@ -497,7 +515,10 @@ export const REPLACE_GAME = function (
   });
 
   if (game.ptn !== ptn) {
-    if (!game.preservesProtectedMainline(ptn)) {
+    if (
+      isLockedConfig(state.list[0].config) ||
+      !game.preservesProtectedMainline(ptn)
+    ) {
       notifyWarning("editSyncedMainline");
       return game;
     }
@@ -1441,7 +1462,13 @@ export const RENAME_CURRENT_GAME = function ({ commit, dispatch }, newName) {
   }, 200);
 };
 
-export const SET_CURRENT_PTN = function ({ commit, dispatch }, ptn) {
+export const SET_CURRENT_PTN = function (
+  { commit, dispatch, rootGetters },
+  ptn
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   const game = Vue.prototype.$game;
   if (game && !game.preservesProtectedMainline(ptn)) {
     notifyWarning("editSyncedMainline");
@@ -1554,7 +1581,10 @@ export const SET_NAME = async function (
   commit("SET_NAME", { oldName, newName });
 };
 
-export const SET_TAGS = function ({ commit, dispatch }, tags) {
+export const SET_TAGS = function ({ commit, dispatch, rootGetters }, tags) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
     commit("SET_TAGS", tags);
     dispatch("SAVE_CURRENT_GAME", true);
@@ -1649,7 +1679,13 @@ export const SAVE_ANALYSIS_SELECTION = function (
   dispatch("SAVE_CURRENT_GAME", false);
 };
 
-export const APPLY_TRANSFORM = function ({ commit, dispatch }, transform) {
+export const APPLY_TRANSFORM = function (
+  { commit, dispatch, rootGetters },
+  transform
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
     commit("APPLY_TRANSFORM", transform);
     this.dispatch("ui/RESET_TRANSFORM");
@@ -1916,6 +1952,9 @@ const wouldCyclePly = (square, plyID) => {
 // stone type of the move waiting to be sent (a square that would cycle it) is
 // allowed, unless it's on its way
 const isOnlineInputBlocked = (rootState, rootGetters, square = null) => {
+  if (isLocked(rootGetters)) {
+    return true;
+  }
   const config = rootState.game.config;
   if (
     !config ||
@@ -1977,7 +2016,10 @@ export const SELECT_DROP_PIECES = function (
   sendCompletedPly(dispatch, rootState, previous);
 };
 
-export const SELECT_PIECE = function ({ commit }, args) {
+export const SELECT_PIECE = function ({ commit, rootGetters }, args) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   commit("SELECT_PIECE", args);
 };
 
@@ -1985,8 +2027,14 @@ export const CANCEL_MOVE = function ({ commit }) {
   commit("CANCEL_MOVE");
 };
 
-export const DELETE_PLY = function ({ commit, dispatch }, payload) {
+export const DELETE_PLY = function (
+  { commit, dispatch, rootGetters },
+  payload
+) {
   const fromServer = Boolean(payload && payload.fromServer);
+  if (!fromServer && isLocked(rootGetters)) {
+    return;
+  }
   const playtakLive =
     payload && typeof payload === "object" ? payload.playtakLive : null;
   const rawPlyID =
@@ -2024,7 +2072,7 @@ const preCheckTakMark = async (rootState, ply) => {
 };
 
 export const APPEND_PLY = async function (
-  { commit, dispatch, rootState },
+  { commit, dispatch, rootState, rootGetters },
   payload
 ) {
   // Preserve legacy shapes: raw string/Ply or { ply, liveSync }, where
@@ -2032,6 +2080,9 @@ export const APPEND_PLY = async function (
   const isObj = payload && typeof payload === "object" && "ply" in payload;
   const ply = isObj ? payload.ply : payload;
   const liveSync = isObj ? payload.liveSync || payload.playtakLive : null;
+  if (!liveSync && isLocked(rootGetters)) {
+    return;
+  }
   // Burst-drain callers (e.g. the PlayTak initial-burst drain inside
   // ui/WITHOUT_BOARD_ANIM) opt out of the per-ply tak pre-check: the
   // wasm-worker round-trip on every iteration yields long enough for
@@ -2078,15 +2129,19 @@ export const APPEND_PLY = async function (
 // No tak pre-check: the per-ply wasm round-trip is itself a yield point, which
 // is the thing this action exists to avoid. Callers run a single
 // ANNOTATE_CURRENT_GAME_TAK sweep afterwards instead.
-export const APPEND_PLIES = function ({ commit, dispatch }, payload) {
+export const APPEND_PLIES = function (
+  { commit, dispatch, rootGetters },
+  payload
+) {
   const plies = compact(payload && payload.plies);
   if (!plies.length) {
     return;
   }
-  commit("APPEND_PLIES", {
-    plies,
-    liveSync: payload.liveSync || payload.playtakLive || null,
-  });
+  const liveSync = payload.liveSync || payload.playtakLive || null;
+  if (!liveSync && isLocked(rootGetters)) {
+    return;
+  }
+  commit("APPEND_PLIES", { plies, liveSync });
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
@@ -2178,13 +2233,26 @@ export const ANNOTATE_PLIES_TAK = function ({ rootState }, plies) {
   annotatePliesTak(game, plies).catch(() => {});
 };
 
-export const DELETE_BRANCH = function ({ commit, dispatch }, branch) {
+export const DELETE_BRANCH = function (
+  { commit, dispatch, rootGetters },
+  branch
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   commit("DELETE_BRANCH", branch);
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const UNDO = function ({ commit, dispatch }) {
+export const UNDO = function ({ commit, dispatch, rootGetters }) {
   const game = Vue.prototype.$game;
+  if (
+    game &&
+    game.canUndo &&
+    isLockedChange(rootGetters, game.history[game.historyIndex - 1].beforePTN)
+  ) {
+    return;
+  }
   if (game && game.getProtectedMainlinePlies().length && game.canUndo) {
     const undoEntry = game.history[game.historyIndex - 1];
     const undoPTN = undoEntry && undoEntry.beforePTN;
@@ -2203,8 +2271,15 @@ export const UNDO = function ({ commit, dispatch }) {
   });
 };
 
-export const REDO = function ({ commit, dispatch }) {
+export const REDO = function ({ commit, dispatch, rootGetters }) {
   const game = Vue.prototype.$game;
+  if (
+    game &&
+    game.canRedo &&
+    isLockedChange(rootGetters, game.history[game.historyIndex].afterPTN)
+  ) {
+    return;
+  }
   const entry = game && game.canRedo && game.history[game.historyIndex];
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
     commit("REDO");
@@ -2214,14 +2289,20 @@ export const REDO = function ({ commit, dispatch }) {
   });
 };
 
-export const TRIM_BRANCHES = function ({ commit, dispatch }) {
+export const TRIM_BRANCHES = function ({ commit, dispatch, rootGetters }) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
     commit("TRIM_BRANCHES");
     dispatch("SAVE_CURRENT_GAME", true);
   });
 };
 
-export const TRIM_TO_BOARD = function ({ commit, dispatch }) {
+export const TRIM_TO_BOARD = function ({ commit, dispatch, rootGetters }) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   const game = Vue.prototype.$game;
   if (game && game.getProtectedMainlinePlies().length) {
     notifyWarning("trimToBoard");
@@ -2234,7 +2315,10 @@ export const TRIM_TO_BOARD = function ({ commit, dispatch }) {
   });
 };
 
-export const TRIM_TO_PLY = function ({ commit, dispatch }) {
+export const TRIM_TO_PLY = function ({ commit, dispatch, rootGetters }) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   const game = Vue.prototype.$game;
   if (game && game.getProtectedMainlinePlies().length) {
     notifyWarning("trimToPly");
@@ -2569,7 +2653,11 @@ export const LAST_CHILD_BRANCH = function ({ state, dispatch }) {
   selectBranchPly(dispatch, childPly);
 };
 
-export const EDIT_TPS = async function ({ commit, state }, tps) {
+export const EDIT_TPS = async function ({ commit, rootGetters, state }, tps) {
+  // (undefined leaves the editing mode)
+  if (tps !== undefined && isLocked(rootGetters)) {
+    return;
+  }
   const game = { ...state.list[0] };
   try {
     game.editingTPS = tps;
@@ -2581,14 +2669,23 @@ export const EDIT_TPS = async function ({ commit, state }, tps) {
   commit("EDIT_TPS", tps);
 };
 
-export const SAVE_TPS = function ({ commit, dispatch }, tps) {
+export const SAVE_TPS = function ({ commit, dispatch, rootGetters }, tps) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
     commit("SAVE_TPS", tps);
     dispatch("SAVE_CURRENT_GAME", true);
   });
 };
 
-export const PROMOTE_BRANCH = function ({ commit, dispatch }, args) {
+export const PROMOTE_BRANCH = function (
+  { commit, dispatch, rootGetters },
+  args
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   const game = Vue.prototype.$game;
   if (
     !preservesProtectedMainlineForBranchMutation(
@@ -2605,7 +2702,13 @@ export const PROMOTE_BRANCH = function ({ commit, dispatch }, args) {
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const MAKE_BRANCH_MAIN = function ({ commit, dispatch }, args) {
+export const MAKE_BRANCH_MAIN = function (
+  { commit, dispatch, rootGetters },
+  args
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   const game = Vue.prototype.$game;
   if (
     !preservesProtectedMainlineForBranchMutation(
@@ -2623,17 +2726,32 @@ export const MAKE_BRANCH_MAIN = function ({ commit, dispatch }, args) {
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const RENAME_BRANCH = function ({ commit, dispatch }, args) {
+export const RENAME_BRANCH = function (
+  { commit, dispatch, rootGetters },
+  args
+) {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   commit("RENAME_BRANCH", args);
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const TOGGLE_EVALUATION = ({ commit, dispatch }, { type, double }) => {
+export const TOGGLE_EVALUATION = (
+  { commit, dispatch, rootGetters },
+  { type, double }
+) => {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   commit("TOGGLE_EVALUATION", { type, double });
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const REMOVE_EVAL_MARKS = ({ commit, dispatch }) => {
+export const REMOVE_EVAL_MARKS = ({ commit, dispatch, rootGetters }) => {
+  if (isLocked(rootGetters)) {
+    return;
+  }
   commit("REMOVE_EVAL_MARKS");
   dispatch("SAVE_CURRENT_GAME", true);
 };

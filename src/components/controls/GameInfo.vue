@@ -859,6 +859,7 @@ export default {
     showCurrentPositionButton() {
       return (
         this.tpsCurrentBtn &&
+        !this.$store.getters["online/isLocked"] &&
         (!this.currentPosition.isGameEnd ||
           this.currentPosition.isGameEndDefault) &&
         this.currentPosition.tps !== this.tags.tps &&

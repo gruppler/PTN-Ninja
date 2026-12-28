@@ -44,6 +44,7 @@
           :disable="!canDuplicate"
           clickable
         >
+          <hint v-if="isLocked">{{ $t("hint.gameLocked") }}</hint>
           <q-item-section side>
             <q-icon name="copy" />
           </q-item-section>
@@ -128,6 +129,9 @@ export default {
   computed: {
     canDuplicate() {
       return this.$store.getters["game/canDuplicate"];
+    },
+    isLocked() {
+      return this.$store.getters["online/isLocked"];
     },
     appVersion() {
       return getShownVersion();

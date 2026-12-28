@@ -1,5 +1,6 @@
 import { LocalStorage } from "quasar";
 import { bots } from "../../bots";
+import { cancelAnnotation } from "../../bots/tak-annotator";
 import { notifyError } from "../../utilities";
 import { cloneDeep, isEmpty, omit, throttle } from "lodash";
 
@@ -318,6 +319,12 @@ export const BOT_CONNECT = ({ state }) => {
 
 export const BOT_DISCONNECT = ({ state }) => {
   bots[state.botID].disconnect();
+};
+
+// Stop every engine and the Tak checker, whichever game they're working on
+export const STOP_ALL = () => {
+  cancelAnnotation();
+  Object.values(bots).forEach((bot) => bot.stopAll());
 };
 
 // Active Bots management with LocalStorage persistence

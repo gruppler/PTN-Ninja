@@ -57,7 +57,7 @@
       </q-btn>
 
       <q-btn icon="trim" spread stretch flat :disable="isDisabled">
-        <hint>{{ $t("Trim") }}</hint>
+        <hint>{{ $t(isLocked ? "hint.gameLocked" : "Trim") }}</hint>
         <q-menu
           v-if="!isDisabled"
           transition-show="none"
@@ -103,7 +103,7 @@
         icon="edit_ptn"
         :disable="isDisabled || !canEditCurrentPTN"
       >
-        <hint>{{ $t("Edit PTN") }}</hint>
+        <hint>{{ $t(isLocked ? "hint.gameLocked" : "Edit PTN") }}</hint>
       </q-btn>
 
       <slot />
@@ -120,6 +120,9 @@ export default {
     };
   },
   computed: {
+    isLocked() {
+      return this.$store.getters["online/isLocked"];
+    },
     isOngoingOnlineGame() {
       return (
         this.$store.state.game.config &&

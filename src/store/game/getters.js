@@ -743,9 +743,10 @@ export const suggestion =
 
 // Get evaluation for a TPS based on preferSavedResults and savedBotName/botID
 export const evaluationForTps =
-  (state, getters, rootState) =>
+  (state, getters, rootState, rootGetters) =>
   (tps, context = {}) => {
-    if (!tps) return null;
+    // (results from other games are known by their position alone)
+    if (!tps || rootGetters["online/isLocked"]) return null;
 
     const analysis = rootState.analysis;
     if (!analysis) {
@@ -802,9 +803,10 @@ export const evaluationForTps =
 
 // Get WDL percentages for a TPS based on preferSavedResults and savedBotName/botID
 export const wdlForTps =
-  (state, getters, rootState) =>
+  (state, getters, rootState, rootGetters) =>
   (tps, context = {}) => {
-    if (!tps) return null;
+    // (results from other games are known by their position alone)
+    if (!tps || rootGetters["online/isLocked"]) return null;
 
     const analysis = rootState.analysis;
     if (!analysis) {

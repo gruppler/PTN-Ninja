@@ -91,6 +91,9 @@ function dispatchNext() {
  * @returns {Promise<{ tak: boolean }>}
  */
 export function checkPosition(tps, size) {
+  if (store.getters["online/isLocked"]) {
+    return Promise.reject(new Error("This game doesn't allow analysis yet"));
+  }
   ensureWorker();
   return new Promise((resolve, reject) => {
     queue.push({
