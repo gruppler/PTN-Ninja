@@ -284,12 +284,14 @@ test("glass draws by tier", async ({ page }) => {
   // and the patches, one each glass mesh in each pass (the front pass's
   // cover what it draws behind the glass with their bent copy), and a hook
   // for each frame copy: the main pass's, and the front pass's before and
-  // after the glass behind glass, each a texture of its own
+  // after the glass behind glass, each a texture of its own; and, as at
+  // Medium, the far glass's opaque faces, each twin drawn once more for them
+  // by one hook
   expect(high.glass.twins).toBe(6);
   expect(high.glass.patches).toBe(6);
   expect(high.glass.copies).toBe(3);
   expect(high.glass.idCalls).toBe(6);
-  expect(high.calls).toBe(low.calls + 6 + 2 * 6 + 3);
+  expect(high.calls).toBe(low.calls + 6 + 2 * 6 + 3 + 6 + 1);
   expect(high.glass.copyBytes).toBe(2 * 4 * pixels);
   // With frost, mipmaps, the copy rounded up to copyMultiple's each way
   // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)

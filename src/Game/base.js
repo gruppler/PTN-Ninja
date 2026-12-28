@@ -42,6 +42,7 @@ export const generateName = (tags = {}, game, createdAt = null) => {
   let date = tag("date");
   let time = tag("time").replace(/\D/g, ".");
   const size = tag("size");
+  const playtakID = tag("playtakid");
 
   // For online games, use createdAt if no date/time tags exist
   if (createdAt && !date) {
@@ -59,12 +60,13 @@ export const generateName = (tags = {}, game, createdAt = null) => {
     `${size}x${size}` +
     (result ? " " + result : "") +
     (date ? " " + date : "") +
-    (time ? (date ? "-" : " ") + time : "")
+    (time ? (date ? "-" : " ") + time : "") +
+    (playtakID ? " #" + playtakID : "")
   );
 };
 
 export const isDefaultName = (name) => {
-  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?$/.test(
+  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?( #\d+)?$/.test(
     name
   );
 };

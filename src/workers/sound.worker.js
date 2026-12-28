@@ -1,13 +1,13 @@
 // Makes the piece sounds (sound/clack.js) off the main thread, where making
 // one takes 10 to 40 ms. The page asks (workers/sound.js); each sound's
 // samples go back transferred, not copied, with the ms it took to make.
-import { synth, tuneMaterials } from "../sound/clack";
+import { synth, tuneVoicing } from "../sound/clack";
 
 self.onmessage = ({ data }) => {
   const { id, type } = data || {};
-  if (type === "tune") {
-    // The sound tuning panel's numbers, in force for every sound asked after
-    tuneMaterials(data.materials);
+  if (type === "voicing") {
+    // The foley dashboard's voicing, in force for every sound asked after
+    tuneVoicing(data.voicing);
     return;
   }
   if (type !== "synth" || !id) {

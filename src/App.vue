@@ -27,6 +27,23 @@ const NOTHING_SELECTED = {
   piece: null,
 };
 
+// Whether a key press is one of `hostKeys`, each a `key` ("q", in either
+// case) or a `code` ("KeyQ"). Ctrl, Alt and Meta make it another shortcut.
+const isHostKey = ({ key, code, ctrlKey, altKey, metaKey }, hostKeys) => {
+  if (!key || ctrlKey || altKey || metaKey) {
+    return false;
+  }
+  const keys = isString(hostKeys) ? hostKeys.split(",") : hostKeys;
+  return (
+    Array.isArray(keys) &&
+    keys.some(
+      (hostKey) =>
+        String(hostKey) === code ||
+        String(hostKey).toLowerCase() === key.toLowerCase()
+    )
+  );
+};
+
 export default {
   name: "App",
   components: {
@@ -256,14 +273,10 @@ export default {
     // Keys are "unhandled" when vue-shortkey didn't match them
     // (e.g. navigation keys when disableNavigation is true,
     //  because NavControls and its v-shortkey bindings are not rendered).
-    const forwardUnhandledKey = (event) => {
-      const tag = (event.target || event.srcElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (event.defaultPrevented) return;
-      // Esc closes an open menu
-      if (event.key === "Escape" && document.querySelector(".q-menu")) return;
-      // The board may have used the press that a held Esc or Enter repeats
-      if (event.repeat && ["Escape", "Enter"].includes(event.key)) return;
+    const isTyping = ({ target }) =>
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+      target.isContentEditable;
+    const forwardKey = (event) =>
       postMessage("UNHANDLED_KEY", {
         key: event.key,
         code: event.code,
@@ -272,12 +285,34 @@ export default {
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         metaKey: event.metaKey,
+        repeat: event.repeat,
       });
+    const forwardUnhandledKey = (event) => {
+      if (isTyping(event)) return;
+      if (event.defaultPrevented) return;
+      // Esc closes an open menu
+      if (event.key === "Escape" && document.querySelector(".q-menu")) return;
+      // The board may have used the press that a held Esc or Enter repeats
+      if (event.repeat && ["Escape", "Enter"].includes(event.key)) return;
+      forwardKey(event);
     };
     if (process.env.DEV) {
       window.removeEventListener("keydown", forwardUnhandledKey);
     }
     window.addEventListener("keydown", forwardUnhandledKey);
+
+    // The keys an embed's host has claimed go straight to it, before
+    // vue-shortkey (which listens on the document) can take them
+    const forwardHostKey = (event) => {
+      const { embed, hostKeys } = this.$store.state.ui;
+      if (!embed || !isHostKey(event, hostKeys) || isTyping(event)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      forwardKey(event);
+    };
+    window.addEventListener("keydown", forwardHostKey, true);
   },
   watch: {
     "$store.state.game.position": {
@@ -298,6 +333,11 @@ export default {
         postMessage("GAME_STATE", position);
       },
       deep: true,
+    },
+    "$store.state.game.hoveredSquare"(square) {
+      if (this.$store.state.ui.embed) {
+        postMessage("HOVER_SQUARE", square || null);
+      }
     },
     "$store.state.game.selected": {
       handler(selected) {

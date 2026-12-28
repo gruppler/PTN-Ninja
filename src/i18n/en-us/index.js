@@ -10,6 +10,7 @@ export default {
   "Add Game": "New Game",
   "Add Note": "Add Note",
   Added: "Added",
+  "Align Moves in Columns": "Align Moves in Columns",
   "All Branches": "All Branches",
   Always: "Always",
   Analysis: "Analysis | Analyses",
@@ -23,7 +24,6 @@ export default {
   "Arrow Annotation Opacity": "Arrow Annotation Opacity",
   Author: "Author",
   Auto: "Auto",
-  "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",
   Autodetect: "Autodetect",
   Automatic: "Automatic",
@@ -237,6 +237,7 @@ export default {
   Name: "Name",
   "Native Sharing": "Native Sharing",
   "Nav Controls": "Navigation Controls",
+  "Navigation Sounds": "Navigation Sounds",
   "Navigation Speed": "Navigation Speed",
   Never: "Never",
   "New Analysis": "New Analysis",
@@ -328,7 +329,6 @@ export default {
   "Remove Engine": "Remove Engine",
   "Remove All Notes": "Remove All Notes",
   "Remove Current Positions Notes": "Remove Current Position's Notes",
-  "Remove Materials": "Remove Materials",
   Removed: "Removed",
   Rename: "Rename",
   Replace: "Replace",
@@ -465,7 +465,6 @@ export default {
   Unreleased: "Unreleased",
   Update: "Update",
   Usage: "Usage",
-  "Use My Materials": "Use My Materials",
   "Verify Email Address": "Verify Email Address",
   Version: "Version",
   "Version {version}": "Version {version}",
@@ -660,7 +659,7 @@ export default {
     discardThemeChanges: "Discard your changes to the theme?",
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
-      "Replace your settings with the file's and reload? Scrolling, layout, 3D and engine settings you've set on this device are kept.",
+      "Replace your settings with the file's and reload? Scrolling, layout and 2D or 3D view settings you've set on this device are kept.",
     logInTitle: "Are you sure you want to proceed?",
     logInMessage:
       "Logging in will abandon all private games! Cancel and register a new account to avoid losing them.",
@@ -743,6 +742,7 @@ export default {
     // {engine} is the engine's name
     engine: "{engine}: {message}",
     engineFailed: "{engine} couldn't start.",
+    enginePosition: "{engine} can't analyze this position.",
     // {source} names what was asked, e.g. "the opening database"
     fetch: {
       other: "Couldn't load from {source}: {message}",
@@ -855,6 +855,7 @@ export default {
     sectionHarmony:
       "Overrides the theme's harmony for this section's automatic colors",
     spectate: "Share this with other spectators",
+    themeNameChanged: "Save makes a new theme. Rename changes this one's name.",
     tpsEditMode: "Edit in TPS Mode",
     url: "Share this with your opponent and spectators",
   },
@@ -998,6 +999,7 @@ export default {
     engines: {
       // "tiltak-cloud": "Tiltak (cloud)",
       syntaks: "syntaks (wasm)",
+      "syntaks-cloud": "syntaks (cloud)",
       tiltak: "Tiltak (wasm)",
       // topaz: "Topaz (wasm)",
       "tinue-solver": "Tinuë Solver (wasm)",
@@ -1006,6 +1008,7 @@ export default {
     engines_description: {
       // "tiltak-cloud": "Quick Full-Game Analysis",
       syntaks: "Offline Interactive Analysis",
+      "syntaks-cloud": "Quick Full-Game Analysis (6x6)",
       tiltak: "Offline Interactive Analysis",
       // topaz: "Offline Deep Analysis",
       "tinue-solver": "Offline Tinuë Analysis",
@@ -1073,6 +1076,7 @@ export default {
     noResults: 'No settings match "{query}"',
     notSignedIn: "Not signed in",
     requires3D: "Requires the 3D View",
+    requiresAnimateBoard: "Requires Animate Board",
     requiresTiltedView: "Requires the 2.5D or 3D View",
     requiresTurnIndicator: "Requires Turn Indicator",
     requiresUnplayedPieces: "Requires Unplayed Pieces",

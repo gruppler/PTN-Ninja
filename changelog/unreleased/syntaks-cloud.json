@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "New engine: syntaks (cloud), which analyzes a whole 6x6 game in seconds. Thanks to chef for hosting it!"
+    }
+  ]
+}

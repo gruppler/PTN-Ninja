@@ -16,12 +16,14 @@ import {
   cameraFor,
   cssMatrix,
   cssTransform,
+  flatPerspective,
   transformOrigin,
 } from "../../scene3d/camera";
 import {
   axisLabels,
   boardMarks,
   boardTurn,
+  flatPlaces,
   frameLabels,
   markSize,
   pickTargets,
@@ -240,7 +242,9 @@ const sameView = (a, b) =>
     sameTurntable(a.turntable, b.turntable) &&
     a.scale === b.scale &&
     a.x === b.x &&
-    a.y === b.y);
+    a.y === b.y &&
+    (a.flat || 0) === (b.flat || 0) &&
+    (a.plain || 0) === (b.plain || 0));
 
 export default {
   name: "BoardScene",
@@ -379,6 +383,23 @@ export default {
         vertical: this.vertical,
         reserveGap: this.reserveGap,
         stacking: disorderOf(state.ui),
+      });
+    },
+    // Where the 2D board has them, for the scene to take it over from there
+    // and hand it back
+    flatPlaces() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { state, getters } = this.$store;
+      return flatPlaces({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: state.ui.boardTransform,
+        showUnplayed: state.ui.unplayedPieces,
+        vertical: this.vertical,
+        reserveGap: this.reserveGap,
+        full: getters["ui/fullLayout"],
       });
     },
     // The pieces the last move is shown on, outlined, with Highlight
@@ -996,12 +1017,17 @@ export default {
       this.scene.setSquareMarks(marks, {
         animate: this.animate && this.started,
         primary: this.$store.state.ui.theme.colors.primary,
+        order: this.$store.state.ui.flatWinHighlights
+          ? this.$store.getters["game/flatWinOrder"]
+          : null,
       });
     },
-    // The last move's pieces, outlined in the theme's primary colour
+    // The last move's pieces, outlined in the theme's primary colour, fading
+    // as the squares' marks do
     giveOutlined(ids) {
       if (!this.scene || this.lost || !ids) return;
       this.scene.setOutlined(ids, {
+        animate: this.animate && this.started,
         primary: this.$store.state.ui.theme.colors.primary,
       });
     },
@@ -1009,7 +1035,10 @@ export default {
     // animates
     giveRoads(roads) {
       if (!this.scene || this.lost || !roads) return;
-      this.scene.setRoads(roads, { animate: this.animate && this.started });
+      this.scene.setRoads(roads, {
+        animate: this.animate && this.started,
+        order: this.$store.getters["game/roadOrder"],
+      });
     },
     // The suggested moves, in the colours the 2D board's overlay draws them
     // in, fading as the squares' marks do
@@ -1062,6 +1091,10 @@ export default {
         },
       });
     },
+    giveFlatPlaces(places) {
+      if (!this.scene || this.lost || !places) return;
+      this.scene.setFlatPlaces(places);
+    },
     // How much of a faded buried piece shows (a 3D setting)
     giveFadedOpacity(opacity) {
       if (!this.scene || this.lost || !this.wanted) return;
@@ -1110,6 +1143,7 @@ export default {
       this.giveSuggestions(this.suggestions);
       this.giveEvalBar(this.evalBar);
       this.giveLabels(this.labels);
+      this.giveFlatPlaces(this.flatPlaces);
       this.givePieces(this.pieces);
       this.giveOutlined(this.outlined);
       this.giveCounts(this.counts);
@@ -1215,6 +1249,11 @@ export default {
         });
       }
       this.placeShown = place;
+      const flat = view.flat || 0;
+      const perspective = flatPerspective(this.perspective, flat);
+      this.setDepth(flat, perspective);
+      this.scene.setFlatness(flat);
+      this.scene.setPlain(view.plain || 0);
       const eased = place !== to;
       if (this.showing && container) {
         container.style.transformOrigin = transformOrigin(this.metrics);
@@ -1241,14 +1280,29 @@ export default {
               board: { x: place.bx, y: place.by },
             }
           : this.layout,
-        perspective: this.perspective,
+        perspective,
       });
       this.scene.setCamera(this.camera);
+    },
+    // The perspective the DOM over the canvas is seen in, while it isn't
+    // Board.vue's: on its way to the 2D board's, none
+    setDepth(flat, perspective) {
+      const container = this.container();
+      const space = container ? container.parentNode : null;
+      if (!space) return;
+      if (flat && this.showing) {
+        if (this.ownDepth === null) this.ownDepth = space.style.perspective;
+        space.style.perspective = perspective ? perspective + "px" : "none";
+      } else if (this.ownDepth !== null) {
+        space.style.perspective = this.ownDepth;
+        this.ownDepth = null;
+      }
     },
     // The DOM board's own transform-origin back, its centre, for 2.5D,
     // whose transform Board.vue sets again
     dropOrigin() {
       const container = this.container();
+      this.setDepth(0);
       if (container) {
         container.style.transformOrigin = "";
       }
@@ -1276,7 +1330,18 @@ export default {
         this.placeEase = null;
         this.$emit("layout-eased");
       }
-      return !this.easing && !layoutEasing;
+      const eased = !this.easing && !layoutEasing;
+      // Told a frame after the one it came to rest in, so that that one is on
+      // the screen before the 2D board takes its place
+      if (eased && !this.viewRested) {
+        this.viewRested = true;
+        return false;
+      }
+      this.viewRested = eased;
+      if (eased) {
+        this.$emit("view-eased");
+      }
+      return eased;
     },
     // Moves the view toward `view`: eased from where it is shown if `ease`,
     // from now, as a CSS transition starts when it is asked for; else at
@@ -1289,6 +1354,7 @@ export default {
         ease && this.shown && this.view
           ? { from: this.shown, start: this.scene.now() }
           : null;
+      this.viewRested = false;
       this.scene.drive(this.stepView);
     },
     // Shows the view again in the scene's next frame, easing on if it is
@@ -1307,6 +1373,14 @@ export default {
       this.easing = null;
       this.scene.drive(this.stepView);
       this.scene.drawNow();
+    },
+    // Whether the view is on its way to where it is going
+    viewEasing() {
+      return Boolean(this.easing);
+    },
+    // Whether the scene can't move for now, a frame held for its programs
+    waiting() {
+      return Boolean(this.scene && this.scene.waiting());
     },
     stopView() {
       this.easing = null;
@@ -1755,6 +1829,9 @@ export default {
     squares(squares, previous) {
       if (!this.justGiven(previous)) this.giveSquares(squares);
     },
+    flatPlaces(places, previous) {
+      if (!this.justGiven(previous)) this.giveFlatPlaces(places);
+    },
     pieces(pieces, previous) {
       if (!this.justGiven(previous)) this.givePieces(pieces);
     },
@@ -1855,6 +1932,10 @@ export default {
     // start on the scene's clock, or null
     this.shown = null;
     this.easing = null;
+    // Whether the frame it came to rest in is drawn (stepView)
+    this.viewRested = false;
+    // Board.vue's own perspective, while the DOM is given another (setDepth)
+    this.ownDepth = null;
     // The turn waiting to be given with the squares and with the pieces, and
     // whether one is being drawn
     this.squaresTurn = null;

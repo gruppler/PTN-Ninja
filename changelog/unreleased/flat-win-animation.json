@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Flat wins light up in a ripple from the last move."
+    }
+  ]
+}

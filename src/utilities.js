@@ -1,7 +1,7 @@
 import store from "./store";
 import { auth, db, functions } from "./boot/firebase.js";
 import { i18n } from "./boot/i18n";
-import Ply, { setOriginHeights } from "./Game/PTN/Ply";
+import Ply, { annotateLine } from "./Game/PTN/Ply";
 import { toDate } from "date-fns";
 import { isArray, isFunction, isObject, isString, omit } from "lodash";
 import Vue from "vue";
@@ -106,6 +106,7 @@ const ALWAYS_SENT = new Set([
   "GAME_END",
   "READY",
   "ERROR",
+  "HOVER_SQUARE",
   "SELECTION",
   "UNHANDLED_KEY",
   "GET_THEME",
@@ -132,6 +133,18 @@ export function withoutEcho(fn) {
   }
   Promise.resolve(result).then(release, release);
   return result;
+}
+
+// Run fn (synchronous) with the host told what it did, even during one of the
+// host's own commands
+export function withEcho(fn) {
+  const suppression = echoSuppression;
+  echoSuppression = 0;
+  try {
+    return fn();
+  } finally {
+    echoSuppression = suppression;
+  }
 }
 
 export function postMessage(action, value) {
@@ -208,9 +221,9 @@ export function nextPly(player, color) {
 }
 
 // `tps` is the position the line starts from; with it, each stack move knows
-// whether to show the "1" it takes from a taller stack
+// whether to show the "1" it takes from a taller stack, and the * of a smash
 export function parsePV(player, color, pv, tps = null) {
-  return setOriginHeights(
+  return annotateLine(
     pv.map((ply, i) => {
       if (i) {
         ({ player, color } = nextPly(player, color));

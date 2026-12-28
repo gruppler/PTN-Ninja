@@ -1,16 +1,14 @@
 import { i18n } from "../src/boot/i18n";
 import { Platform } from "quasar";
 import { register } from "register-service-worker";
-import router from "../src/router";
+import store from "../src/store";
 import { notify } from "../src/utilities";
 
 // The ready(), registered(), cached(), updatefound() and updated()
 // events passes a ServiceWorkerRegistration instance in their arguments.
 // ServiceWorkerRegistration: https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration
 
-// Not in an embed, whose host page would otherwise cache the whole app,
-// wasm builds included, on its visitors' behalf
-if (window === window.parent)
+const registerServiceWorker = () =>
   register(process.env.SERVICE_WORKER_FILE, {
     // The registrationOptions object will be passed as the second argument
     // to ServiceWorkerContainer.register()
@@ -47,6 +45,7 @@ if (window === window.parent)
         notify({
           message: i18n.t("success.updateAvailable"),
           icon: "update",
+          position: "top-right",
           timeout: 0,
           actions: [
             {
@@ -56,13 +55,7 @@ if (window === window.parent)
                 window.location.reload();
               },
             },
-            {
-              label: i18n.t("Changelog"),
-              color: "primary",
-              handler: () => {
-                router.push({ name: "changelog" });
-              },
-            },
+            { icon: "close" },
           ],
         });
       }
@@ -82,3 +75,19 @@ if (window === window.parent)
       }
     },
   });
+
+if (window === window.parent) {
+  registerServiceWorker();
+} else {
+  // An embed's host page would otherwise cache the whole app on its visitors'
+  // behalf, so only if it asks to, in the embed's URL or with SET_UI
+  const unwatch = store.watch(
+    ({ ui }) => ui.offlineCache,
+    (isOn) => {
+      if (isOn) {
+        unwatch();
+        registerServiceWorker();
+      }
+    }
+  );
+}

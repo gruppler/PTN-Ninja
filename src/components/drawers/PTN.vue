@@ -31,6 +31,7 @@
             :depth="item.depth"
             :split-ply="item.splitPly"
             :inline-branches="inlineBranches"
+            :ply1-width="ply1Width"
             fixed-linenumber-width
             separate-branch
             no-menu-btn
@@ -146,6 +147,7 @@ import BranchMenuButton from "../controls/BranchMenuButton";
 import EvalButtons from "../controls/EvalButtons";
 
 import { throttle } from "lodash";
+import { ply1ColumnWidth } from "../../utils/moveColumns";
 
 export default {
   name: "PTN",
@@ -246,6 +248,20 @@ export default {
         );
       }
       return Object.freeze(this.ptn.branchMoves);
+    },
+    // Of the whole game's moves, not only those shown, so that the columns
+    // stay in place as branches open and close
+    ply1Width() {
+      if (!this.$store.state.ui.alignMoveColumns || !this.ptn) {
+        return null;
+      }
+      const { config } = this.$store.state.game;
+      return ply1ColumnWidth(Object.values(this.ptn.allPlies), {
+        inlineBranches: this.inlineBranches,
+        // (not there in an embed)
+        getSuffix: this.$store.getters["analysis/plyEvalSuffix"],
+        doubleBlackStack: Boolean(config && config.openingDoubleBlackStack),
+      });
     },
     // An embedded game without branches has nothing for the branch controls
     // to do, so they're hidden rather than shown disabled
@@ -432,7 +448,7 @@ export default {
       return this.getDefaultExpanded(ply);
     },
     toggleBranchExpanded(ply) {
-      if (!ply || !ply.id) {
+      if (!ply || ply.id == null) {
         return;
       }
 
@@ -502,7 +518,12 @@ export default {
       this.$nextTick(() => this.scroll());
     },
     "$store.state.ui.expandBranchRequest"(request) {
-      if (!request || !request.plyID || !this.ptn || !this.ptn.allPlies) {
+      if (
+        !request ||
+        request.plyID == null ||
+        !this.ptn ||
+        !this.ptn.allPlies
+      ) {
         return;
       }
       if (!this.inlineBranches) {
@@ -520,7 +541,12 @@ export default {
       this.$store.commit("ui/SET_EXPAND_BRANCH_REQUEST", null);
     },
     "$store.state.ui.collapseBranchRequest"(request) {
-      if (!request || !request.plyID || !this.ptn || !this.ptn.allPlies) {
+      if (
+        !request ||
+        request.plyID == null ||
+        !this.ptn ||
+        !this.ptn.allPlies
+      ) {
         return;
       }
       if (!this.inlineBranches) {

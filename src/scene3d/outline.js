@@ -35,7 +35,8 @@
 // One instanced mesh for each piece shape (a flat's, which a wall shares,
 // and a capstone's), sharing the pieces' vertices (hullOf), with one
 // material. The base each instance's hull is brought up to is its instance
-// colour's red, and how far over it, its green. The hull casts and takes no
+// colour's red, and how far over it, its green; how much of the line shows, as
+// it fades in or out, its blue. The hull casts and takes no
 // shadow, and takes no picks (pick.js picks from the layout).
 import {
   BackSide,
@@ -182,7 +183,9 @@ const outlineMaterial = (color) =>
     vertexShader: /* glsl */ `
       uniform float uWidth;
       attribute vec3 push;
+      varying float vShare;
       void main() {
+        vShare = instanceColor.b;
         vec3 pushed = position + push * uWidth;
         vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
         // Below the base: drawn where its line of sight crosses the plane
@@ -201,14 +204,15 @@ const outlineMaterial = (color) =>
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
+      varying float vShare;
       void main() {
-        gl_FragColor = vec4(uColor, 1.0);
+        gl_FragColor = vec4(uColor, vShare);
         #include <colorspace_fragment>
       }
     `,
     side: BackSide,
     // Among the see-through things, to be drawn after them (OUTLINE_ORDER),
-    // though it is opaque
+    // though it is opaque but while it fades
     transparent: true,
     depthWrite: true,
   });
@@ -266,8 +270,9 @@ export function createOutlines(scene, { flat, cap }) {
     // Outlines `pieces` (placements, as drawn), each drawn with
     // `matrixOf(piece)`, its hull below the base `baseOf(piece)` gives
     // brought up to it: { y, onPiece }, its height and whether it is a
-    // piece's top (or else the board's surface), or null for none
-    write(pieces, matrixOf, baseOf = () => null) {
+    // piece's top (or else the board's surface), or null for none; and
+    // `shareOf(piece)`, how much of its line shows, from 0 to 1
+    write(pieces, matrixOf, baseOf = () => null, shareOf = () => 1) {
       shown = 0;
       lifts.clear();
       Object.keys(geometries).forEach((shape) => {
@@ -285,7 +290,12 @@ export function createOutlines(scene, { flat, cap }) {
           if (base) {
             lifts.set(piece.id, lift);
           }
-          mesh.instanceColor.setXYZ(i, base ? base.y : NO_BASE, lift, 0);
+          mesh.instanceColor.setXYZ(
+            i,
+            base ? base.y : NO_BASE,
+            lift,
+            shareOf(piece)
+          );
         });
         mesh.count = list.length;
         mesh.visible = list.length > 0;

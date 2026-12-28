@@ -23,7 +23,6 @@ const EXPECTED = {
     borderAlpha: { 1: 1, 2: 1 },
     capBorderAlpha: { 1: 1, 2: 1 },
     checker: true,
-    surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     pieces: {
       1: {
         flat: "#cfd8dc",
@@ -75,8 +74,8 @@ const EXPECTED = {
     borderAlpha: { 1: 1, 2: 1 },
     capBorderAlpha: { 1: 1, 2: 1 },
     checker: true,
-    // board1 and board2 at aa, board3 at 88: see-through, glass
-    surfaceAlpha: { board1: 0.6667, board2: 0.6667, panel: 0.5333, frame: 1 },
+    // board1 and board2 at aa, board3 at 88: the board is never glass by
+    // its colour, so the scene is given no alpha for it
     pieces: {
       1: {
         flat: "#f1ae4b",
@@ -128,7 +127,6 @@ const EXPECTED = {
     borderAlpha: { 1: 1, 2: 1 },
     capBorderAlpha: { 1: 1, 2: 1 },
     checker: false,
-    surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     // A face is its fill alone, see-through: both players' flats #202b59cc.
     // A border is laid over the face's fill, and both players' are opaque
     // (#e055c3, #50ffe1): each is itself
@@ -266,9 +264,15 @@ test("a piece color's alpha is kept apart", async ({ page }) => {
     }).pieces;
     return { seeThrough, glass };
   });
-  // Only Bubbletron has see-through pieces: both players' flats, under
-  // opaque borders
+  // Only Aether and Bubbletron have see-through pieces: all of Aether's and
+  // both players' flats in Bubbletron, under opaque borders
   expect(result.seeThrough).toEqual([
+    "aether 1 flat 0.8",
+    "aether 1 wall 0.8",
+    "aether 1 special 0.8",
+    "aether 2 flat 0.8",
+    "aether 2 wall 0.8",
+    "aether 2 special 0.8",
     "bubbletron 1 flat 0.8",
     "bubbletron 2 flat 0.8",
   ]);

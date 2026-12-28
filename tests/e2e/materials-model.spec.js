@@ -2749,7 +2749,12 @@ test("Aether exports as Craig's paste and reads back as it", () => {
   const { pieceColor } = require("../../src/utils/pieceColors.js");
   const { themeTextures } = require("../../src/utils/materials.js");
   const aether = THEMES.find((theme) => theme.id === "aether");
-  const paste = { ...AETHER_2, materials: JSON.parse(PASTED_MATERIALS.aether) };
+  const paste = {
+    ...AETHER_2,
+    // (the text shadow on its unplayed plies came after the paste)
+    vars: { ...AETHER_2.vars, "ptn-shadow": 0.5 },
+    materials: JSON.parse(PASTED_MATERIALS.aether),
+  };
   const code = themeForExport(aether);
   expect(code.materials).toEqual(minimizeMaterialSet(paste.materials));
   // (a built-in's name is the app's to give: the paste's, here)

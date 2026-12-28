@@ -1,0 +1,17 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "The Suggestion Bar below the board is hidden by default. Press Shift+A to show it."
+    },
+    {
+      "type": "changed",
+      "description": "The Play button is shown by default."
+    },
+    {
+      "type": "changed",
+      "description": "Axis labels are large by default."
+    }
+  ]
+}

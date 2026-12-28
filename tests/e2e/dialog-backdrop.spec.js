@@ -52,7 +52,7 @@ test.describe("clicking a dialog's background", () => {
     await expect(dialog(page)).toHaveCount(0);
 
     await open(page, "/edit");
-    await page.locator(".q-dialog textarea").first().click();
+    await page.locator(".q-dialog .cm-content").click();
     await page.keyboard.press("End");
     await page.keyboard.type(" ");
     await page.keyboard.type("{note}");

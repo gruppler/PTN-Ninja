@@ -108,10 +108,17 @@ test.describe("3D button", () => {
     // Never tilted: 3D, as D's
     await button.click();
     await expect.poll(() => boardView(page)).toBe("3d");
-    await expect(page.locator(".board-space.board-3D")).toHaveCount(1);
+    // (the 2D board stays until the scene shows, whose first programs
+    // compile slowly under software rendering)
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(1, {
+      timeout: 240000,
+    });
     await button.click();
     await expect.poll(() => boardView(page)).toBe("2d");
-    await expect(page.locator(".board-space.board-3D")).toHaveCount(0);
+    // (and the scene until it lies flat)
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(0, {
+      timeout: 60000,
+    });
     // 2.5D chosen last
     await setUI(page, "board25D", true);
     await button.click();
@@ -273,7 +280,10 @@ test.describe("3D button in an embed", () => {
     const button = frame.locator(".board-toggles .board-3d-btn");
     await expect(button).toHaveCount(1);
     await button.click();
-    await expect(frame.locator(".board-space.board-3D")).toHaveCount(1);
+    // (once the scene shows: slowly, under software rendering)
+    await expect(frame.locator(".board-space.board-3D")).toHaveCount(1, {
+      timeout: 240000,
+    });
   });
 
   test("an embed's link can open it in 3D", async ({ page }) => {

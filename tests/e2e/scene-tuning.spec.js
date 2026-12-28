@@ -80,6 +80,8 @@ const expectTuned = (values) => {
 // Auto (helpers.js pins Medium on every page it opens).
 const open = async (page, path, { auto = false, values = OVERRIDE } = {}) => {
   await page.addInitScript((values) => {
+    // (no spotlight, as TUNED has it: the setting's own default is 0.5)
+    localStorage.setItem("board3DSpotlight", "__q_numb|0");
     if (values) {
       localStorage.setItem("tune3d-values", JSON.stringify(values));
     } else {
@@ -124,6 +126,24 @@ const open = async (page, path, { auto = false, values = OVERRIDE } = {}) => {
       { timeout: 60000 }
     )
     .toBe(true);
+  if (!auto) {
+    // At rest, and nothing still made behind the first frame (its programs,
+    // and the frames they come in with)
+    let last = -1;
+    await expect
+      .poll(
+        async () => {
+          const { frames, background, animating } = await page.evaluate(() =>
+            window.__boardScene.scene.stats()
+          );
+          const rest = frames === last && !background && !animating;
+          last = frames;
+          return rest;
+        },
+        { timeout: 60000, intervals: [500] }
+      )
+      .toBe(true);
+  }
   return true;
 };
 const tuning = (page) =>
@@ -373,9 +393,7 @@ test("without the flag the saved values are ignored and there is no panel", asyn
 test("with nothing saved the scene is lit as the panel's tuned values", async ({
   page,
 }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
-    origin: "http://localhost:8083",
-  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   test.skip(!(await open(page, "/?tune3d", { values: null })), "no WebGL");
   const panel = page.locator(".scene-tuning");
   await expect(panel).toBeVisible({ timeout: 30000 });
@@ -415,9 +433,7 @@ test("with nothing saved the scene is lit as the panel's tuned values", async ({
 test("Import takes values from the clipboard, or from a pasted box", async ({
   page,
 }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
-    origin: "http://localhost:8083",
-  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   test.skip(!(await open(page, "/?tune3d")), "no WebGL");
   const panel = page.locator(".scene-tuning");
   await expect(panel).toBeVisible({ timeout: 30000 });

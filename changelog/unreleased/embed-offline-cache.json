@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Embeds can work offline, for host apps that do too, with the new `offlineCache` option."
+    }
+  ]
+}

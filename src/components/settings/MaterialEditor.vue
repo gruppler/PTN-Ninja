@@ -86,8 +86,6 @@
                 </q-item-section>
               </q-item>
             </template>
-            <!-- (under the parts: what the dialog adds there, its Import) -->
-            <slot name="parts-foot" />
           </q-list>
         </transition>
 

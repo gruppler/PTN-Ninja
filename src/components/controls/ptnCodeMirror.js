@@ -70,15 +70,21 @@ const mark = (className) =>
 // What the tokenizer found in the text, and the marks that colour it
 function analyse(text, openingSwap) {
   const { tokens, plies, notes } = tokenize(text, { openingSwap });
-  // Plies first: with equal starts the sort keeps this order, and the ply
-  // must be the outer element around its first token
-  const ranges = [
-    ...plies.map(({ from, to, color }) =>
-      mark(`ptn-ply ptn-ply${color}`).range(from, to)
+  return {
+    tokens,
+    plies,
+    notes,
+    tokenMarks: Decoration.set(
+      tokens.map(({ from, to, type }) => mark(`ptn-${type}`).range(from, to)),
+      true
     ),
-    ...tokens.map(({ from, to, type }) => mark(`ptn-${type}`).range(from, to)),
-  ];
-  return { tokens, plies, notes, decorations: Decoration.set(ranges, true) };
+    plyMarks: Decoration.set(
+      plies.map(({ from, to, color }) =>
+        mark(`ptn-ply ptn-ply${color}`).range(from, to)
+      ),
+      true
+    ),
+  };
 }
 
 export function createEditor({
@@ -99,8 +105,13 @@ export function createEditor({
         ? analyse(transaction.newDoc.toString(), openingSwap)
         : value;
     },
-    provide: (field) =>
-      EditorView.decorations.from(field, (v) => v.decorations),
+    // Two sets, the plies' after the tokens': the later one's elements are
+    // the outer ones, even around a ply that is a single token. In one set
+    // that ply would be inside its token, and drawn in two when added to.
+    provide: (field) => [
+      EditorView.decorations.from(field, (v) => v.tokenMarks),
+      EditorView.decorations.from(field, (v) => v.plyMarks),
+    ],
   });
 
   // Whether hidden notes are folded, and the folds that follow from it

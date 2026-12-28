@@ -11,16 +11,17 @@ import { composite, opaque } from "./oklch";
 export const SPOTLIGHT_MIN = 0;
 export const SPOTLIGHT_MAX = 1;
 export const SPOTLIGHT_STEP = 0.05;
-export const DEFAULT_SPOTLIGHT = 0;
+export const DEFAULT_SPOTLIGHT = 0.5;
 
-// `value` as an amount of spotlight: within the range, or none
+// `value` as an amount of spotlight: within the range, or the
+// default where it is no number
 export const spotlightAmount = (value) =>
   typeof value === "number" && Number.isFinite(value)
     ? Math.min(SPOTLIGHT_MAX, Math.max(SPOTLIGHT_MIN, value))
     : DEFAULT_SPOTLIGHT;
 
 // The pool of light (scene3d/lights.js, which says what it is): how much of
-// it there is (none by default; the Spotlight setting is this), its radius
+// it there is (none here; the Spotlight setting is this), its radius
 // as a share of half the board's width, its power, and what is left of the
 // light far out. Round, and the same for every theme; the table takes it as
 // the board does.

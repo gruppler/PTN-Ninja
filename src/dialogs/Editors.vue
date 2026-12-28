@@ -38,6 +38,14 @@ const WIDE = 760;
 // Between the two cards side by side
 const GAP = 16;
 
+// Where a card rests unmoved, the window's middle, and how wide it is: as
+// laid out, whatever its transition draws, and to the fraction of a pixel,
+// which offsetLeft and offsetWidth round
+const atRest = (card) => {
+  const width = parseFloat(getComputedStyle(card).width);
+  return { home: (window.innerWidth - width) / 2, width };
+};
+
 // Where closing the editors goes when they opened with the page itself
 // (an address typed or followed): the history before them is not the
 // app's to go back to
@@ -548,12 +556,8 @@ export default {
         return;
       }
       const width = window.innerWidth;
-      const widthA = cardA.offsetWidth;
-      const widthB = cardB.offsetWidth;
-      // (where each rests unmoved: the window's middle, or, the theme
-      // editor's, its right edge)
-      const homeA = cardA.offsetLeft;
-      const homeB = cardB.offsetLeft;
+      const { home: homeA, width: widthA } = atRest(cardA);
+      const { home: homeB, width: widthB } = atRest(cardB);
       const dialogA = a.$refs.dialog;
       const { y } = dialogA.moveOffset;
       const x = again ? 0 : dialogA.moveOffset.x;
@@ -587,7 +591,7 @@ export default {
       [still, coming].forEach((editor) => {
         const vm = this.editorVm(editor);
         const card = vm.card();
-        sizes[editor] = { home: card.offsetLeft, width: card.offsetWidth };
+        sizes[editor] = atRest(card);
         watching.push(
           vm.$refs.dialog.$watch("isMoving", (moving) => {
             if (moving && this.pair) {
@@ -611,10 +615,10 @@ export default {
         this.pair = null;
       }
     },
-    // The window resized with both shown. The theme editor rests at the
-    // window's right edge and the materials editor at its middle, so left
-    // alone they'd close up or part as the window changes. A pair placed
-    // here is placed again, centred; of cards the user moved, the first
+    // The window resized with both shown. Each rests at the window's middle
+    // and may change width with it, so left alone they'd close up or part
+    // as the window changes. A pair placed here is placed again, centred;
+    // of cards the user moved, the first
     // keeps its middle as far from the window's middle as it was (as a
     // centred dialog would) and the other its gap from it, both on screen.
     // At once, as a dialog follows the window. (movableDialog's own
@@ -636,7 +640,7 @@ export default {
       const width = window.innerWidth;
       if (
         pair.ours &&
-        cards[still].offsetWidth + GAP + cards[coming].offsetWidth <= width
+        atRest(cards[still]).width + GAP + atRest(cards[coming]).width <= width
       ) {
         // (drawn already: placed now, or not at all)
         this.place(still, coming, false, 20, true);
@@ -648,7 +652,7 @@ export default {
       [still, coming].forEach((editor) => {
         const size = pair.sizes[editor];
         const { x } = this.editorVm(editor).$refs.dialog.moveOffset;
-        const cardWidth = cards[editor].offsetWidth;
+        const cardWidth = atRest(cards[editor]).width;
         was[editor] = { left: size.home + x, width: size.width };
         now[editor] = {
           left:
@@ -684,7 +688,7 @@ export default {
       [still, coming].forEach((editor) => {
         const dialog = this.editorVm(editor).$refs.dialog;
         dialog.moveTo({
-          x: now[editor].left - cards[editor].offsetLeft,
+          x: now[editor].left - atRest(cards[editor]).home,
           y: dialog.moveOffset.y,
         });
       });

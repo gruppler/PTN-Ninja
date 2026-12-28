@@ -150,7 +150,6 @@ test.describe("export results", () => {
     await openDialog(page, "image");
     await toggle(page, "Stack Counts");
     await toggle(page, "Partial Roads");
-    await toggle(page, "Small Axis Labels");
     await toggle(page, "Player Names");
     await toggle(page, "Padding");
     await toggle(page, "Evaluation Text");
@@ -172,6 +171,8 @@ test.describe("export results", () => {
   }) => {
     await openDialog(page, "gif");
     await toggle(page, "Stack Counts");
+    // Small, as they were by default then
+    await toggle(page, "Small Axis Labels");
     await toggle(page, "Flat Win Highlights");
     await toggle(page, "Delay Analysis");
     await toggle(page, "Visualize Suggestions");

@@ -58,15 +58,21 @@
         :no-menu-btn="noMenuBtn"
       />
       <template v-if="!player || player === 1">
-        <span v-if="splitPly === 'split2'" class="ptn nop">--</span>
-        <span v-else-if="ply1 && ply1.isNop" class="ptn nop">{{
-          ply1.text
-        }}</span>
+        <span v-if="splitPly === 'split2'" class="ptn nop" :style="ply1Style"
+          >--</span
+        >
+        <span
+          v-else-if="ply1 && ply1.isNop"
+          class="ptn nop"
+          :style="ply1Style"
+          >{{ ply1.text }}</span
+        >
         <Ply
           v-else-if="ply1"
           :key="ply1.id"
           :ply="ply1"
           :inline-branches="inlineBranches"
+          :style="ply1Style"
         />
       </template>
       <template v-if="ply2 && !ply2.isNop && (!player || player === 2)">
@@ -99,6 +105,99 @@ import {
   getSelectedSuggestionForTps,
 } from "../../utils/evalDisplaySource";
 
+import settled from "../../mixins/settled";
+
+// What follows the position, or changes with any of the game's moves
+const SETTLED = {
+  ply1() {
+    return !this.standalone && this.showAllBranches
+      ? this.move.ply1
+      : this.move.ply1Original || this.move.ply1;
+  },
+  ply2() {
+    return this.move.ply2
+      ? this.showAllBranches && !this.currentOnly
+        ? this.move.ply2
+        : this.ptn.branchPlies[this.move.ply2.index]
+      : null;
+  },
+  evaluationsForRow() {
+    if (!this.splitPly) {
+      // For non-split moves: keep one slot per displayed ply.
+      // This preserves blank top/bottom halves when one side has no data.
+      const eval1 = this.getEvalBar(this.ply1);
+      const eval2 = this.getEvalBar(this.ply2);
+      const hasPly1 = this.ply1 && !this.ply1.isNop;
+      const hasPly2 = this.ply2 && !this.ply2.isNop;
+
+      if (hasPly1 && hasPly2) {
+        if (eval1 == null && eval2 == null) {
+          return [];
+        }
+        return [eval1, eval2];
+      }
+      if (hasPly1 && eval1 != null) {
+        return [eval1, null];
+      }
+      if (hasPly2 && eval2 != null) {
+        return [null, eval2];
+      }
+      return [];
+    }
+    if (this.splitPly === "split1") {
+      const eval1 = this.getEvalBar(this.ply1);
+      return eval1 != null ? [eval1, null] : [];
+    }
+    if (this.splitPly === "split2") {
+      const eval2 = this.getEvalBar(this.ply2);
+      return eval2 != null ? [null, eval2] : [];
+    }
+    return [];
+  },
+  isCurrentMove() {
+    return (
+      !this.noDecoration &&
+      !this.currentOnly &&
+      this.position.move &&
+      (this.showAllBranches
+        ? this.position.move.id === this.move.id
+        : this.position.move.index === this.move.index)
+    );
+  },
+  linebreak() {
+    if (this.branchBar) {
+      return false;
+    }
+    return (
+      this.showAllBranches &&
+      !this.noDecoration &&
+      !this.currentOnly &&
+      this.nextMove &&
+      this.nextMove.branch != this.move.branch
+    );
+  },
+  separator() {
+    return (
+      this.linebreak &&
+      this.separateBranch &&
+      (!this.move.branch ||
+        // Next move's branch originates from root
+        !this.ptn.allPlies[this.nextMove.firstPly.branches[0]].branch)
+    );
+  },
+  showSeparateBranch() {
+    return !!(
+      !this.noBranch &&
+      this.move.branch &&
+      (this.showAllBranches || this.currentOnly) &&
+      this.separateBranch &&
+      (this.standalone ||
+        this.player ||
+        (this.prevMove && this.prevMove.branch != this.move.branch))
+    );
+  },
+};
+
 export default {
   name: "Move",
   components: { Linenum, Ply, WdlBar },
@@ -117,7 +216,10 @@ export default {
     noBranch: Boolean,
     showEval: Boolean,
     splitPly: String,
+    // The least width of player 1's move, which lines up player 2's moves
+    ply1Width: String,
   },
+  mixins: [settled(SETTLED)],
   computed: {
     showAllBranches() {
       return this.$store.state.ui.showAllBranches;
@@ -127,18 +229,6 @@ export default {
     },
     ptn() {
       return this.$store.state.game.ptn;
-    },
-    ply1() {
-      return !this.standalone && this.showAllBranches
-        ? this.move.ply1
-        : this.move.ply1Original || this.move.ply1;
-    },
-    ply2() {
-      return this.move.ply2
-        ? this.showAllBranches && !this.currentOnly
-          ? this.move.ply2
-          : this.ptn.branchPlies[this.move.ply2.index]
-        : null;
     },
     evaluations() {
       let evaluations = [];
@@ -152,39 +242,6 @@ export default {
       }
       return evaluations;
     },
-    evaluationsForRow() {
-      if (!this.splitPly) {
-        // For non-split moves: keep one slot per displayed ply.
-        // This preserves blank top/bottom halves when one side has no data.
-        const eval1 = this.getEvalBar(this.ply1);
-        const eval2 = this.getEvalBar(this.ply2);
-        const hasPly1 = this.ply1 && !this.ply1.isNop;
-        const hasPly2 = this.ply2 && !this.ply2.isNop;
-
-        if (hasPly1 && hasPly2) {
-          if (eval1 == null && eval2 == null) {
-            return [];
-          }
-          return [eval1, eval2];
-        }
-        if (hasPly1 && eval1 != null) {
-          return [eval1, null];
-        }
-        if (hasPly2 && eval2 != null) {
-          return [null, eval2];
-        }
-        return [];
-      }
-      if (this.splitPly === "split1") {
-        const eval1 = this.getEvalBar(this.ply1);
-        return eval1 != null ? [eval1, null] : [];
-      }
-      if (this.splitPly === "split2") {
-        const eval2 = this.getEvalBar(this.ply2);
-        return eval2 != null ? [null, eval2] : [];
-      }
-      return [];
-    },
     index() {
       return this.ptn.sortedMoves.findIndex((move) => move === this.move);
     },
@@ -196,39 +253,8 @@ export default {
       const moves = this.ptn.sortedMoves;
       return this.index < moves.length - 1 ? moves[this.index + 1] : null;
     },
-    isCurrentMove() {
-      return (
-        !this.noDecoration &&
-        !this.currentOnly &&
-        this.position.move &&
-        (this.showAllBranches
-          ? this.position.move.id === this.move.id
-          : this.position.move.index === this.move.index)
-      );
-    },
-    linebreak() {
-      if (this.branchBar) {
-        return false;
-      }
-      return (
-        this.showAllBranches &&
-        !this.noDecoration &&
-        !this.currentOnly &&
-        this.nextMove &&
-        this.nextMove.branch != this.move.branch
-      );
-    },
     linebreakRow() {
       return this.linebreak && (!this.splitPly || this.splitPly === "split2");
-    },
-    separator() {
-      return (
-        this.linebreak &&
-        this.separateBranch &&
-        (!this.move.branch ||
-          // Next move's branch originates from root
-          !this.ptn.allPlies[this.nextMove.firstPly.branches[0]].branch)
-      );
     },
     showSeparateBranchRow() {
       return (
@@ -245,6 +271,9 @@ export default {
     alignLinenumToEvalMidpoint() {
       return this.fixedLinenumberWidth && this.showEval;
     },
+    ply1Style() {
+      return this.ply1Width ? { minWidth: this.ply1Width } : null;
+    },
     linenumStyle() {
       if (!this.fixedLinenumberWidth) {
         return { paddingLeft: "0em", width: "auto" };
@@ -253,17 +282,6 @@ export default {
         return { paddingLeft: "0.3em", width: "4rem" };
       }
       return { paddingLeft: "1.5em", width: "3.75rem" };
-    },
-    showSeparateBranch() {
-      return !!(
-        !this.noBranch &&
-        this.move.branch &&
-        (this.showAllBranches || this.currentOnly) &&
-        this.separateBranch &&
-        (this.standalone ||
-          this.player ||
-          (this.prevMove && this.prevMove.branch != this.move.branch))
-      );
     },
   },
   methods: {
@@ -320,7 +338,11 @@ export default {
           const resultEval = ply.result.isTie
             ? 0
             : 100 * (ply.result.winner === 1 ? 1 : -1);
-          const resultWdl = normalizeWDL(null, resultEval);
+          // (a draw is all draw, not as many wins for each)
+          const resultWdl = normalizeWDL(
+            ply.result.isTie ? { player1: 0, draw: 1, player2: 0 } : null,
+            resultEval
+          );
           if (resultWdl) {
             const activeDisplaySource = this.getActiveEvalDisplaySource({
               suggestion: null,

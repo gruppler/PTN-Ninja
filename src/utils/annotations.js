@@ -155,14 +155,34 @@ export function recentAnnotationColors(stored, themeColors) {
   );
 }
 
-// The stored list once `color` is chosen in the picker: unchanged if it's
-// among the swatches already, otherwise with it first, and the oldest gone
+// The swatches to show where there's room for `count` of the `recent` colors:
+// the first of them, the last giving way to the `selected` color where it's
+// not one of those. Each is { color, index }, its place among the recent
+// colors, or -1 for a selected color that has dropped off them.
+export function shownAnnotationColors(recent, selected, count) {
+  const shown = recent
+    .slice(0, count)
+    .map((color, index) => ({ color, index }));
+  if (!selected || shown.some(({ color }) => sameColor(color, selected))) {
+    return shown;
+  }
+  return shown.slice(0, count - 1).concat({
+    color: selected,
+    index: recent.findIndex((color) => sameColor(color, selected)),
+  });
+}
+
+// The stored list once `color` is chosen in the picker: with it first, and
+// the oldest gone; unchanged if it's the first swatch already
 export function addRecentAnnotationColor(stored, themeColors, color) {
   const shown = recentAnnotationColors(stored, themeColors);
-  if (!color || shown.some((other) => sameColor(other, color))) {
+  if (!color || sameColor(shown[0], color)) {
     return stored || [];
   }
-  return seedRecentAnnotationColors(stored, [color]);
+  return seedRecentAnnotationColors(
+    (stored || []).filter((other) => !sameColor(other, color)),
+    [color]
+  );
 }
 
 export function isSameColor(a, b) {

@@ -6,6 +6,10 @@
       "description": "The highlighter is now Annotate, with two modes: Highlighter (H) paints squares, Arrows (A) draws arrows."
     },
     {
+      "type": "added",
+      "description": "Right-click the Annotate button to switch modes."
+    },
+    {
       "type": "changed",
       "description": "Annotate's color swatches are the colors you used last."
     },
@@ -33,6 +37,5 @@
       "type": "fixed",
       "description": "Saving highlights could remove a game from the game list."
     }
-  ],
-  "deploy": "Publish tps-ninja with its arrows, per-frame annotation and highlighter transform changes (TPS-Ninja branch drawn-arrows) and bump it in package.json and functions/package.json; until then exports and previews leave the arrows out."
+  ]
 }

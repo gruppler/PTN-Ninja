@@ -78,7 +78,7 @@ import {
   frameGeometry,
   insetGeometry,
 } from "./geometry";
-import { createHighlights, createRoads } from "./highlights";
+import { FADE_DURATION, createHighlights, createRoads } from "./highlights";
 // ANALYSIS-3D: the suggested moves and the evaluation bar
 import { createEvalBar } from "./evalBar";
 import { createSuggestions } from "./suggestions";
@@ -208,7 +208,7 @@ import {
   turnAt,
 } from "./motion";
 import { stackKey } from "./stacking";
-import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../utils/lighting";
+import { spotlightAmount } from "../utils/lighting";
 import {
   SOFTNESS_SIZE,
   applyTier,
@@ -285,6 +285,9 @@ const SQUARE_SLOTS = { board1: 0, board2: 1 };
 // light from above as it gives a face looking up, by the hemisphere light
 // (lights.js)
 const ENVIRONMENT = 0.3;
+// How tall the pieces are drawn, of their own height, where the scene lies as
+// the 2D board does (squash)
+const FLAT_HEIGHT = 0.12;
 // How far under the key lamp's shadow camera's near plane a piece in flight
 // keeps its top, in squares
 const SHADOW_ROOM = 0.05;
@@ -785,14 +788,19 @@ export function createScene(
   // (setSpotlight), and what setTuning last gave over them
   let tuning = { ...TUNING_DEFAULTS };
   // How much spotlight (lighting.js: the pool of light's amount, 0 to 1),
-  // and what setTuning last gave (only what it named)
-  let spotlight = DEFAULT_SPOTLIGHT;
+  // and what setTuning last gave (only what it named). None until it is
+  // given, as `tuning` has it: not the setting's default.
+  let spotlight = 0;
   let tuned = {};
   // The light and shade the spotlight and setTuning's values ask for
   const tuningWanted = () => ({
     ...TUNING_DEFAULTS,
-    falloff: spotlight,
     ...tuned,
+    // (none where the scene lies as the 2D board does, or is as plain as
+    // the 2.5D one: setFlatness, setPlain)
+    falloff:
+      (tuned.falloff === undefined ? spotlight : tuned.falloff) *
+      (1 - Math.max(flatness, plainness)),
   });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
@@ -1079,6 +1087,17 @@ export function createScene(
         (latest === null || lands > latest)
       ) {
         latest = lands;
+      }
+    });
+    return latest;
+  };
+  // When the last of the pieces on their way to a square is down, on the
+  // clock, or null
+  const lastLanding = () => {
+    let latest = null;
+    motions.forEach(({ to, start, delay, duration }) => {
+      if (to && to.square) {
+        latest = Math.max(latest, start + delay + duration);
       }
     });
     return latest;
@@ -1519,12 +1538,17 @@ export function createScene(
 
   // While the board turns or flips, the key lamp's shadow camera reaches as
   // much higher as the turn lifts it (lights.raiseKeyShadow), and back once
-  // it ends, so that a tall stack on the lifted board keeps its shadow
+  // it ends, so that a tall stack on the lifted board keeps its shadow. It
+  // reaches higher too where a piece stands over its usual reach (`ceiling`),
+  // as a stack of more than 13 flats does on 4x4, however the board is.
   const raiseShadows = () => {
     if (!lights || !layout) {
       return;
     }
-    const raise = Math.max(0, ...animations.map((a) => a.raise || 0));
+    let raise = Math.max(0, ...animations.map((a) => a.raise || 0));
+    tops.forEach(({ top }) => {
+      raise = Math.max(raise, top - ceiling);
+    });
     if (raiseKeyShadow(lights, layout, raise)) {
       shadowsDirty = true;
     }
@@ -1598,8 +1622,10 @@ export function createScene(
     suggestions.setShown(!turning());
     // ANALYSIS-3D: end
     showNear();
-    // Glass's shine, as much as the camera's tilt shows (glass.js)
-    glassShared.uGlassShine.value = tuning.glassShine * glassShine(camera);
+    // Glass's shine, as much as the camera's tilt shows (glass.js), and none
+    // where the scene is plain
+    glassShared.uGlassShine.value =
+      tuning.glassShine * glassShine(camera) * (1 - plainness);
     // While programs are made behind the first frame: what this frame would
     // show for the first time left out until its programs are ready; held
     // (not drawn) where what was shown needs a new one, as after a material
@@ -2073,6 +2099,11 @@ export function createScene(
   // The last move's outline round its pieces (setOutlined), and their ids
   const outlines = createOutlines(scene, { flat, cap });
   let outlinedIds = new Set();
+  // How much of each piece's outline shows, by id, while any does:
+  // { share, from, to, start }, on its way from `from` to `to` since `start`
+  // (null at rest); and whether one has changed since they were written
+  const outlineShares = new Map();
+  let outlinesMoved = false;
 
   // Each piece's and square's seed (layout.pieceSeed), by id
   const seeds = new Map();
@@ -2342,6 +2373,18 @@ export function createScene(
     placeInsets();
   };
 
+  // How near the pieces are drawn to where the 2D board has them, from 0
+  // (where they are placed) to 1, and where it has them, by id
+  // (layout.flatPlaces)
+  let flatness = 0;
+  let flatPlaces = new Map();
+  // How plain the scene is drawn, from 0 to 1: as the 2D and 2.5D boards are,
+  // with no materials, pool of light or disorder (setPlain)
+  let plainness = 0;
+  // How tall everything on the board is drawn, as a share: the 2D board's
+  // pieces have next to no height, which can't be seen from straight above
+  // but by the shadows, that would lie long beside a capstone
+  const squash = () => 1 - (1 - FLAT_HEIGHT) * flatness;
   // A placement's matrix: `scale` (default 1) scales the piece about its base
   // A flat or wall part-way through standing up or lying down (`stand`, from
   // 0 lying to 1 standing) is turned on its edge as far, resting on its base
@@ -2358,7 +2401,13 @@ export function createScene(
     } else {
       position.set(x, y, z);
     }
-    return matrix.compose(position, quaternion, sized.setScalar(scale));
+    matrix.compose(position, quaternion, sized.setScalar(scale));
+    // (squashed onto the board, whatever way it is turned: squash)
+    const tall = squash();
+    if (tall !== 1) {
+      for (let i = 1; i < 16; i += 4) matrix.elements[i] *= tall;
+    }
+    return matrix;
   };
 
   // writePieces's scratch, emptied and filled again in each call: the
@@ -2621,7 +2670,8 @@ export function createScene(
     const board = ride ? ride.lift : 0;
     outlineBases.clear();
     const baseOf = (piece) => {
-      const base = restOf(piece);
+      const rest = restOf(piece);
+      const base = rest && flatness ? { ...rest, y: rest.y * squash() } : rest;
       outlineBases.set(piece.id, base);
       return base;
     };
@@ -2658,10 +2708,41 @@ export function createScene(
       return { y: piece.y, onPiece: held.has(piece.id) };
     };
     outlines.write(
-      drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
+      drawn.filter((piece, i) => !faded[i] && outlineShares.has(piece.id)),
       pieceMatrix,
-      baseOf
+      baseOf,
+      (piece) => outlineShares.get(piece.id).share
     );
+  };
+
+  // The outlines alone, round the pieces as they are drawn now
+  const writeOutlinesNow = () => {
+    const list = drawnPlaced();
+    writeOutlines(
+      list.map((piece) => drawnAt(shown.get(piece.id) || piece)),
+      list.map((piece) => Boolean(piece.faded) && !fadeLater.has(piece.id))
+    );
+  };
+  // Fades the outlines as far as they are at `now`; returns whether they are
+  // all where they are going
+  const fadeOutlines = (now) => {
+    let ended = true;
+    outlineShares.forEach((line, id) => {
+      if (line.start === null) return;
+      const t = (now - line.start) / FADE_DURATION;
+      line.share =
+        t >= 1
+          ? line.to
+          : line.from + (line.to - line.from) * ease(Math.max(t, 0));
+      if (t < 1) {
+        ended = false;
+        return;
+      }
+      line.start = null;
+      if (!line.to) outlineShares.delete(id);
+    });
+    outlinesMoved = true;
+    return ended;
   };
 
   // A placement for the board shade of `piece`, as it is drawn now: one
@@ -2885,11 +2966,52 @@ export function createScene(
   let shadesShown = [];
   // Writes every piece as drawn now into its mesh, with the contact shades of
   // the pieces at rest and the counts on the pieces where they are drawn
+  // `piece` (a placement as it would be drawn) that near to its 2D place;
+  // and an unplayed one never off a panel under the board that is drawn
+  // shallower than the 3D board's, on its way from or to the 2D board's
+  const drawnAt = (piece) => {
+    const depth = piece.square ? null : depthShown();
+    // (squarely stacked where the scene is plain, but where it is on its way
+    // to the piece's 2D place, which is so already)
+    const squarely =
+      piece.askew && plainness > flatness
+        ? (plainness - flatness) / (1 - flatness)
+        : 0;
+    if (!flatness && !squarely && depth === null) return piece;
+    const drawn = { ...piece };
+    if (squarely) {
+      drawn.x -= piece.askew.dx * squarely;
+      drawn.z -= piece.askew.dz * squarely;
+      drawn.yaw = (piece.yaw || 0) - piece.askew.yaw * squarely;
+    }
+    const to = flatness ? flatPlaces.get(piece.id) : null;
+    if (to) {
+      const mix = (a, b) => a + (b - a) * flatness;
+      const shift = piece.square ? 0 : panelShift();
+      const scale = piece.scale === undefined ? 1 : piece.scale;
+      drawn.x = mix(drawn.x, to.x);
+      drawn.y = mix(piece.y, to.y);
+      drawn.z = mix(drawn.z, to.z + shift);
+      if (scale !== to.scale) drawn.scale = mix(scale, to.scale);
+    }
+    // (squarely, where it sits askew on its stack)
+    if (flatness && piece.askew) {
+      drawn.yaw =
+        (piece.yaw || 0) - piece.askew.yaw * Math.max(flatness, plainness);
+    }
+    if (depth !== null && !motions.has(piece.id)) {
+      drawn.z = Math.min(drawn.z, layout.panel.z0 + panelShift() + depth - 0.5);
+    }
+    return drawn;
+  };
   const writePieces = () => {
     Object.values(groups).forEach((group) => (group.length = 0));
     above.clear();
     const list = drawnPlaced();
-    const drawn = list.map((piece) => shown.get(piece.id) || piece);
+    const drawn = list.map((piece) => drawnAt(shown.get(piece.id) || piece));
+    // (what lies on what, and on the board, is told by where they are
+    // placed, however near their 2D places they are drawn)
+    const placedAt = list.map((piece) => shown.get(piece.id) || piece);
     // Faded or not as placed, but for a piece being buried, which fades as
     // its burier lands
     const faded = list.map(
@@ -2911,22 +3033,23 @@ export function createScene(
     drawn.forEach((piece, i) => {
       if (!faded[i] && !flying.has(piece.id)) {
         const where = stackKey(piece);
-        (columns[where] = columns[where] || []).push(piece);
+        (columns[where] = columns[where] || []).push(i);
       }
       if (list[i].lifted) {
         lifted.add(piece.id);
       }
     });
     Object.values(columns).forEach((column) =>
-      column.forEach((lower) => {
+      column.forEach((i) => {
+        const lower = placedAt[i];
         const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
         const upper = column.find(
-          (piece) =>
-            Math.abs(piece.y - top) < STACK_TOLERANCE &&
-            lifted.has(piece.id) === lifted.has(lower.id)
+          (j) =>
+            Math.abs(placedAt[j].y - top) < STACK_TOLERANCE &&
+            lifted.has(list[j].id) === lifted.has(lower.id)
         );
-        if (upper) {
-          above.set(lower.id, upper);
+        if (upper !== undefined) {
+          above.set(lower.id, drawn[upper]);
         }
       })
     );
@@ -2942,12 +3065,17 @@ export function createScene(
     drawn.forEach((piece, i) => {
       const id = piece.id;
       let shade =
-        piece === list[i] || (motions.has(id) && !underWay.has(id))
+        placedAt[i] === list[i] || (motions.has(id) && !underWay.has(id))
           ? piece
           : null;
       if (!shade && nearness.has(id) && floors.get(id) <= STACK_TOLERANCE) {
         shade = shadePlace(piece);
         shade.y = Math.min(floors.get(id), 0);
+      }
+      if (shade && piece !== placedAt[i]) {
+        // (as high as it is placed: its shade goes with it to its 2D place)
+        shade = shade === piece ? shadePlace(piece) : shade;
+        shade.y = placedAt[i].y;
       }
       if (shade && shade.faded && !faded[i]) {
         shade = shade === piece ? shadePlace(piece) : shade;
@@ -2989,7 +3117,12 @@ export function createScene(
     shadesShown = shades;
     tops.clear();
     drawn.forEach(({ id, kind, x, y, z, scale = 1 }) =>
-      tops.set(id, { x, top: y + PIECE_HEIGHT[kind] * scale, z, scale })
+      tops.set(id, {
+        x,
+        top: (y + PIECE_HEIGHT[kind] * scale) * squash(),
+        z,
+        scale,
+      })
     );
     stackCounts.place(tops);
   };
@@ -2999,7 +3132,10 @@ export function createScene(
       piecesMoved = false;
       writePieces();
       shadowsDirty = true;
+    } else if (outlinesMoved) {
+      writeOutlinesNow();
     }
+    outlinesMoved = false;
   };
 
   // The size of the board given to setSquares
@@ -3762,18 +3898,13 @@ export function createScene(
         piecesMoved = true;
       }
     });
-    // (a panel drawn shallower than the layout's, easeLayoutFrom's depth:
-    // its lines of piles as far across it, by share, so that none lies
-    // off it)
-    const depth = depthShown();
-    const own = depth !== null ? layout.panel.z1 - layout.panel.z0 : 0;
-    const across = (z) =>
-      own > 0 ? layout.panel.z0 + ((z - layout.panel.z0) * depth) / own : z;
+    // (and on a panel drawn shallower or deeper than the layout's: drawnAt)
+    if (formEase && formEase.depth !== null) piecesMoved = true;
     placed.forEach((piece) => {
       if (piece.square || motions.has(piece.id)) {
         return;
       }
-      const z = across(piece.z) + shift;
+      const z = piece.z + shift;
       const moved = z !== piece.z;
       const drawn = moved ? { ...piece, z } : piece;
       const was = shown.get(piece.id);
@@ -4025,6 +4156,13 @@ export function createScene(
         finishTurnsAndSettle();
       }
       const was = layout;
+      // (how deep the panel under the board is drawn till now)
+      const deep =
+        was && was.vertical && was.panel
+          ? depthShown() === null
+            ? was.panel.z1 - was.panel.z0
+            : depthShown()
+          : null;
       // (the frame's and the container's reach as drawn till now)
       const reach = was ? formShown() : null;
       layout = next;
@@ -4045,6 +4183,14 @@ export function createScene(
         !lost
       ) {
         easeForm(reach);
+        // (between the 2D board's panel under the board and the 3D one's,
+        // Vertical Layout Style: Compact)
+        const own = next.panel ? next.panel.z1 - next.panel.z0 : 0;
+        formEase.depth =
+          deep !== null && Math.abs(deep - own) * next.unit > LAYOUT_SAME_PX
+            ? deep
+            : null;
+        piecesMoved = true;
       } else {
         endFormEase(false);
       }
@@ -4172,8 +4318,13 @@ export function createScene(
     // The marks laid on the squares: `list` is marks.squareMarks's, by
     // coord; `primary` the colour of their `current` layer. With `animate`,
     // each change fades over highlights.FADE_DURATION, in the frame loop.
+    // A flat win's squares light up by `order` (utils/flatWinOrder.js), once
+    // the pieces on their way to the board are down.
     // They cast no shadow, so the shadow maps are left alone.
-    setSquareMarks(list, { animate = false, primary = PLACEHOLDER } = {}) {
+    setSquareMarks(
+      list,
+      { animate = false, primary = PLACEHOLDER, order = null } = {}
+    ) {
       if (disposed) {
         return;
       }
@@ -4184,6 +4335,7 @@ export function createScene(
         animate: fading,
         primary,
         now: clock(),
+        order,
       });
       if (!changed) {
         return;
@@ -4191,7 +4343,7 @@ export function createScene(
       if (fading && !animations.some((animation) => animation.highlights)) {
         animations.push({
           highlights: true,
-          step: (now) => highlights.step(now),
+          step: (now) => highlights.step(now, lastLanding()),
           finish: () => highlights.step(Infinity),
         });
       }
@@ -4269,7 +4421,8 @@ export function createScene(
       }
       // ANALYSIS-3D: end
       const marking = animations.filter(
-        (animation) => animation.highlights || animation.roads
+        (animation) =>
+          animation.highlights || animation.roads || animation.outlines
       );
       if (!marking.length) {
         return;
@@ -4283,38 +4436,64 @@ export function createScene(
 
     // The last move's pieces, outlined in `primary` (outline.js): `ids`, the
     // pieces' ids (moveHighlight.plyPieceIds'), none for none. The outline
-    // goes with each piece wherever it is drawn, in the air too.
-    setOutlined(ids, { primary = PLACEHOLDER } = {}) {
+    // goes with each piece wherever it is drawn, in the air too. With
+    // `animate`, each fades in or out over highlights.FADE_DURATION, as the
+    // squares' marks do.
+    setOutlined(ids, { animate = false, primary = PLACEHOLDER } = {}) {
       if (disposed) {
         return;
       }
       outlines.setColor(primary);
       outlinedIds = new Set(ids || []);
-      const list = drawnPlaced();
-      writeOutlines(
-        list.map((piece) => shown.get(piece.id) || piece),
-        list.map((piece) => Boolean(piece.faded) && !fadeLater.has(piece.id))
-      );
+      const fading = animate && !paused && !lost;
+      const now = clock();
+      new Set([...outlineShares.keys(), ...outlinedIds]).forEach((id) => {
+        const line = outlineShares.get(id) || { share: 0, to: 0, start: null };
+        const to = outlinedIds.has(id) ? 1 : 0;
+        if (line.to !== to) {
+          Object.assign(line, { from: line.share, to, start: now });
+        }
+        outlineShares.set(id, line);
+      });
+      if (!fading) {
+        fadeOutlines(Infinity);
+      } else if (
+        [...outlineShares.values()].some(({ start }) => start !== null) &&
+        !animations.some((animation) => animation.outlines)
+      ) {
+        animations.push({
+          outlines: true,
+          step: fadeOutlines,
+          finish: () => fadeOutlines(Infinity),
+        });
+      }
+      writeOutlinesNow();
       invalidate();
     },
 
     // The roads on the squares: `list` is marks.roadMarks's, by coord.
     // With `animate`, each change fades over highlights.FADE_DURATION along
     // the 2D board's road curves, in the frame loop. They cast no shadow.
-    setRoads(list, { animate = false } = {}) {
+    // A completed road lights up by `order` (utils/roadOrder.js), once the
+    // pieces on their way to the board are down
+    setRoads(list, { animate = false, order = null } = {}) {
       if (disposed) {
         return;
       }
       roadList = JSON.parse(JSON.stringify(list || {}));
       const fading = animate && !paused && !lost;
-      const changed = roads.set(roadList, { animate: fading, now: clock() });
+      const changed = roads.set(roadList, {
+        animate: fading,
+        now: clock(),
+        order,
+      });
       if (!changed) {
         return;
       }
       if (fading && !animations.some((animation) => animation.roads)) {
         animations.push({
           roads: true,
-          step: (now) => roads.step(now),
+          step: (now) => roads.step(now, lastLanding()),
           finish: () => roads.step(Infinity),
         });
       }
@@ -4846,6 +5025,50 @@ export function createScene(
       invalidate();
     },
 
+    // Where the 2D board has each piece, by id (layout.flatPlaces)
+    setFlatPlaces(places) {
+      if (disposed) {
+        return;
+      }
+      flatPlaces = places;
+      if (flatness) {
+        piecesMoved = true;
+        invalidate();
+      }
+    },
+
+    // How near the pieces are drawn to those places: 0 none, 1 there, with
+    // no pool of light, which the 2D board has none of
+    setFlatness(value) {
+      if (disposed || value === flatness) {
+        return;
+      }
+      flatness = value;
+      piecesMoved = true;
+      // Uniforms only, as setSpotlight's
+      if (tuningWanted().falloff !== tuning.falloff) {
+        showTuning(tuningWanted());
+      }
+      invalidate();
+    },
+
+    // How plain the scene is drawn: 0 as it is, 1 as the 2D and 2.5D boards
+    // are, every material matte paint (textures.js uMatPlain), with no pool of
+    // light, and the pieces stacked squarely. Uniforms only, as setSpotlight's.
+    setPlain(value) {
+      if (disposed || value === plainness) {
+        return;
+      }
+      plainness = value;
+      look.uMatPlain.value = value;
+      // (only a piece set askew moves, so without one the shadows stay)
+      if (placed.some((piece) => piece.askew)) piecesMoved = true;
+      if (tuningWanted().falloff !== tuning.falloff) {
+        showTuning(tuningWanted());
+      }
+      invalidate();
+    },
+
     setCamera(view) {
       if (disposed) {
         return;
@@ -5042,6 +5265,8 @@ export function createScene(
 
     // The animations' clock now, in seconds, as `drive`'s step is given it
     now: clock,
+    // Whether the clock stands still, a frame held for its programs
+    waiting: () => clockHeldAt !== null,
 
     // The end times, in seconds from its start, of the arcs (and drops from
     // the hand) onto the board that the last change of the pieces started,
@@ -5301,7 +5526,7 @@ export function createScene(
       if (!piece) {
         return null;
       }
-      const drawn = shown.get(id) || piece;
+      const drawn = drawnAt(shown.get(id) || piece);
       const corners = (drawn.kind === "cap" ? cap : flat).getAttribute(
         "position"
       );
@@ -5336,7 +5561,7 @@ export function createScene(
     snapshot() {
       return {
         pieces: drawnPlaced().map((piece) => {
-          const drawn = shown.get(piece.id) || piece;
+          const drawn = drawnAt(shown.get(piece.id) || piece);
           return {
             ...drawn,
             scale: drawn.scale === undefined ? 1 : drawn.scale,
@@ -5400,6 +5625,7 @@ export function createScene(
           }),
         marks: markList.map((mark) => ({ ...mark })),
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
+        squareMarksDrawn: highlights.state(),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
         // ANALYSIS-3D: the suggested moves as last given, and each one
@@ -5425,6 +5651,12 @@ export function createScene(
           base: base ? base.y : null,
           lift: outlines.liftOf(id),
         })),
+        // How plain the scene is drawn (setPlain), and how much of each
+        // outline shows, by id
+        plain: plainness,
+        outlineShares: Object.fromEntries(
+          [...outlineShares].map(([id, { share }]) => [id, share])
+        ),
         // The ids of the pieces outlined now, sorted
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
@@ -5547,12 +5779,13 @@ export function createScene(
         // The last tier setQuality applied: { tier, frame (the frame drawn
         // last), atRest (atRest's then) }, or null
         tierSwitch,
-        // Whether the square highlights or roads fade now
+        // Whether the square highlights, roads or outlines fade now
         fading: animations.some(
-          (animation) => animation.highlights || animation.roads
+          (animation) =>
+            animation.highlights || animation.roads || animation.outlines
         ),
         // How much higher the key lamp's shadow reaches now, while the board
-        // turns or flips (raiseShadows)
+        // turns or flips, or over a very tall stack (raiseShadows)
         shadowRaise: lights ? lights.userData.raise || 0 : 0,
         // Whether the board turns or flips, or a turn waits to
         turning: turning(),

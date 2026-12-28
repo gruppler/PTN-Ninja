@@ -201,6 +201,19 @@ const check = async (page, root, count, name) => {
   expect(problems).toEqual([]);
 };
 
+// The layout the sizes were taken with: as the defaults were
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => {
+    try {
+      localStorage.setItem("axisLabelsSmall", "__q_bool|1");
+      localStorage.setItem("showPlayButton", "__q_bool|0");
+      localStorage.setItem("showToolbarAnalysis", "__q_bool|1");
+    } catch (error) {
+      // No storage here (a frame of another origin)
+    }
+  });
+});
+
 test("main page: the buttons cover nothing", async ({ page }) => {
   test.setTimeout(240000);
   await page.goto("/" + compress(PTN));

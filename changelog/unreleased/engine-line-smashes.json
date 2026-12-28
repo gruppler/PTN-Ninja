@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Every wall smash in an engine's line is now marked with *, not only the first move on the board."
+    }
+  ]
+}

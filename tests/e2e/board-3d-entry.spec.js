@@ -32,15 +32,20 @@ const CACHE_OFF_ENV = {
   MESA_SHADER_CACHE_DISABLE: "true",
 };
 
-// A browser of its own, as the specs' (WEBGL_ARGS where given), with the
-// caches off
+// The graphics card's flags, where the run asks for it: GPU=1's are
+// playwright.config.js's own
+const GPU_ARGS = [
+  ...(process.env.GPU
+    ? require("../playwright.config").use.launchOptions.args
+    : []),
+  ...(process.env.WEBGL_ARGS || "").split(" ").filter(Boolean),
+];
+
+// A browser of its own, as the specs' (GPU or WEBGL_ARGS where given), with
+// the caches off
 const freshBrowser = (browserType) =>
   browserType.launch({
-    args: [
-      "--disable-web-security",
-      ...(process.env.WEBGL_ARGS || "").split(" ").filter(Boolean),
-      ...CACHE_OFF_ARGS,
-    ],
+    args: ["--disable-web-security", ...GPU_ARGS, ...CACHE_OFF_ARGS],
     env: { ...process.env, ...CACHE_OFF_ENV },
   });
 
@@ -785,6 +790,8 @@ const enterFresh = async (
   await expect(showing(page)).toHaveCount(1, { timeout: 240000 });
   await find(page, "Board");
   await find(page, "BoardScene");
+  // (the board eases from 2D into 3D as the scene shows, every piece moving)
+  await page.waitForFunction(() => !window.__vm.BoardScene.viewEasing());
   const entry = await page.evaluate(() => {
     const log = window.__programs;
     return {
@@ -1492,7 +1499,11 @@ test.describe("what the first frame waits for", () => {
           const stats = scene.stats();
           if (stats.frames === last) return stats;
           last = stats.frames;
-          frames.push({ t: performance.now(), pieces: place() });
+          frames.push({
+            t: performance.now(),
+            clock: stats.clockDrawn,
+            pieces: place(),
+          });
           return stats;
         };
         // A flat from the reserve onto b1, slowed to four times its length:
@@ -1554,6 +1565,8 @@ test.describe("what the first frame waits for", () => {
       // The piece taken over, frame by frame while the move waited
       const waiting = [];
       for (let i = taken; i < frames.length && frames[i].t < startedAt; i++) {
+        // (a frame drawn again while the clock stood still shows no landing)
+        if (frames[i].clock - frames[i - 1].clock < 1e-6) continue;
         const from = frames[i - 1].pieces[flying];
         const to = frames[i].pieces[flying];
         waiting.push(Math.hypot(...to.map((v, k) => v - from[k])));
@@ -1583,7 +1596,24 @@ test.describe("what the first frame waits for", () => {
         frames.filter(({ t }) => t >= startedAt).length,
         "frames on its way"
       ).toBeGreaterThan(5);
-      expect(moveJumps(run)).toEqual([]);
+      // (as far as the scene's clock went from frame to frame: a frame the
+      // page was late with shows the pieces as much further on)
+      const speeds = stepsOf(run).map(({ t, step }, i) => ({
+        t,
+        step,
+        passed: i > 0 ? frames[i].clock - frames[i - 1].clock : 0,
+      }));
+      const evenly = ({ t }) => {
+        const i = speeds.findIndex((frame) => frame.t === t);
+        const speed = (frame) =>
+          frame && frame.passed > 1e-6 ? frame.step / frame.passed : 0;
+        return (
+          speeds[i].passed > 1e-6 &&
+          speed(speeds[i]) <=
+            JUMP * Math.max(speed(speeds[i - 1]), speed(speeds[i + 1]))
+        );
+      };
+      expect(moveJumps(run).filter((jump) => !evenly(jump))).toEqual([]);
       expect(run.compiles.filter(({ behind }) => !behind)).toEqual([]);
       expect(appErrors(page)).toEqual([]);
     } finally {

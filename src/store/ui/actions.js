@@ -19,6 +19,7 @@ import {
 } from "../../utilities";
 import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
 import { storedUI } from "../../utils/materials";
+import { themeID } from "../../utils/themeNames";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
@@ -167,6 +168,48 @@ export const IMPORT_THEME = ({ state, getters, dispatch }, json) => {
     [stripAutoPtnColors(theme), ...cloneDeep(state.themes)],
   ]);
   return theme;
+};
+
+// Gives a theme of your own another name, and the id that goes with it, in
+// the saved themes, the theme on the board (as drawn, unsaved changes and
+// all) and the image and embed settings that use it
+export const RENAME_THEME = ({ state, commit, dispatch }, { id, name }) => {
+  const newID = themeID(name);
+  const rename = (theme) => ({ ...cloneDeep(theme), id: newID, name });
+  dispatch("SET_UI", [
+    "themes",
+    state.themes.map((theme) => (theme.id === id ? rename(theme) : theme)),
+  ]);
+  const renameConfig = (config) => ({
+    ...config,
+    themeID: newID,
+    ...(config.theme ? { theme: rename(config.theme) } : {}),
+  });
+  ["gifConfig", "pngConfig"].forEach((key) => {
+    if (state[key] && state[key].themeID === id) {
+      dispatch("SET_UI", [key, renameConfig(state[key])]);
+    }
+  });
+  const { embedConfig } = state;
+  if (embedConfig && embedConfig.ui && embedConfig.ui.themeID === id) {
+    dispatch("SET_UI", [
+      "embedConfig",
+      { ...embedConfig, ui: renameConfig(embedConfig.ui) },
+    ]);
+  }
+  if (state.themeID === id) {
+    if (!state.embed) {
+      try {
+        LocalStorage.set("themeID", newID);
+      } catch (error) {
+        notifyError(error.code === 22 ? "localstorageFull" : error);
+      }
+    }
+    // (committed, not dispatched: SET_THEME would put the saved theme on the
+    // board, in place of what the editors have drawn)
+    commit("SET_UI", ["themeID", newID]);
+    commit("SET_THEME", rename(state.theme));
+  }
 };
 
 export const SET_UI = (

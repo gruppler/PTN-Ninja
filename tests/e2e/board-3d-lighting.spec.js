@@ -148,14 +148,14 @@ const topShown = async (page, coord) => {
 };
 
 test.describe("the spotlight's amount", () => {
-  test("is a number from 0 to 1, and anything else none", () => {
+  test("is a number from 0 to 1, and anything else the default", () => {
     expect(spotlightAmount(0)).toBe(0);
     expect(spotlightAmount(0.35)).toBe(0.35);
     expect(spotlightAmount(1)).toBe(1);
     expect(spotlightAmount(7)).toBe(1);
     expect(spotlightAmount(-1)).toBe(0);
     ["spot", "theme", null, undefined, NaN, Infinity, {}, true].forEach(
-      (value) => expect(spotlightAmount(value)).toBe(0)
+      (value) => expect(spotlightAmount(value)).toBe(0.5)
     );
   });
 
@@ -193,19 +193,19 @@ test.describe("the spotlight's amount", () => {
 });
 
 test.describe("the scene's lighting", () => {
-  test("with no spotlight the lighting is as it was, and a fresh user's", async ({
+  test("with no spotlight the lighting is as it was, and a fresh user has half", async ({
     page,
   }) => {
     await loadPTN(page, '[Size "6"]');
     await topView(page).enter3D();
     await expectFullQuality(page);
-    // A fresh user: no spotlight
+    // A fresh user: half (none here: helpers.js plainScene)
     expect(
       await page.evaluate(() => {
         const { ui } = window.app.$store.state;
         return [ui.board3DSpotlight, ui.defaults.board3DSpotlight, ui.themeID];
       })
-    ).toEqual([0, 0, "classic"]);
+    ).toEqual([0, 0.5, "classic"]);
     const state = await sceneState(page);
     expect(state.spotlight).toBe(0);
     // The lamps as they hung, and no pool: the scene's own values (the
@@ -1310,7 +1310,7 @@ test.describe("the Spotlight setting", () => {
   const stored = (page) =>
     page.evaluate(() => window.app.$store.state.ui.board3DSpotlight);
 
-  test("is a slider in the 3D section, none by default, and carried by a backup", async ({
+  test("is a slider in the 3D section, half by default, and carried by a backup", async ({
     page,
   }) => {
     const entry = await page.evaluate(() => {
@@ -1350,7 +1350,7 @@ test.describe("the Spotlight setting", () => {
       section: "scene3d",
       disabledHint: "settings.requires3D",
       sync: "always",
-      default: 0,
+      default: 0.5,
       after: "ui:board3DStacking",
       before: "ui:board3DQuality",
       in2D: true,
@@ -1405,7 +1405,7 @@ test.describe("the Spotlight setting", () => {
     await expect(row).toContainText("Requires the 3D View");
   });
 
-  test("is kept across a reload, and nonsense stored is none", async ({
+  test("is kept across a reload, and nonsense stored is the default", async ({
     page,
   }) => {
     try {
@@ -1414,7 +1414,7 @@ test.describe("the Spotlight setting", () => {
       expect(await stored(page)).toBe(0.35);
       // Stored as something that is no amount, or one out of range
       for (const [value, amount] of [
-        ["__q_strn|disco", 0],
+        ["__q_strn|disco", 0.5],
         ["__q_numb|7", 1],
         ["__q_numb|-2", 0],
       ]) {

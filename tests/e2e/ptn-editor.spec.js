@@ -80,6 +80,40 @@ test("the editor colours PTN", async ({ page }) => {
   await expect(page.locator(".error-message")).toHaveText(/\S/);
 });
 
+test("a ply stays one element as it is added to", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5\n2. c3 a2');
+  await openEditor(page);
+  await page.locator(".ptn-editor .cm-content").click();
+  // Type `text` this many characters before the end
+  const typeAt = async (fromEnd, text) => {
+    await page.keyboard.press("Control+End");
+    for (let i = 0; i < fromEnd; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.type(text);
+  };
+  const plies = page.locator(".ptn-editor .ptn-ply");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "a2"]);
+
+  await typeAt(2, "S");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "Sa2"]);
+  await page.keyboard.press("Backspace");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "a2"]);
+  await typeAt(0, "+");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "a2+"]);
+  await page.keyboard.type("1!");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "a2+1!"]);
+  await typeAt(5, "3");
+  await expect(plies).toHaveText(["a1", "e5", "c3", "3a2+1!"]);
+
+  // With more lines after the ply, which are kept as they are drawn
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("5. -- a2\n6. Sb5 a3-\n7. 3b2+111*");
+  await expect(plies).toHaveText(["a2", "Sb5", "a3-", "3b2+111*"]);
+  await typeAt(25, "S");
+  await expect(plies).toHaveText(["Sa2", "Sb5", "a3-", "3b2+111*"]);
+  // Every ply is around its tokens, not inside one
+  await expect(page.locator(".ptn-editor .ptn-square .ptn-ply")).toHaveCount(0);
+});
+
 test("typing in the editor doesn't reach the game's shortcuts", async ({
   page,
 }) => {

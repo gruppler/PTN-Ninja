@@ -13,7 +13,10 @@ import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
+  alignMoveColumns: true,
   offline: !navigator.onLine,
+  // Whether an embed saves the app for offline use (register-service-worker.js)
+  offlineCache: false,
   analysisSections: {
     dbMoves: true,
     dbGames: true,
@@ -27,7 +30,7 @@ const defaultState = {
   arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
-  axisLabelsSmall: true,
+  axisLabelsSmall: false,
   board3D: false,
   // How the 2.5D and 3D views draw the pieces buried past the carry limit:
   // "fade", see-through, "mini", small beside their stack as the 2D board
@@ -50,7 +53,7 @@ const defaultState = {
   board3DAutoQuality: null,
   // How far the 3D view's played pieces sit askew on their stacks, as if
   // set down by hand: 0, squarely, to 1 (scene3d/stacking.js)
-  board3DStacking: 0,
+  board3DStacking: 0.5,
   // How the 3D view turns: "turntable", with its own view, or "tilt", as
   // 2.5D near straight above and a turntable lower down
   board3DRotation: "turntable",
@@ -99,6 +102,8 @@ const defaultState = {
   gameTimer: true,
   hapticNavControls: true,
   hasChat: false,
+  // Keys an embed leaves to its host (App.vue): a list, or separated by commas
+  hostKeys: [],
   highlighterColor: "",
   highlightPieces: true,
   highlightSquares: true,
@@ -145,16 +150,19 @@ const defaultState = {
   showHeader: true,
   showHints: true,
   showMove: true,
-  showPlayButton: false,
+  showPlayButton: true,
   showPTN: Platform.is.desktop,
   showRoads: false,
   showScrubber: false,
   showText: false,
   skipToEndOnLoad: true,
-  showToolbarAnalysis: true,
+  showToolbarAnalysis: false,
   showToolbarAnalysisBtn: true,
   size: "6",
   sound: "moves",
+  // Whether a step back or forward through the game, animated, sounds its
+  // landings as a move made does
+  soundNavigation: false,
   soundVolume: 80,
   stackCounts: false,
   textTab: "openings",
@@ -222,12 +230,22 @@ export const embedUIOptions = [
   "verticalLayoutStyle",
 ];
 
+// An embed's defaults, which its URL leaves out. They're part of every embed
+// already on someone's page, so where the app's own default has changed since,
+// the embed's stays.
+export const embedUIDefaults = {
+  ...pick(defaultState, embedUIOptions),
+  axisLabelsSmall: true,
+  showPlayButton: false,
+  showToolbarAnalysis: true,
+};
+
 defaultState.embedConfig = {
   width: "100%",
   height: "600px",
   includeNames: false,
   state: true,
-  ui: pick(defaultState, embedUIOptions),
+  ui: cloneDeep(embedUIDefaults),
 };
 
 export const imgUIOptions = [
@@ -325,6 +343,12 @@ if (!state.embed && !LocalStorage.isEmpty()) {
   }
 } else if (!LocalStorage.isEmpty()) {
   state.theme = load("theme", state.theme);
+}
+if (state.embed) {
+  Object.assign(state, cloneDeep(embedUIDefaults), {
+    // (no link can set it, so it isn't among the embed's options)
+    alignMoveColumns: false,
+  });
 }
 
 // Quality is a tier or Auto, and the tier Auto settled on a tier or none

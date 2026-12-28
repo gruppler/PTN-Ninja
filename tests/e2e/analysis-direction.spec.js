@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { silencePlaytak } = require("./helpers");
 
 /**
  * "Analyze backward": Analyze Branch and Analyze Game sweep from the end
@@ -201,10 +202,17 @@ async function sweepGame(page) {
 
 test.describe("Analysis direction", () => {
   test.beforeEach(async ({ page }) => {
+    await silencePlaytak(page);
     await page.goto("/");
-    await page.waitForFunction(() => window.app && window.app.$store, {
-      timeout: 30000,
-    });
+    // (the first game loaded: it restores the analysis tab it was left on)
+    await page.waitForFunction(
+      () =>
+        window.app &&
+        window.app.$store &&
+        window.app.$store.state.game.list.length > 0,
+      null,
+      { timeout: 30000 }
+    );
   });
 
   test("defaults to backward", async ({ page }) => {

@@ -1,7 +1,7 @@
 <template>
   <!-- Seamless: no backdrop, the board beside it shows the theme as it's
-  edited and takes moves and clicks (src/utils/seamlessDialogs.js). Against
-  the window's right edge, or a sheet at the foot of a phone's screen.
+  edited and takes moves and clicks (src/utils/seamlessDialogs.js). In the
+  window's middle, or a sheet at the foot of a phone's screen.
   Hosted by Editors.vue, alone or beside the materials editor. -->
   <small-dialog
     ref="dialog"
@@ -66,6 +66,15 @@
          are docked -->
     <q-resize-observer @resize="dialogWidth = $event.width" />
 
+    <!-- The theme edited, always in sight over the sections -->
+    <ThemeSelector
+      class="theme-config-selector"
+      :value="initialThemeID"
+      @input="selectTheme"
+      filled
+      square
+    />
+
     <!-- A layout of its own, for the contents: as tall as the window lets
          the dialog be, or the sheet is, its sections scrolling inside it -->
     <q-layout
@@ -113,72 +122,8 @@
 
       <q-page-container>
         <q-list ref="body" class="theme-config-list theme-sections">
-          <!-- Theme -->
-          <div class="settings-section" data-section="theme">
-            <ThemeSelector
-              :value="initialThemeID"
-              @input="selectTheme"
-              filled
-              square
-            />
-
-            <q-input
-              :label="$t('Name')"
-              :error="!isValid"
-              v-model.trim="theme.name"
-              @input="named"
-              :maxlength="maxNameLength"
-              hide-bottom-space
-              item-aligned
-              clearable
-              filled
-            >
-              <template v-slot:prepend>
-                <q-icon name="file" />
-              </template>
-            </q-input>
-
-            <ImportButton
-              :label="$t('Import')"
-              :placeholder="$t('hint.pasteThemeCode')"
-              :handler="importTheme"
-            />
-
-            <!-- The theme's own 3D materials: a copy of mine, or none (edited
-             in the materials editor, "This Theme's") -->
-            <q-item
-              data-theme-use-materials
-              @click="useMyMaterials"
-              :disable="!hasMyMaterials"
-              v-ripple
-              clickable
-            >
-              <q-item-section avatar>
-                <q-icon name="materials" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t("Use My Materials") }}</q-item-label>
-              </q-item-section>
-            </q-item>
-            <q-item
-              data-theme-remove-materials
-              @click="removeMaterials"
-              :disable="!hasThemeMaterials"
-              v-ripple
-              clickable
-            >
-              <q-item-section avatar>
-                <q-icon name="delete" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t("Remove Materials") }}</q-item-label>
-              </q-item-section>
-            </q-item>
-          </div>
-
           <!-- Colors: the few the rest follow, and the theme's harmony -->
           <div class="settings-section" data-section="colors">
-            <q-separator class="settings-section-separator" />
             <q-item-label class="settings-section-header" header>
               {{ $t("Colors") }}
             </q-item-label>
@@ -625,9 +570,65 @@
     </q-layout>
 
     <template v-slot:footer>
+      <!-- Where code is pasted by hand, when Import can't take it from the
+           clipboard -->
+      <ImportButton
+        ref="import"
+        :placeholder="$t('hint.pasteThemeCode')"
+        :handler="importTheme"
+        :dark="accentDark"
+        box-only
+      />
+      <!-- The name Save keeps the theme under: another makes a new theme,
+           or, with Rename, is this one's from now on. On the footer, the
+           accent colour (as the materials editor's name bar) -->
+      <div class="theme-config-name row no-wrap items-start q-pa-sm">
+        <q-input
+          class="col"
+          :label="$t('Name')"
+          :error="!isValid"
+          v-model.trim="theme.name"
+          @input="named"
+          :maxlength="maxNameLength"
+          :hint="savesCopy ? $t('hint.themeNameChanged') : undefined"
+          :dark="accentDark"
+          hide-bottom-space
+          dense
+          filled
+        />
+        <q-btn
+          v-if="canRename"
+          data-theme-rename
+          class="q-ml-sm"
+          @click="rename"
+          :label="$t('Rename')"
+          color="primary"
+          :text-color="theme.primaryDark ? 'textLight' : 'textDark'"
+        />
+      </div>
+      <q-separator :dark="accentDark" />
       <q-card-actions align="right">
         <q-btn @click="reset" :label="$t('Reset')" :disable="isSaved" flat />
-        <q-btn @click="share" :label="$t(canShare ? 'Share' : 'Copy')" flat />
+        <q-btn
+          data-theme-code
+          @click="share"
+          :icon="canShare ? 'share' : 'copy'"
+          :aria-label="$t(canShare ? 'Share' : 'Copy')"
+          dense
+          flat
+        >
+          <hint>{{ $t(canShare ? "Share" : "Copy") }}</hint>
+        </q-btn>
+        <q-btn
+          data-theme-import
+          @click="$refs.import.paste()"
+          icon="clipboard"
+          :aria-label="$t('Import')"
+          dense
+          flat
+        >
+          <hint>{{ $t("Import") }}</hint>
+        </q-btn>
         <div class="col-grow" />
         <q-btn :label="$t('Cancel')" color="primary" flat @click="close" />
         <q-btn
@@ -670,7 +671,6 @@ import {
   normalizeThemeMaterials,
   themeForExport,
 } from "../themes";
-import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
 import {
   COLOR_FALLBACKS,
   followsFallback,
@@ -769,7 +769,7 @@ export default {
       // Whether the contents are showing, beside the sections or over them
       contentsOpen: false,
       // The section at the top of the scroll area
-      currentSection: "theme",
+      currentSection: "colors",
       // Whether the dialog fills the window, and its width then
       maximized: false,
       dialogWidth: 0,
@@ -788,6 +788,10 @@ export default {
     // themeEditor.js)
     initialTheme() {
       return this.$store.state.themeEditor.initialTheme || this.theme;
+    },
+    // Whether the footer's colour, the accent, is dark, as the app shows it
+    accentDark() {
+      return Boolean(this.$store.state.ui.theme.accentDark);
     },
     id() {
       return this.theme.isBuiltIn && this.isSaved
@@ -850,7 +854,6 @@ export default {
     // The sections, as the contents list them
     sections() {
       return [
-        { id: "theme", label: this.$t("Theme"), icon: "color" },
         { id: "colors", label: this.$t("Colors"), icon: "color" },
         ...this.colorSections.map(({ id, label, icon, icon2 }) => ({
           id,
@@ -890,6 +893,24 @@ export default {
     isValid() {
       return (
         this.isValidName(this.theme.name) && this.isUniqueID(this.theme.name)
+      );
+    },
+    // A theme of your own, saved, with another name typed that it can have
+    canRename() {
+      const { id, name } = this.initialTheme;
+      return (
+        this.isValid &&
+        !this.theme.isBuiltIn &&
+        this.theme.id === id &&
+        this.theme.name !== name &&
+        this.$store.state.ui.themes.some((theme) => theme.id === id)
+      );
+    },
+    // Save would then make a theme of its own, under that name (one that
+    // differs only in its capitals, say, is this theme's still)
+    savesCopy() {
+      return (
+        this.canRename && this.getID(this.theme.name) !== this.initialTheme.id
       );
     },
     // Nothing of this editor's own left to save: the materials editor's
@@ -962,12 +983,6 @@ export default {
     },
     canShare() {
       return this.$store.state.nativeSharing;
-    },
-    hasMyMaterials() {
-      return hasMaterials(this.$store.state.ui.board3DMaterials);
-    },
-    hasThemeMaterials() {
-      return hasMaterials(this.theme.materials);
     },
   },
   methods: {
@@ -1343,20 +1358,6 @@ export default {
       this.named(this.theme.name);
       this.preview();
     },
-    // The theme's materials: a copy of mine
-    useMyMaterials() {
-      this.$set(
-        this.theme,
-        "materials",
-        normalizeMaterialSet(cloneDeep(this.$store.state.ui.board3DMaterials))
-      );
-      this.preview();
-    },
-    // The theme's materials gone: mine show
-    removeMaterials() {
-      this.$delete(this.theme, "materials");
-      this.preview();
-    },
     reset() {
       this.prompt({
         title: this.$t("Confirm"),
@@ -1401,6 +1402,22 @@ export default {
         .dispatch("themeEditor/SAVE", { editor: "theme", theme: this.theme })
         // (closing: what the other edits from now on is its own)
         .then(() => this.$store.dispatch("themeEditor/LEAVE", "theme"));
+    },
+    // The name typed given to this theme, at once; the changes unsaved,
+    // this editor's and the other's, stay so
+    rename() {
+      if (!this.canRename) {
+        return;
+      }
+      const { name } = this.theme;
+      this.preview.flush();
+      this.$emit("flush");
+      this.follow(this.$store.state.ui.theme);
+      this.$store.dispatch("themeEditor/RENAME", name);
+      // (this copy is the theme renamed, not another to load: `follow`)
+      this.theme.id = this.initialThemeID = this.getID(name);
+      this.theme.name = name;
+      this.sent = cloneDeep(this.$store.state.ui.theme);
     },
     // The theme changed elsewhere (the materials editor, or saved): this
     // editor's copy follows. The same theme: only what changed there, so
@@ -1571,11 +1588,14 @@ export default {
   min-height: 0;
   max-width: 100%;
 }
-// Against the window's right edge, with Quasar's margin, so the board
-// stays in sight beside it; still moved by its header, and put beside the
-// materials editor when both are open (Editors.vue place)
-.q-dialog.theme-config .q-dialog__inner--minimized.q-dialog__inner--standard {
-  justify-content: flex-end;
+// (never squeezed by the sections)
+.theme-config-selector {
+  flex: none;
+}
+// The name's row is as wide as the card, and never widens it: its hint wraps
+.theme-config-name {
+  width: 0;
+  min-width: 100%;
 }
 // At the foot of a phone's screen, no taller than the materials editor's
 // sheet: the board's top rows show above it, and take its taps (the dialog

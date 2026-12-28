@@ -255,7 +255,6 @@ test.describe("theme editor", () => {
   }) => {
     const links = page.locator("#theme-contents [data-section-link]");
     await expect(links).toHaveText([
-      "Theme",
       "Colors",
       "Interface",
       "Pieces",
@@ -283,15 +282,15 @@ test.describe("theme editor", () => {
     await expect(within("board", "Checker")).not.toHaveCount(0);
     await expect(within("pieces", "Piece Border Width")).toHaveCount(1);
 
-    // A section chosen is scrolled to, under the header, and marked
+    // A section chosen is scrolled to, under the theme list, and marked
     await page.locator('#theme-contents [data-section-link="rings"]').click();
     await expect
       .poll(async () => {
-        const [section, header] = await Promise.all([
+        const [section, list] = await Promise.all([
           page.locator('.theme-config [data-section="rings"]').boundingBox(),
-          page.locator(".theme-config .dialog-content > header").boundingBox(),
+          page.locator(".theme-config .theme-config-selector").boundingBox(),
         ]);
-        return Math.abs(Math.round(section.y - (header.y + header.height)));
+        return Math.abs(Math.round(section.y - (list.y + list.height)));
       })
       .toBeLessThan(3);
     await expect(
@@ -678,7 +677,7 @@ test.describe("theme editor", () => {
         (code) => (window.__clipboard = JSON.stringify(code)),
         { ...code, name, vars }
       );
-      await dialog.getByText("Import", { exact: true }).click();
+      await dialog.locator("[data-theme-import]").click();
       // (in the editor's field: the theme drawn keeps its name till Save)
       await expect(dialog.getByLabel("Name")).toHaveValue(name);
       await expect.poll(shadowVar).toBe(value);
@@ -735,10 +734,7 @@ test.describe("theme editor", () => {
         [theme, ...store.state.ui.themes],
       ]);
     });
-    await page
-      .locator(".theme-config [data-section='theme'] .q-select")
-      .first()
-      .click();
+    await page.locator(".theme-config .theme-config-selector").click();
     await page
       .locator(".q-menu")
       .getByText("Before Shadow", { exact: true })

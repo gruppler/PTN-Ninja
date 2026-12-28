@@ -43,7 +43,7 @@ test.describe("opening database", () => {
 
     // Reachable again: Retry clears it
     await page.unroute(DB + "**");
-    await page.route(DB + "databases", (route) =>
+    await page.route(DB + "databases**", (route) =>
       route.fulfill({ json: DATABASES })
     );
     await page.route(DB + "opening/**", (route) =>
@@ -82,7 +82,7 @@ test.describe("opening database", () => {
   });
 
   test("a server error names its status", async ({ page }) => {
-    await page.route(DB + "databases", (route) =>
+    await page.route(DB + "databases**", (route) =>
       route.fulfill({ json: DATABASES })
     );
     await page.route(DB + "opening/**", (route) =>

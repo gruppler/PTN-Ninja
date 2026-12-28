@@ -79,6 +79,10 @@ test("a game opened from the list is followed on the list's connection", async (
   expect(
     await page.evaluate(() => window.app.$store.state.game.config.playtakID)
   ).toBe(String(GAME_ID));
+  // Its default name ends in the ID
+  expect(await page.evaluate(() => window.app.$store.state.game.name)).toMatch(
+    new RegExp(`^alice vs bob 6x6 .* #${GAME_ID}$`)
+  );
 });
 
 const LATER_GAME_LINE = `GameList Add 12349 carol 1700 vs dave 1800 6 600 10 0 0 30 1 0 0`;

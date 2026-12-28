@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "With inline branches, a branch from the game's first move can be expanded and closed again."
+    }
+  ]
+}

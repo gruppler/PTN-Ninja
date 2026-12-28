@@ -280,6 +280,49 @@ test.describe("movable dialogs", () => {
       ]);
     });
 
+    // Wider maximized, one near the screen's edge is shifted to stay on
+    // screen; restored, it's back at the edge, not where it was shifted to
+    test("maximized near the screen's edge, it goes back to the edge", async ({
+      page,
+    }) => {
+      await forget(page);
+      await openSettings(page);
+      await settled(page);
+      const handle = await header(page).boundingBox();
+      await page.mouse.move(handle.x + 40, handle.y + handle.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(0, handle.y + handle.height / 2, { steps: 5 });
+      await page.mouse.up();
+      const moved = await box(page);
+      expect(Math.round(moved.x)).toBe(0);
+      const toggle = async (width) => {
+        await maximize(page).click();
+        await expect
+          .poll(async () => Math.round((await box(page)).width))
+          .toBe(width);
+        await page.waitForTimeout(500);
+      };
+
+      await toggle(800);
+      expect(Math.round((await box(page)).x)).toBe(0);
+      await toggle(Math.round(moved.width));
+      expect(await box(page)).toEqual(moved);
+
+      // Moved while it's maximized, it keeps that place restored
+      await toggle(800);
+      const top = await header(page).boundingBox();
+      await page.mouse.move(top.x + 40, top.y + top.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(top.x + 240, top.y + top.height / 2, { steps: 5 });
+      await page.mouse.up();
+      const wide = await box(page);
+      await toggle(Math.round(moved.width));
+      const restored = await box(page);
+      expect(Math.round(restored.x + restored.width / 2)).toBe(
+        Math.round(wide.x + wide.width / 2)
+      );
+    });
+
     test("the choice is kept for that dialog", async ({ page }) => {
       await forget(page);
       await openSettings(page);

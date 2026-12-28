@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Pasting a PTN Ninja link opens its game."
+    }
+  ]
+}

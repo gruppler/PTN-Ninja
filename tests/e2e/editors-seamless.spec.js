@@ -3,7 +3,7 @@
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
 // and sliders while they have focus, and Escape there closes it. The theme
-// editor opens against the window's right edge, the board beside it in
+// editor opens in the window's middle and is moved aside, the board in
 // sight. Closed without saving with changes, each asks first.
 const { test, expect, discard, goHome, loadPTN, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
@@ -70,9 +70,8 @@ const EDITORS = {
   },
 };
 
-// (the board clear of the card: beside the theme editor, against the right
-// edge, with the PTN panel shut; beside the materials editor, in the
-// middle, with it open)
+// (the board clear of the materials editor, in the middle, with the PTN
+// panel open; the theme editor, wider, is moved aside with it shut: openAside)
 const open = async (page, editor) => {
   await setUI(page, "showPTN", editor.title === "materials");
   await page.evaluate(async (route) => {
@@ -84,6 +83,31 @@ const open = async (page, editor) => {
   await expect(page.locator('.q-dialog [class*="-enter-active"]')).toHaveCount(
     0
   );
+  return card;
+};
+
+// Moved aside by its header, as far right as it goes
+const moveAside = async (page, card) => {
+  // (its opening scale settled)
+  await expect
+    .poll(async () => {
+      const box = await card.boundingBox();
+      return Math.round(box.x + box.width / 2);
+    })
+    .toBe(page.viewportSize().width / 2);
+  const title = await card.locator("header .text-h6").boundingBox();
+  const y = title.y + title.height / 2;
+  await page.mouse.move(title.x + 5, y);
+  await page.mouse.down();
+  await page.mouse.move(page.viewportSize().width, y, { steps: 8 });
+  await page.mouse.up();
+};
+// Opened, with the board's squares in reach
+const openAside = async (page, editor) => {
+  const card = await open(page, editor);
+  if (editor.title === "theme") {
+    await moveAside(page, card);
+  }
   return card;
 };
 
@@ -141,7 +165,7 @@ test.afterEach(async ({ page }) => {
 for (const editor of Object.values(EDITORS)) {
   test.describe(`the ${editor.title} editor`, () => {
     test("leaves the board playable", async ({ page }) => {
-      const card = await open(page, editor);
+      const card = await openAside(page, editor);
       expect(await lastPly(page)).toBe("e4");
       // A square clear of the card: a click there plays on it
       await page.locator('.square[data-coord="e2"]').click({ timeout: 5000 });
@@ -217,7 +241,7 @@ for (const editor of Object.values(EDITORS)) {
     });
 
     test("closes on Escape from inside it", async ({ page }) => {
-      const card = await open(page, editor);
+      const card = await openAside(page, editor);
       // A piece picked up on the board: Escape inside the editor closes
       // the editor, not the move
       await page.locator('.square[data-coord="e5"]').click({ timeout: 5000 });
@@ -285,7 +309,7 @@ for (const editor of Object.values(EDITORS)) {
     });
 
     test("stays open and working as the game changes", async ({ page }) => {
-      const card = await open(page, editor);
+      const card = await openAside(page, editor);
       await loadPTN(page, '[Size "5"]\n\n1. b1 d5', { name: "Other Game" });
       await expect(card).toBeVisible();
       await page.locator('.square[data-coord="e2"]').click({ timeout: 5000 });
@@ -375,7 +399,7 @@ test.describe("the materials editor's pages", () => {
 test("Escape in the theme editor's colour picker is the picker's alone", async ({
   page,
 }) => {
-  const card = await open(page, EDITORS.theme);
+  const card = await openAside(page, EDITORS.theme);
   await page.locator('.square[data-coord="e5"]').click({ timeout: 5000 });
   await expect
     .poll(() => store(page, "state.game.selected.pieces.length"))
@@ -438,20 +462,21 @@ test.describe("the theme editor, alone", () => {
     // the sections alone)
     [1024, 768],
   ]) {
-    test(`opens against the right edge, the board in sight, at ${width}x${height}`, async ({
+    test(`opens in the middle, as tall as it can be, at ${width}x${height}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
       const card = await open(page, EDITORS.theme);
-      // Quasar's margin on the right, top and bottom: as tall as it can be
-      // (once its opening scale has settled)
+      // In the window's middle, with Quasar's margin above and below: as
+      // tall as it can be (once its opening scale has settled)
       await expect
         .poll(async () => {
           const box = await card.boundingBox();
-          return [box.x + box.width, box.y, box.height].map(Math.round);
+          return [box.x + box.width / 2, box.y, box.height].map(Math.round);
         })
-        .toEqual([width - 24, 24, height - 48]);
-      // Every square of the board beside it
+        .toEqual([width / 2, 24, height - 48]);
+      // Moved aside, it leaves every square of the board in reach
+      await moveAside(page, card);
       const squares = await page
         .locator(".board-container .square[data-coord]")
         .count();

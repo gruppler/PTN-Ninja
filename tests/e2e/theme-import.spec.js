@@ -177,7 +177,7 @@ test.describe("theme import", () => {
       timeout: 30000,
     });
 
-    await page.getByText("Import", { exact: true }).click();
+    await page.locator("[data-theme-import]").click();
     await page.locator(".import-button textarea").fill(themeCode("Edited"));
     await expect(
       page.locator('input[aria-label="Name"], input').first()
@@ -323,7 +323,7 @@ test.describe("theme import", () => {
       timeout: 30000,
     });
     const paste = async (materials) => {
-      await page.getByText("Import", { exact: true }).click();
+      await page.locator("[data-theme-import]").click();
       await page.locator(".import-button textarea").fill(
         JSON.stringify({
           name: "Edited",

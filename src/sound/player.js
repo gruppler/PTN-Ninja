@@ -1,5 +1,5 @@
-import { SAMPLE_RATE, SOUNDS, synth, tuneMaterials } from "./clack";
-import { soundWorker, synthInWorker, tuneWorker } from "../workers/sound";
+import { SAMPLE_RATE, SOUNDS, synth, tuneVoicing } from "./clack";
+import { soundWorker, synthInWorker, voiceWorker } from "../workers/sound";
 
 // A request made while this many landings are still to come is dropped
 const MAX_PENDING = 8;
@@ -60,7 +60,8 @@ const suspendedNow = new Set();
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
 let waiting = [];
-// Sounds made ahead of need, by name and material. Making one takes 10 to 40
+// Sounds made ahead of need, by name and by the materials that meet (the
+// piece's, and where given what it lands on and what is beneath that). Making one takes 10 to 40
 // ms, too long to do on the main thread while a move is being made: they are
 // made in a worker (workers/sound.js), one at a time so that a sound wanted
 // now waits behind one of them at most, or in idle time where there is no
@@ -82,9 +83,14 @@ const fallbacks = new Set();
 // No sound is made ahead before this time, on performance.now()'s clock: the
 // sound tuning panel's sliders are still moving
 let quietUntil = 0;
-// The material every landing sounds as, whatever its own (the sound tuning
-// panel's "use for every piece"), or null
-let forced = null;
+// Who is told of each sound asked for (onPlay)
+const hearers = new Set();
+// Whether every landing of a kind sounds the same (the foley dashboard's
+// "hold seed"), with this seed and no wander in pitch or level
+let oneSeed = false;
+const HELD_SEED = 3;
+// How many times as long a smash's wall takes to fall (player.spread)
+let spread = 1;
 
 export const player = {
   context: null,
@@ -102,7 +108,9 @@ export const player = {
 
   /**
    * Sound each of the given sounds, `gap` seconds apart, after `delay` seconds.
-   * @param {{name: string, material?: string}[]} sounds
+   * @param {{name: string, material?: string, surface?: string,
+   *   beneath?: string}[]} sounds each with the material of its piece, of
+   *   what it lands on, and (a smash) of what lies under that
    * `held`: not scheduled until a change of the pieces claims the play
    * (claim) and releases it, or until the next tick: the 3D board may make
    * its move wait, and its landings with it (BoardScene).
@@ -120,15 +128,20 @@ export const player = {
       sounds = sounds.filter(({ name }) => SOUNDS[name]);
     }
     const seq = ++player.played;
-    const requests = sounds.map(({ name, material = "stone" }, i) => ({
-      name,
-      material: forced || material,
-      at: delay + i * gap,
-      played: false,
-      seq,
-    }));
+    const requests = sounds.map(
+      ({ name, material = "stone", surface, beneath }, i) => ({
+        name,
+        material,
+        surface,
+        beneath,
+        at: delay + i * gap,
+        played: false,
+        seq,
+      })
+    );
     player.history.push(...requests);
     player.history.splice(0, player.history.length - HISTORY_LENGTH);
+    hearers.forEach((hearer) => hearer(requests));
 
     const context = getContext();
     if (!context) {
@@ -383,7 +396,45 @@ export const player = {
    * no context.
    */
   prime(material = "stone") {
-    Object.keys(SOUNDS).forEach((name) => poolOf(name, material));
+    Object.keys(SOUNDS).forEach((name) => poolOf({ name, material }));
+    refill();
+  },
+
+  /**
+   * Make ahead of need, in idle time, each sound the looks in use can make
+   * (sound/surfaces.js's looksInUse), and keep no longer those of looks no
+   * longer in use: a flat or a wall of `flats`, or a capstone of `caps`, on
+   * a square of `boards` or on a flat of `flats`; and a capstone of `caps`
+   * flattening a wall of `flats` on either. Makes no context.
+   * @param {{flats: string[], caps: string[], boards: string[]}} looks
+   */
+  primeLooks({ flats = [], caps = [], boards = [] } = {}) {
+    const wanted = [];
+    const pieces = [
+      ["flat", flats],
+      ["wall", flats],
+      ["cap", caps],
+    ];
+    pieces.forEach(([name, materials]) =>
+      materials.forEach((material) => {
+        boards.forEach((surface) => wanted.push({ name, material, surface }));
+        flats.forEach((surface) =>
+          wanted.push({ name: name + "Stack", material, surface })
+        );
+      })
+    );
+    caps.forEach((material) =>
+      flats.forEach((surface) =>
+        [...boards, ...flats].forEach((beneath) =>
+          wanted.push({ name: "smash", material, surface, beneath })
+        )
+      )
+    );
+    const keys = new Set(wanted.map(keyOf));
+    pools.forEach((pool, key) => {
+      if (pool.looks && !keys.has(key)) pools.delete(key);
+    });
+    wanted.forEach((sound) => (poolOf(sound).looks = true));
     refill();
   },
 
@@ -394,7 +445,12 @@ export const player = {
    */
   forget(materials = null, { wait = 0 } = {}) {
     pools.forEach((pool) => {
-      if (!materials || materials.includes(pool.material)) {
+      if (
+        !materials ||
+        [pool.material, pool.surface, pool.beneath].some((material) =>
+          materials.includes(material)
+        )
+      ) {
         pool.samples = [];
       }
     });
@@ -404,13 +460,53 @@ export const player = {
   },
 
   /**
-   * Make every sound with the sound tuning panel's numbers for each
-   * material, or the code's with null (clack.js's tuneMaterials), here and
-   * in the worker
+   * Make every sound with `voicing`, a whole one as voicing.json is (the
+   * foley dashboard's), or the file's own with null, here and in the
+   * worker: those made ahead are dropped, and made again once `wait` ms
+   * have passed with no other change
    */
-  tune(materials) {
-    tuneMaterials(materials);
-    tuneWorker(materials);
+  tuneVoicing(voicing, { wait = 0 } = {}) {
+    tuneVoicing(voicing);
+    voiceWorker(voicing);
+    player.forget(null, { wait });
+  },
+
+  /**
+   * The board's animations take `stretch` times as long from now on (slow
+   * motion over Animation Speed): a smash's slap comes that many times as
+   * long after its knock, as its wall falls. Those made ahead are dropped.
+   */
+  spread(stretch) {
+    const next = stretch > 0 ? stretch : 1;
+    if (next === spread) return;
+    spread = next;
+    pools.forEach((pool) => {
+      if (SOUNDS[pool.name] && SOUNDS[pool.name].parts) pool.samples = [];
+    });
+    epoch++;
+    refill();
+  },
+
+  /**
+   * Calls `hearer` with the sounds asked for, each time any are (the
+   * foley dashboard's, which follows the moves made). Returns what stops
+   * that.
+   */
+  onPlay(hearer) {
+    hearers.add(hearer);
+    return () => hearers.delete(hearer);
+  },
+
+  /**
+   * Make every landing of a kind sound the same from now on, or each its
+   * own again: so that a change to its numbers is heard against the same
+   * sound (the foley dashboard's)
+   */
+  hold(on) {
+    if (oneSeed !== Boolean(on)) {
+      oneSeed = Boolean(on);
+      player.forget(null);
+    }
   },
 
   /**
@@ -434,13 +530,6 @@ export const player = {
     Promise.all(list.map(soon))
       .then((samples) => player.playSamples(samples, options))
       .catch((error) => console.error(error));
-  },
-
-  /**
-   * Make every landing sound as `material`, or each as its own with null
-   */
-  useMaterial(material) {
-    forced = material || null;
   },
 
   /**
@@ -471,10 +560,11 @@ export const player = {
   },
 
   /**
-   * How many of a sound, in a material, are made and ready to play
+   * How many of a sound, in a material (and on a surface, with what is
+   * beneath it, where given), are made and ready to play
    */
-  ready(name, material = "stone") {
-    const pool = pools.get(poolKey(name, material));
+  ready(name, material = "stone", surface, beneath) {
+    const pool = pools.get(keyOf({ name, material, surface, beneath }));
     return pool ? pool.samples.length : 0;
   },
 
@@ -545,28 +635,38 @@ function getContext() {
   return player.context;
 }
 
-const poolKey = (name, material) => `${name}|${material}`;
+// What tells one sound's pool, and the time it takes to make, from
+// another's: its name and the materials that meet in it
+const keyOf = ({ name, material, surface, beneath }) =>
+  [name, material, surface || "", beneath || ""].join("|");
 
-// The pool of a sound in a material, which is kept full from now on
-function poolOf(name, material) {
-  const key = poolKey(name, material);
+// The pool of a sound in its materials, which is kept full from now on
+function poolOf({ name, material, surface, beneath }) {
+  const key = keyOf({ name, material, surface, beneath });
   if (!pools.has(key)) {
-    pools.set(key, { name, material, samples: [] });
+    pools.set(key, { name, material, surface, beneath, samples: [] });
   }
   return pools.get(key);
 }
 
 // Each sound is made with its own seed and its own wander in pitch and level,
 // and is played once, so no two landings are alike
-const recipe = (name, material) => ({
+const recipe = ({ name, material, surface, beneath }) => ({
   name,
   options: {
-    seed: ++seed,
-    pitch: 0.94 + Math.random() * 0.12,
-    level: (Math.random() * 2 - 1) * 1.8,
+    seed: oneSeed ? HELD_SEED : ++seed,
+    pitch: oneSeed ? 1 : 0.94 + Math.random() * 0.12,
+    level: oneSeed ? 0 : (Math.random() * 2 - 1) * 1.8,
     material,
+    surface,
+    beneath,
+    // (a smash's wall falls as fast as the board's animations run)
+    ...(SOUNDS[name] && SOUNDS[name].parts && spread !== 1 && { spread }),
   },
 });
+
+// The key of a sound to be made (recipe's, or an audition's)
+const keyOfSound = ({ name, options }) => keyOf({ name, ...options });
 
 function measure(where, key, seconds) {
   const map = timing[where];
@@ -594,7 +694,7 @@ function makeHere({ name, options }) {
   const samples = synth(name, options);
   measure(
     "here",
-    poolKey(name, options.material),
+    keyOfSound({ name, options }),
     (performance.now() - begun) / 1000
   );
   return samples;
@@ -602,7 +702,7 @@ function makeHere({ name, options }) {
 
 // A sound made in the worker
 function makeThere({ name, options }) {
-  const key = poolKey(name, options.material);
+  const key = keyOfSound({ name, options });
   const cost = expected("worker", key) || expected("here", key) || UNMEASURED;
   queued += cost;
   const settle = () => {
@@ -634,8 +734,8 @@ const soon = (sound) =>
   );
 
 // A sound made ahead, if there is one
-function take(name, material) {
-  const samples = poolOf(name, material).samples.shift();
+function take(sound) {
+  const samples = poolOf(sound).samples.shift();
   refill();
   return samples;
 }
@@ -675,7 +775,7 @@ function refill() {
       refilling = false;
       return;
     }
-    const sound = recipe(pool.name, pool.material);
+    const sound = recipe(pool);
     if (!soundWorker()) {
       pool.samples.push(makeHere(sound));
       whenIdle(safely);
@@ -758,18 +858,12 @@ function schedule(context, requests, elapsed, volume) {
   for (const request of requests) {
     const ahead = Math.max(0, request.at - elapsed);
     const start = context.currentTime + ahead;
-    const samples = take(request.name, request.material);
+    const samples = take(request);
     request.start = start;
     if (samples) {
       startAt(context, samples, start, request);
     } else {
-      makeInTime(
-        context,
-        recipe(request.name, request.material),
-        start,
-        ahead,
-        request
-      );
+      makeInTime(context, recipe(request), start, ahead, request);
     }
     if (suspended) holdWith(suspended, context, request);
     pending.push(start);
@@ -785,7 +879,7 @@ function schedule(context, requests, elapsed, volume) {
 // worker's. It plays once whichever way, at `start`, and is dropped if it is
 // ready only after that.
 function makeInTime(context, sound, start, ahead, request = null) {
-  const key = poolKey(sound.name, sound.options.material);
+  const key = keyOfSound(sound);
   const here = expected("here", key) || expected("worker", key);
   const there = expected("worker", key) || here;
   const margin = Math.max(MIN_MARGIN, 2 * (here || UNMEASURED)) + TIMER_SLACK;

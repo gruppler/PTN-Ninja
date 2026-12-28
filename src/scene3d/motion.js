@@ -7,7 +7,7 @@
 // small as it is buried, or full size as it is freed, grows or shrinks as the
 // 2D board's does.
 import { DROP_GAP, PIECE_TRANSITION } from "../boot/sound";
-import { FLATTEN_TIME } from "../sound/clack";
+import { FLATTEN_TIME, flattenTime } from "../sound/clack";
 import {
   FLAT_RADIUS,
   FLAT_SIZE,
@@ -680,7 +680,9 @@ export function flipAt(from, to, plan, t) {
 // A view ({ rotation: [x, y], scale, x, y }, or with a turntable's
 // turntable: [azimuth, elevation], as camera.cssTransform takes it) part-way,
 // by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each number eased
-// along easeView, the azimuth the shorter way round. Between a tilt and a
+// along easeView, the azimuth the shorter way round, and how far it is from
+// the 3D view to the 2D board's (`flat`, 0 or absent to 1) and how plain its
+// materials are (`plain`, likewise). Between a tilt and a
 // turntable, whose angles share no numbers, the angle is `to`'s at once and
 // only the size and place ease.
 export function viewAt(from, to, t) {
@@ -689,9 +691,13 @@ export function viewAt(from, to, t) {
   }
   const e = easeView(t);
   const mix = (a, b) => a + (b - a) * e;
+  const flat = mix(from.flat || 0, to.flat || 0);
+  const plain = mix(from.plain || 0, to.plain || 0);
   if (Boolean(from.turntable) !== Boolean(to.turntable)) {
     return {
       ...to,
+      flat,
+      plain,
       scale: mix(from.scale, to.scale),
       x: mix(from.x, to.x),
       y: mix(from.y, to.y),
@@ -705,6 +711,8 @@ export function viewAt(from, to, t) {
     scale: mix(from.scale, to.scale),
     x: mix(from.x, to.x),
     y: mix(from.y, to.y),
+    flat,
+    plain,
   };
   if (to.turntable) {
     const [a, elevation] = from.turntable;
@@ -1141,7 +1149,7 @@ const liftShare = (t, duration) =>
 // OLD MOTION (temporary, for comparison; remove with the tuning switch)
 const fallShare = (t) => {
   if (oldMotion) {
-    return liftShare(t, FLATTEN_TIME);
+    return liftShare(t, flattenTime());
   }
   const x = clamp01(t);
   return (x + x * x) / 2;
@@ -1446,7 +1454,7 @@ export function placementAt(motion, elapsed) {
     if (t < 1) {
       return arcAt(from, { ...to, y: to.y + motion.perch }, motion.h, t, way);
     }
-    const fall = (elapsed - delay - duration) / FLATTEN_TIME;
+    const fall = (elapsed - delay - duration) / flattenTime();
     if (fall >= 1) {
       return to;
     }
@@ -1465,7 +1473,7 @@ export function placementAt(motion, elapsed) {
     if (t < 1) {
       return arcAt(from, motion.stood, motion.h, t, way);
     }
-    const fall = (elapsed - motion.fallAt) / FLATTEN_TIME;
+    const fall = (elapsed - motion.fallAt) / flattenTime();
     return fall <= 0 ? motion.stood : flattenAt(motion.stood, to, fall);
   }
   if (t >= 1) {
@@ -1514,9 +1522,9 @@ export const panelShare = (motion, elapsed) => {
 // When a motion ends, in seconds from its start
 export const motionEnd = (motion) =>
   motion.perch
-    ? motion.delay + motion.duration + FLATTEN_TIME
+    ? motion.delay + motion.duration + flattenTime()
     : motion.stood
-    ? motion.fallAt + FLATTEN_TIME
+    ? motion.fallAt + flattenTime()
     : Math.max(
         (motion.delay || 0) + motion.duration,
         motion.sink ? motion.sink.delay + motion.sink.duration : 0
@@ -1606,6 +1614,29 @@ const contact = (a, b) =>
     a[5] - b[4],
     b[5] - a[4]
   );
+
+// Whether a footprint ([x, z, and its halves]) going straight from `a` to
+// `b` is over `box`, by more than TOUCH both ways, anywhere between them
+const crosses = (a, b, box) => {
+  let from = 0;
+  let to = 1;
+  for (const [axis, low, high] of [
+    [0, box[0], box[1]],
+    [1, box[4], box[5]],
+  ]) {
+    const half = Math.max(a[axis + 2], b[axis + 2]) - TOUCH;
+    const step = b[axis] - a[axis];
+    const enter = low - half - a[axis];
+    const leave = high + half - a[axis];
+    if (Math.abs(step) < 1e-12) {
+      if (enter >= 0 || leave <= 0) return false;
+      continue;
+    }
+    from = Math.max(from, Math.min(enter / step, leave / step));
+    to = Math.min(to, Math.max(enter / step, leave / step));
+  }
+  return from < to;
+};
 
 // A test hook: how many times a path has been sampled from end to end
 // (bansOf, slideSamples), since it was last set to 0
@@ -1738,6 +1769,7 @@ const bansOf = (
       meets,
       acrossX,
       acrossZ,
+      place: [x, z, hx, hz],
     });
   }
   // Passing corner to corner, its footprint and a moving thing's may meet
@@ -1748,6 +1780,17 @@ const bansOf = (
     const corners = steps.map(({ meets }) => [...meets]);
     for (let j = 0; j + 1 < steps.length; j++) {
       const [a, b] = [steps[j], steps[j + 1]];
+      // (what stands still, only where its way between them crosses it)
+      for (let i = 0; i < near.length; i++) {
+        if (
+          !a.meets[i] &&
+          !b.meets[i] &&
+          crosses(a.place, b.place, near[i].box)
+        ) {
+          corners[j][i] = true;
+          corners[j + 1][i] = true;
+        }
+      }
       for (let i = near.length; i < count; i++) {
         if (
           !a.meets[i] &&
@@ -2398,7 +2441,7 @@ export function motionsFor(
     const lands = cap.delay + cap.duration;
     if (motion.kind === "tip") {
       motion.delay = lands;
-      motion.duration = FLATTEN_TIME;
+      motion.duration = flattenTime();
       motion.flatten = true;
     } else if (motion.kind === "arc") {
       // (at the yaw layout gives a wall there, its askew turn too)

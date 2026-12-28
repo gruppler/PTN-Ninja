@@ -561,6 +561,20 @@ export const SETTINGS = [
     disabledWhen: (rootState) => rootState.ui.sound === "off",
     sync: "always",
   }),
+  // A step back or forward through the game sounds its landings, as the
+  // board animates it
+  ui("soundNavigation", {
+    label: "Navigation Sounds",
+    keywords: ["navigate", "step", "back", "forward", "play"],
+    category: "board",
+    section: "sound",
+    dependsOn: "ui:sound",
+    disabledWhen: (rootState) =>
+      rootState.ui.sound !== "moves" || !rootState.ui.animateBoard,
+    disabledHint: (rootState) =>
+      rootState.ui.sound === "moves" ? "settings.requiresAnimateBoard" : null,
+    sync: "always",
+  }),
 
   // Analysis / On the board
   // The suggestions from one source, under the board
@@ -649,8 +663,8 @@ export const SETTINGS = [
 
   // Analysis / Annotations
   ui("autoAnnotateTak", {
-    label: "Auto-Annotate Tak",
-    keywords: ["tinue", "marks"],
+    label: "analysis.autoMarkTak",
+    keywords: ["annotate", "tinue", "marks"],
     category: "analysis",
     section: "annotations",
     sync: "always",
@@ -824,6 +838,13 @@ export const SETTINGS = [
     section: "general",
     sync: "always",
   }),
+  ui("alignMoveColumns", {
+    label: "Align Moves in Columns",
+    keywords: ["PTN", "panel", "player 2", "moves", "table"],
+    category: "general",
+    section: "general",
+    sync: "always",
+  }),
   ui("nativeSharing", {
     label: "Native Sharing",
     category: "general",
@@ -899,6 +920,7 @@ export const UNLISTED = {
   "ui:gameTimer": "always",
   "ui:gifConfig": "always",
   "ui:highlighterColor": "always",
+  "ui:hostKeys": "never",
   "ui:inlineBranches": "always",
   "ui:isPortrait": "never",
   "ui:isSmallToggles": "layout",
@@ -906,6 +928,7 @@ export const UNLISTED = {
   "ui:komi": "always",
   "ui:lastAnnotationMode": "always",
   "ui:offline": "never",
+  "ui:offlineCache": "never",
   "ui:onlineConfig": "always",
   "ui:onlineSendMode": "always",
   "ui:player": "always",

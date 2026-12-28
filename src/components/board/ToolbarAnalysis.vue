@@ -400,6 +400,7 @@
           <BotAnalysisItem
             v-if="botSuggestion"
             :suggestion="botSuggestion"
+            :bot-id="resolvedBotID"
             show-bot-name
             fixed-height
             :show-menu="viewingSavedResults"

@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Opening the app for the first time no longer sometimes shows a `Game not found` error."
+    }
+  ]
+}

@@ -185,7 +185,7 @@ import Game from "../Game";
 import { HOTKEYS } from "../keymap";
 import { isModalRoute } from "../utils/seamlessDialogs";
 import { embedUIOptions } from "../store/ui/state";
-import { APP_VERSION } from "../utils/changelog";
+import { getShownVersion } from "../utils/changelog";
 import { postMessage, withoutEcho } from "../utilities";
 
 import { Platform } from "quasar";
@@ -437,7 +437,7 @@ export default {
     // After the first GAME_STATE
     this.$nextTick(() => {
       postMessage("READY", {
-        version: APP_VERSION,
+        version: getShownVersion(),
         ui: pick(this.$store.state.ui, [
           ...embedUIOptions,
           "boardTransform",

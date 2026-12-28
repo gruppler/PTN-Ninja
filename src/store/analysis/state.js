@@ -198,7 +198,9 @@ forEach(renamedBots, (newId, oldId) => {
 });
 
 if (state.activeBots.length === 0) {
-  const defaults = ["tiltak", "tinue-solver"].filter((id) => bots[id]);
+  const defaults = ["tiltak", "syntaks-cloud", "tinue-solver"].filter(
+    (id) => bots[id]
+  );
   if (defaults.length) {
     state.activeBots = defaults;
     state.analysisSource = "engines";

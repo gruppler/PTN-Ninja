@@ -363,8 +363,9 @@ import AnalysisItem from "../analysis/AnalysisItem";
 import AnalysisItemPlaceholder from "../analysis/AnalysisItemPlaceholder";
 import DatabaseGame from "../analysis/DatabaseGame";
 import DatabaseGamePlaceholder from "../analysis/DatabaseGamePlaceholder";
-import Ply, { pliesEqual, setOriginHeights } from "../../Game/PTN/Ply";
+import Ply, { atoi, pliesEqual, annotateLine } from "../../Game/PTN/Ply";
 import { deepFreeze, timestampToDate } from "../../utilities";
+import renderWhileShown from "../../mixins/renderWhileShown";
 import { isArray, omit } from "lodash";
 import hashObject from "object-hash";
 
@@ -373,6 +374,16 @@ import { checkResponse, describeFetchError } from "../../utils/fetchError";
 const openingsEndpoint = `${OPENING_DB_API}/opening`;
 // Without `openings=all` the server lists the standard-opening databases only
 const databasesEndpoint = `${OPENING_DB_API}/databases?openings=all`;
+
+// More first moves than there are once those that mirror or turn into each
+// other are counted as one, which the server does: 10 on an 8x8 board
+const NO_EDGE_MOVES = 20;
+
+// Whether a flat placed as `ptn` lies on an edge of the board
+const isEdge = (ptn, size) => {
+  const [x, y] = atoi(ptn);
+  return x === 0 || y === 0 || x === size - 1 || y === size - 1;
+};
 
 export default {
   name: "OpeningExplorer",
@@ -385,6 +396,7 @@ export default {
   props: {
     recess: Boolean,
   },
+  mixins: [renderWhileShown((vm) => vm.isPanelVisible)],
   data() {
     return {
       loadingDBMoves: false,
@@ -456,9 +468,15 @@ export default {
      * begin differently; every other opening starts like a standard game.
      */
     dbOpening() {
-      return this.game.config.openingDoubleBlackStack
-        ? "double black stack"
-        : "swap";
+      if (this.game.config.openingDoubleBlackStack) {
+        return "double black stack";
+      }
+      return this.game.config.openingNoEdge ? "no-edge swap" : "swap";
+    },
+    // Player 1's first move in a no-edge swap opening
+    isNoEdgePlacement() {
+      const { isFirstMove, turn } = this.game.position;
+      return this.game.config.openingNoEdge && isFirstMove && turn === 1;
     },
     /**
      * Select the ID of the database to use for the current board size, opening and search filters
@@ -470,11 +488,17 @@ export default {
         return null;
       }
 
-      const dbsOfCorrectSize = this.databases.filter(
-        ({ size, opening }) =>
-          size == this.game.config.size &&
-          (opening || "swap") === this.dbOpening
-      );
+      const dbsOfOpening = (wanted) =>
+        this.databases.filter(
+          ({ size, opening }) =>
+            size == this.game.config.size && (opening || "swap") === wanted
+        );
+      let dbsOfCorrectSize = dbsOfOpening(this.dbOpening);
+      if (!dbsOfCorrectSize.length && this.dbOpening === "no-edge swap") {
+        // After a first flat off the edge, the positions are a standard
+        // game's: only the first moves differ (see isNoEdgePlacement)
+        dbsOfCorrectSize = dbsOfOpening("swap");
+      }
       const dbsMatchingBotFilter = dbsOfCorrectSize.filter(
         ({ include_bot_games }) =>
           include_bot_games || !this.dbSettings.includeBotGames
@@ -565,6 +589,8 @@ export default {
       const hashed = omit(settings, "maxSuggestedMoves");
       if (this.$store.state.game.config.openingDoubleBlackStack) {
         hashed.opening = "double black stack";
+      } else if (this.$store.state.game.config.openingNoEdge) {
+        hashed.opening = "no-edge swap";
       }
       return hashObject(hashed);
     },
@@ -688,6 +714,7 @@ export default {
 
         const player = this.game.position.turn;
         const color = this.game.position.color;
+        const size = this.game.config.size;
         const tps = this.tps;
         const uriEncodedTps = encodeURIComponent(tps);
 
@@ -700,7 +727,12 @@ export default {
           this.dbSettings.komi === null
             ? null
             : parseFloat(this.dbSettings.komi);
-        const max_suggested_moves = currentMax;
+        // Standard games mostly open on an edge, so ask for enough moves to
+        // have some left without those
+        const withoutEdges = this.isNoEdgePlacement;
+        const max_suggested_moves = withoutEdges
+          ? Math.max(currentMax, NO_EDGE_MOVES)
+          : currentMax;
         const settings = {
           include_bot_games: this.dbSettings.includeBotGames,
           tournament: this.dbSettings.tournament,
@@ -726,11 +758,17 @@ export default {
         );
         checkResponse(response);
         const data = await response.json();
+        if (withoutEdges) {
+          data.moves = data.moves.filter(({ ptn }) => !isEdge(ptn, size));
+          data.games = (data.games || []).filter(
+            (game) => game.next_move && !isEdge(game.next_move, size)
+          );
+        }
 
         const dbMoves = deepFreeze(
           data.moves.map((move, id) => {
             let ply = new Ply(move.ptn, { id: null, player, color });
-            setOriginHeights([ply], tps);
+            annotateLine([ply], tps);
             let wins1 = move.white;
             let wins2 = move.black;
             let draws = move.draw;

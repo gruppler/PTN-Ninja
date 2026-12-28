@@ -154,6 +154,8 @@ const SPREAD_PLY = "4a1>121";
 // Straight above, orthographic, in the app; the scene at rest
 // (with the last move shown on its pieces, outlined)
 const fromAbove = async (page) => {
+  // (topView's straight above is the tilt's: a turntable keeps its own)
+  await setUI(page, "board3DRotation", "tilt");
   await setUI(page, "perspective", 0);
   await setUI(page, "highlightPieces", true);
   const { enter3D } = topView(page);
@@ -201,11 +203,21 @@ test("the outline hugs every piece of a jittered stack", async ({ page }) => {
   const result = await page.evaluate(async (tops) => {
     const { camera, dimensions } = await window.app.$scene3d();
     const { scene, camera: cam } = window.__vm.BoardScene;
-    const shot = scene.snapshot();
     const reach = dimensions.FLAT_SIZE / 2 + 0.0125;
-    const read = (p) => scene.readPixel(...camera.project(cam, p));
+    // (as shown: the front canvas, where the pieces and their outlines are
+    // drawn, over the scene's)
+    const front = window.__vm.BoardScene.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const read = (p) => {
+      const [x, y] = camera.project(cam, p);
+      const back = scene.readPixel(x, y);
+      const f = front
+        .getContext("2d")
+        .getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1).data;
+      const a = f[3] / 255;
+      return [0, 1, 2].map((c) => Math.round(f[c] * a + back[c] * (1 - a)));
+    };
     return tops.map((p) => {
-      const q = shot.squares.find((s) => s.coord === p.square);
       const top = p.y + dimensions.PIECE_HEIGHT[p.kind];
       const cos = Math.cos(p.yaw);
       const sin = Math.sin(p.yaw);
@@ -217,8 +229,6 @@ test("the outline hugs every piece of a jittered stack", async ({ page }) => {
       ];
       return {
         id: p.id,
-        // The square's ground, in its top right corner
-        ground: read([q.x + 0.4, 0, q.z - 0.4]),
         edges: [
           [1, 0],
           [-1, 0],
@@ -228,12 +238,18 @@ test("the outline hugs every piece of a jittered stack", async ({ page }) => {
       };
     });
   }, tops);
-  result.forEach(({ id, ground, edges }) =>
+  // In the theme's primary colour (a shadow beside the piece also differs
+  // from the square's ground)
+  const primary = await page.evaluate(() => {
+    const hex = window.app.$store.state.ui.theme.colors.primary;
+    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  });
+  result.forEach(({ id, edges }) =>
     edges.forEach((pixel, i) =>
       expect(
-        Math.max(...[0, 1, 2].map((c) => Math.abs(pixel[c] - ground[c]))),
-        `${id} edge ${i}: ${pixel} on ${ground}`
-      ).toBeGreaterThanOrEqual(6)
+        Math.max(...[0, 1, 2].map((c) => Math.abs(pixel[c] - primary[c]))),
+        `${id} edge ${i}: ${pixel}, not ${primary}`
+      ).toBeLessThanOrEqual(6)
     )
   );
   // The stack on c1 in hand, lifted: outlined as at stacking 0

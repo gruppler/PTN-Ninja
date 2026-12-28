@@ -95,7 +95,7 @@ const simulateTerminalType = (rootTps, pv, halfKomi = 0) => {
   return result;
 };
 
-const normalizeTerminalScoreText = (
+export const normalizeTerminalScoreText = (
   scoreText,
   pv = [],
   rootTps = null,

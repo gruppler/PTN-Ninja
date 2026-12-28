@@ -30,6 +30,17 @@ export function perspectiveDistance({
   return orthographic ? 0 : screenHeight * Math.pow(3, 1 - perspective / 10);
 }
 
+// How near to the 2D board's look (`flat`, 0 to 1) a view is orthographic:
+// the eye would be too far off to tell
+const FLAT_ENOUGH = 0.98;
+
+// The eye's distance for a view `flat` of the way to the 2D board's, which
+// has no perspective: `perspective` in the 3D view, further off the flatter
+// it is, so that the perspective goes evenly, and 0 (orthographic) at last
+export function flatPerspective(perspective, flat = 0) {
+  return flat >= FLAT_ENOUGH ? 0 : perspective / (1 - flat);
+}
+
 // The turn about the screen's normal, in degrees, and the tilt's angle: the
 // 2.5D board's -x·y·45°. Only tilts up to y = 1 come here (plainTilt); past
 // it, tiltRotation hands the view over to the turntable's.
@@ -252,8 +263,10 @@ export function cameraFor({ matrix, metrics, layout, perspective }) {
       : (2 * Math.atan(space.height / 2 / perspective) * 180) / Math.PI,
     aspect: space.width / space.height,
     halfHeight: space.height / 2 / k,
-    near: orthographic ? 1 : Math.max(0.5, d / 20),
-    far: orthographic ? 400 : 12 * d + 50,
+    // (an eye far off, as the perspective goes, keeps the depths it tells
+    // apart to those round the board)
+    near: orthographic ? 1 : Math.max(0.5, d / 20, d - 100),
+    far: orthographic ? 400 : d + Math.min(11 * d + 50, 1200),
     width: space.width,
     height: space.height,
   };

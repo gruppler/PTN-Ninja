@@ -94,6 +94,8 @@
               <hint>{{ botState.error }}</hint>
             </q-icon>
             <q-btn
+              v-if="hasBotSettings"
+              class="bot-settings-btn"
               @click.stop="toggleBotSettings"
               @contextmenu.stop.prevent="$openSettings('analysis', 'engines')"
               icon="settings"
@@ -345,10 +347,12 @@
           />
 
           <!-- Search Limits -->
-          <q-separator :dark="dark" />
-          <q-item-label :class="textClass" header>{{
-            $t("analysis.limit")
-          }}</q-item-label>
+          <template v-if="limitTypes.length">
+            <q-separator :dark="dark" />
+            <q-item-label :class="textClass" header>{{
+              $t("analysis.limit")
+            }}</q-item-label>
+          </template>
 
           <BotLimitInput
             v-for="type in limitTypes"
@@ -735,7 +739,7 @@
               {{ $n((botState.time || 0) / 1e3, "n0") }}
               {{ $t("analysis.secondsUnit") }}
             </div>
-            <div v-if="botState.nps !== null">
+            <div v-if="botState.nps !== null && !botMeta.hideNps">
               {{ npsText }}
               {{ $t(npsLabel) }}
             </div>
@@ -850,6 +854,7 @@
             v-for="(suggestion, i) in displayedSuggestions"
             :key="'unsaved-' + i"
             :suggestion="suggestion"
+            :bot-id="botID"
             :prev-suggestion="i > 0 ? displayedSuggestions[i - 1] : null"
             :fixed-height="!showFullPVs"
             :engine-key="suggestionEngineKey"
@@ -1039,8 +1044,15 @@ import { formatCount, NPS_LABELS } from "../../utilities";
 import { cloneDeep, isEmpty, isEqual } from "lodash";
 import { exportFile } from "quasar";
 
+import renderWhileShown from "../../mixins/renderWhileShown";
+
 export default {
   name: "BotSuggestions",
+  mixins: [
+    renderWhileShown(({ $store: { state } }) =>
+      Boolean(state.ui.showText && state.ui.textTab === "engines")
+    ),
+  ],
   components: {
     BotAnalysisItem,
     AnalysisItemPlaceholder,
@@ -1476,6 +1488,18 @@ export default {
         label: this.$t(`analysis.${key}`),
         detail: this.$t(`analysis.${key}_detail`),
       };
+    },
+    // Whether the settings panel has anything to show for this engine
+    hasBotSettings() {
+      const settings = this.localBotSettings[this.botID] || {};
+      return (
+        this.botID === "tei" ||
+        Boolean(this.botMeta.requiresConnect) ||
+        this.limitTypes.length > 0 ||
+        ["normalizeEvaluation", "autoMarkTinue", "findNonTakTinue"].some(
+          (key) => key in settings
+        )
+      );
     },
     limitTypes() {
       const types = [];

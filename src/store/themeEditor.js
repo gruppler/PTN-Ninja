@@ -25,6 +25,7 @@
 // - A theme's name is never a preview: the name typed in the theme editor
 //   reaches the theme drawn only with that editor's Save, and the materials
 //   editor's name bar saves under its own.
+//   Rename, there, is kept at once, and leaves the rest unsaved (RENAME).
 // - The last editor closed puts back what was not kept, as it starts to
 //   close.
 // - A slider dragged: each step drawn, nothing kept till Save.
@@ -32,7 +33,7 @@ import { cloneDeep, isEqual } from "lodash";
 import { computeMissing, stripAutoPtnColors } from "../themes";
 import { normalizeMaterialSet } from "../utils/materials";
 import { changedKeys, getKey, setKey, withKeys } from "../utils/themeKeys";
-import { withSavedTheme } from "../utils/themeNames";
+import { themeID, withSavedTheme } from "../utils/themeNames";
 
 const otherOf = (editor) => (editor === "theme" ? "materials" : "theme");
 
@@ -230,6 +231,23 @@ export default {
         sessions[name] = { ...session(theme), keep, hidden };
       });
       state.sessions = sessions;
+    },
+    // The theme renamed: every editor goes on with it, its unsaved changes
+    // still its own, and no name typed any more
+    RENAMED(state, { id, name }) {
+      const rename = (theme) => ({ ...theme, id, name });
+      const sessions = {};
+      Object.entries(state.sessions).forEach(([editor, session]) => {
+        sessions[editor] = {
+          ...session,
+          snapshot: rename(session.snapshot),
+          start: rename(session.start),
+          opened: rename(session.opened),
+          name: undefined,
+        };
+      });
+      state.sessions = sessions;
+      state.initialTheme = rename(state.initialTheme);
     },
     SET_MATERIALS_TARGET(state, target) {
       state.materialsTarget = target || null;
@@ -431,6 +449,20 @@ export default {
         commit("TOUCH", { editor: otherEditor, keys, theme: unsaved });
         commit("ui/SET_THEME", unsaved, { root: true });
       }
+    },
+    // The chosen theme, one of your own, given another name at once; what
+    // is unsaved stays drawn, and unsaved
+    RENAME({ state, commit, dispatch, rootState }, name) {
+      const stored = storedFor(state, rootState, rootState.ui.theme);
+      if (!stored) {
+        return;
+      }
+      commit("RENAMED", { id: themeID(name), name });
+      return dispatch(
+        "ui/RENAME_THEME",
+        { id: stored.id, name },
+        { root: true }
+      );
     },
     // Another theme chosen: what closing puts back from now on
     async SELECT({ commit, dispatch, rootState }, id) {

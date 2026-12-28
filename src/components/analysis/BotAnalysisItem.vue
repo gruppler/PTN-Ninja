@@ -79,6 +79,11 @@ export default {
   components: { AnalysisItem },
   props: {
     suggestion: Object,
+    // The engine whose live results the suggestion is among, unless saved
+    botId: {
+      type: String,
+      default: null,
+    },
     prevSuggestion: {
       type: Object,
       default: null,
@@ -416,10 +421,12 @@ export default {
         return null;
       }
 
-      if (this.$store.state.analysis) {
-        const suggestions = this.$store.state.analysis.botPositions[tps];
-        if (suggestions) {
-          return suggestions[0];
+      // A live line follows on from the same engine's live line, if it has one
+      if (this.botId && !this.suggestion.fromNotes && !this.isOpening) {
+        const positions =
+          this.$store.state.analysis?.botPositions[this.botId]?.[tps];
+        if (positions?.length) {
+          return positions[0];
         }
       }
 
@@ -430,7 +437,7 @@ export default {
         return 0;
       }
       const thisPV = this.pv;
-      const thatPV = this.previousSuggestion.followingPlies;
+      const thatPV = this.previousSuggestion.followingPlies || [];
       let count;
       for (count = 0; count < thisPV.length && count < thatPV.length; count++) {
         if (thisPV[count] && !thisPV[count].isEqual(thatPV[count])) {

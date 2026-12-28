@@ -52,8 +52,9 @@ export const rankMargin = (metrics, unit, margin, left) =>
 // has it (none where the 2D board's gap is the taller already). The
 // board's top stays where it is,
 // and what lies under the gap moves down. Measured with that extra
-// already (to a fiftieth of a px), `metrics` itself.
-export function settled(metrics, { size }) {
+// already (to a fiftieth of a px), `metrics` itself. Given an `extra`, with
+// that one instead: the 2D board's own, where the scene lies as it does.
+export function settled(metrics, { size, extra: given = null }) {
   const { cols } = metrics;
   if (!cols[1] || !(metrics.reserveGap > 0) || !(metrics.rankWidth > 0)) {
     return metrics;
@@ -89,7 +90,7 @@ export function settled(metrics, { size }) {
       high = middle;
     }
   }
-  const extra = Math.round(50 * (low + high)) / 100;
+  const extra = given === null ? Math.round(50 * (low + high)) / 100 : given;
   const by = extra - applied;
   if (Math.abs(by) < 0.02) {
     return metrics;

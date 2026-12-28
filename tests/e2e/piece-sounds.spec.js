@@ -66,201 +66,200 @@ test("no two seeds sound the same", async ({ page }) => {
   expect(a[3]).not.toBeCloseTo(b[3], 4);
 });
 
-// Every sound in stone, wood and metal at seed 3, by stats, recorded at
-// b03b6c04 (before "none" and "glass"): these three keep their sound. The
-// smash's recorded again as its slap came 110 ms after its knock, not 55,
-// with the 3D wall's slower fall (FLATTEN_TIME)
+// Every sound in stone, wood and metal at seed 3, by stats, recorded with
+// the voicing tuned by ear on the foley dashboard (softer bounces, heavier
+// stone, shorter capstones): these three keep their sound
 const BEFORE = [
   [
     "flat",
     "stone",
     [
-      6774, 0.5663565993309021, 0.036611991023690595, -0.06728944182395935,
-      -0.007724983152002096,
+      7596, 0.5663565993309021, 0.04349370576323998, 0.22044306993484497,
+      -0.004521908238530159,
     ],
   ],
   [
     "flat",
     "wood",
     [
-      6363, 0.5663565993309021, 0.04664479207436162, 0.17384132742881775,
-      0.0001308087375946343,
+      7802, 0.5663565993309021, 0.04057151228084745, 0.003652444574981928,
+      -0.0028049112297594547,
     ],
   ],
   [
     "flat",
     "metal",
     [
-      7596, 0.5663565993309021, 0.03415105230277479, 0.012033829465508461,
-      0.007386314682662487,
+      7596, 0.5663565993309021, 0.03180566955401626, 0.0020887365099042654,
+      0.0006264750263653696,
     ],
   ],
   [
     "flatStack",
     "stone",
     [
-      4199, 0.5663565993309021, 0.06308542501722547, -0.10392064601182938,
-      -0.042062971740961075,
+      4696, 0.5663565993309021, 0.0500029104995217, 0.1849065124988556,
+      -0.0009470182121731341,
     ],
   ],
   [
     "flatStack",
     "wood",
     [
-      3950, 0.5663565993309021, 0.0973508998839183, 0.06384630501270294,
-      -0.029888562858104706,
+      4821, 0.5663565993309021, 0.047643852445516006, -0.08395438641309738,
+      0.0018943611066788435,
     ],
   ],
   [
     "flatStack",
     "metal",
     [
-      4696, 0.5663565993309021, 0.04404444403505286, -0.01786419190466404,
-      -0.002522969152778387,
+      4696, 0.5663565993309021, 0.0383113649554346, 0.013747183606028557,
+      0.0013850455870851874,
     ],
   ],
   [
     "cap",
     "stone",
     [
-      6016, 0.800000011920929, 0.0789096121588296, -0.4408888518810272,
-      -0.004007089417427778,
+      3511, 0.800000011920929, 0.10240442448670148, 0.5639114379882812,
+      -0.005655964836478233,
     ],
   ],
   [
     "cap",
     "wood",
     [
-      5575, 0.800000011920929, 0.12255651157744198, 0.6007006168365479,
-      -0.01834717206656933,
+      3590, 0.800000011920929, 0.09198776387877147, -0.17540164291858673,
+      -0.0013100506039336324,
     ],
   ],
   [
     "cap",
     "metal",
     [
-      6898, 0.800000011920929, 0.07004321563115466, 0.10041972994804382,
-      -0.004519867245107889,
+      3511, 0.800000011920929, 0.0767058199840421, 0.021406006067991257,
+      0.0016621265094727278,
     ],
   ],
   [
     "capStack",
     "stone",
     [
-      4781, 0.800000011920929, 0.06341033028840787, -0.1752205640077591,
-      0.02948092482984066,
+      4188, 0.800000011920929, 0.06917672848492432, 0.15319488942623138,
+      9.201457578456029e-5,
     ],
   ],
   [
     "capStack",
     "wood",
     [
-      4569, 0.800000011920929, 0.08977196356833622, 0.16764232516288757,
-      0.006598928011953831,
+      4252, 0.800000011920929, 0.06465824997293237, -0.04002414271235466,
+      -3.0355839044204913e-5,
     ],
   ],
   [
     "capStack",
     "metal",
     [
-      5204, 0.800000011920929, 0.0587105756710124, 0.020688433200120926,
-      0.010570419020950794,
+      4188, 0.800000011920929, 0.058556045353472974, 0.0119799068197608,
+      0.0003203731030225754,
     ],
   ],
   [
     "wall",
     "stone",
     [
-      4947, 0.35734686255455017, 0.02781900508902147, 0.0054928273893892765,
-      -0.0016495987074449658,
+      7577, 0.35734686255455017, 0.029198749542284998, 0.1823129504919052,
+      -0.01010669395327568,
     ],
   ],
   [
     "wall",
     "wood",
     [
-      4618, 0.35734686255455017, 0.038601688283281296, 0.15117275714874268,
-      -0.0007861499907448888,
+      7824, 0.35734686255455017, 0.027107353368897538, -0.07064208388328552,
+      0.0023304661735892296,
     ],
   ],
   [
     "wall",
     "metal",
     [
-      5604, 0.35734686255455017, 0.024922919803279518, 0.01099328137934208,
-      0.0025014816783368587,
+      7577, 0.35734686255455017, 0.020685321138761172, 0.03773315250873566,
+      0.0012519963784143329,
     ],
   ],
   [
     "wallStack",
     "stone",
     [
-      3648, 0.35734686255455017, 0.04239931830892283, -0.06283637136220932,
-      -0.001324339653365314,
+      5240, 0.35734686255455017, 0.030520039818818553, 0.1388401985168457,
+      -0.0022657448425889015,
     ],
   ],
   [
     "wallStack",
     "wood",
     [
-      3449, 0.35734686255455017, 0.06117122594385574, 0.07445026934146881,
-      0.00041875048191286623,
+      5390, 0.35734686255455017, 0.030150702198066377, -0.08177810907363892,
+      0.0009783949935808778,
     ],
   ],
   [
     "wallStack",
     "metal",
     [
-      4046, 0.35734686255455017, 0.034607074246415154, -0.0032811900600790977,
-      0.0034841049928218126,
+      5240, 0.35734686255455017, 0.025204403924273273, 0.04790738224983215,
+      0.000787232187576592,
     ],
   ],
   [
     "slap",
     "stone",
     [
-      4993, 0.800000011920929, 0.08480692665038318, -0.14679181575775146,
-      0.08989456295967102,
+      5490, 0.800000011920929, 0.06590885353070164, 0.23801591992378235,
+      -0.006718805991113186,
     ],
   ],
   [
     "slap",
     "wood",
     [
-      4744, 0.800000011920929, 0.1295915474528481, 0.0867529958486557,
-      0.09542225301265717,
+      5614, 0.800000011920929, 0.060983359848109917, -0.10588546842336655,
+      0.007960359565913677,
     ],
   ],
   [
     "slap",
     "metal",
     [
-      5490, 0.800000011920929, 0.06403744445794368, -0.025233842432498932,
-      0.02525172382593155,
+      5490, 0.800000011920929, 0.0491949827570895, 0.00990375503897667,
+      0.0007411651313304901,
     ],
   ],
   [
     "smash",
     "stone",
     [
-      9844, 0.800000011920929, 0.07296462223279805, -0.1752205640077591,
-      0.02948092482984066,
+      10341, 0.800000011920929, 0.06560737844546002, 0.15319488942623138,
+      9.201457578456029e-5,
     ],
   ],
   [
     "smash",
     "wood",
     [
-      9595, 0.800000011920929, 0.08886621134147037, 0.16764232516288757,
-      0.006598928011953831,
+      10465, 0.800000011920929, 0.05981752285635648, -0.04002414271235466,
+      -3.0355839044204913e-5,
     ],
   ],
   [
     "smash",
     "metal",
     [
-      10341, 0.800000011920929, 0.060103471846243366, 0.020688433200120926,
-      0.010570419020950794,
+      10341, 0.800000011920929, 0.05163115717213138, 0.0119799068197608,
+      0.0003203731030225754,
     ],
   ],
 ];
@@ -296,27 +295,22 @@ const crossings = (page, name, options) =>
 const soundNames = (page) =>
   page.evaluate(() => Object.keys(window.app.$sound.clack.SOUNDS));
 
-test("none is the stone sound, muted", async ({ page }) => {
+test("none is shorter and quieter than stone", async ({ page }) => {
   for (const name of await soundNames(page)) {
     const stone = await stats(page, name, { seed: 3, material: "stone" });
     const none = await stats(page, name, { seed: 3, material: "none" });
     expect(none[0], name).toBeLessThan(stone[0]);
     expect(none[1] / stone[1], name).toBeCloseTo(10 ** (-4 / 20), 4);
-    expect(
-      await crossings(page, name, { seed: 3, material: "none" }),
-      name
-    ).toBeLessThan(await crossings(page, name, { seed: 3, material: "stone" }));
   }
 });
 
-test("glass rings brighter and a little longer than stone", async ({
+test("glass rings brighter than stone, and no longer than metal", async ({
   page,
 }) => {
   for (const name of await soundNames(page)) {
     const stone = await stats(page, name, { seed: 3, material: "stone" });
     const metal = await stats(page, name, { seed: 3, material: "metal" });
     const glass = await stats(page, name, { seed: 3, material: "glass" });
-    expect(glass[0], name).toBeGreaterThan(stone[0]);
     expect(glass[0], name).toBeLessThan(metal[0]);
     expect(glass[1], name).toBeCloseTo(stone[1], 4);
     expect(
@@ -364,6 +358,100 @@ test("each move makes the sounds of its landings", async ({ page }) => {
     "d1>: wallStack(1)", // a wall moved onto a flat
     "a4: flat(2)",
     "2c3>11: flat(2) cap(1)", // White spreads a stack with Black's flat under the capstone
+  ]);
+});
+
+// Taken back, a spread's pieces land together on the square they left; a
+// placement's piece goes back to its reserve, flat, onto its pile if anything
+// lies under it there
+test("a jump lands what differs between two positions", async ({ page }) => {
+  const changes = await page.evaluate(() => {
+    const { changesOf } = window.app.$sound;
+    const text = (before, after) =>
+      changesOf(before, after)
+        .map(
+          ({ name, player, square, under }) =>
+            `${name} ${player} ${square || "reserve"}` +
+            (under ? ` on ${under.player}` : "")
+        )
+        .sort();
+    return {
+      placed: text("x3/x3/x3 1 1", "x3/x,2S,x/1,x,1C 1 3"),
+      // a1 spread onto b1's piece, and the wall on b2 gone back
+      moved: text("x3/x,2S,x/12,1,x 1 3", "x3/x3/1,12,x 1 2"),
+      same: text("x3/x3/x3 1 1", "x3/x3/x3 1 1"),
+    };
+  });
+  expect(changes).toEqual({
+    placed: ["cap 1 c1", "flat 1 a1", "wall 2 b2"],
+    moved: ["flat 2 reserve", "flatStack 2 b1 on 1"],
+    same: [],
+  });
+});
+
+test("each move taken back makes the sound of its pieces returning", async ({
+  page,
+}) => {
+  await loadPTN(page, GAME);
+  const returns = await page.evaluate(() =>
+    window.app.$store.state.game.ptn.allPlies
+      .filter((ply) => ply.direction)
+      .map(
+        (ply) =>
+          `${ply.text}: ` +
+          window.app.$sound
+            .returnOf(ply)
+            .map(({ name, player }) => `${name}(${player})`)
+            .join(" ")
+      )
+  );
+  expect(returns).toEqual([
+    "d3<: cap(1)", // back to an empty square
+    "2c3<11: cap(1)", // the whole stack, with the capstone on top
+    "b2+: flat(2)",
+    "a3>: cap(1)",
+    "c4-: wall(2)",
+    "b3>*: capStack(1)", // the capstone back onto the stack it left
+    "a2+: flat(2)",
+    "d1>: wall(1)",
+    "2c3>11: cap(1)",
+  ]);
+  const placements = (piled) =>
+    page.evaluate((piled) => {
+      const { config, ptn } = window.app.$store.state.game;
+      return ptn.allPlies
+        .filter((ply) => !ply.direction)
+        .slice(0, 5)
+        .map(
+          (ply) =>
+            `${ply.text}: ` +
+            window.app.$sound
+              .returnOf(ply, {
+                piled,
+                size: config.size,
+                counts: config.pieceCounts[ply.color],
+              })
+              .map(({ name, player }) => `${name}(${player})`)
+              .join(" ")
+        );
+    }, piled);
+  // Laid out in a line, onto the panel
+  expect(await placements(false)).toEqual([
+    "a1: flat(2)",
+    "e5: flat(1)",
+    "c3: flat(1)",
+    "Sc4: flat(2)", // a wall goes back lying flat
+    "Cd3: cap(1)",
+  ]);
+  // Piled in fives on a 5x5 board, the last to be played lowest: of 21
+  // flats, the first to be played lies alone on the fifth pile, the next on
+  // top of a full one
+  expect(await placements(true)).toEqual([
+    "a1: flat(2)",
+    "e5: flat(1)",
+    "c3: flatStack(1)",
+    "Sc4: flatStack(2)",
+    "Cd3: cap(1)", // its player's only capstone
   ]);
 });
 
@@ -664,9 +752,9 @@ test.describe("the player", () => {
       ]);
       return [lengths, player.history.map((request) => request.material)];
     });
-    // A flat is 6774 samples long in stone, 6363 in wood and 7596 in metal
+    // A flat is 7596 samples long in stone and in metal, 7802 in wood
     expect(made).toEqual([
-      [6774, 6363, 7596],
+      [7596, 7802, 7596],
       ["stone", "wood", "metal"],
     ]);
   });
@@ -765,10 +853,12 @@ test.describe("made in a worker", () => {
         }
       };
       await check("code");
-      // The tuning panel's numbers reach the worker
-      player.tune({ ...clack.MATERIALS, wood: { pitch: 1.4, tilt: 1 } });
+      // The foley dashboard's voicing reaches the worker
+      const voicing = JSON.parse(JSON.stringify(clack.VOICING));
+      Object.assign(voicing.materials.wood.piece, { pitch: 1.4, tilt: 1 });
+      player.tuneVoicing(voicing);
       await check("tuned");
-      player.tune(null);
+      player.tuneVoicing(null);
       await check("untuned");
       return differ;
     });
@@ -1635,7 +1725,9 @@ test.describe("playing on moves", () => {
       );
       const ready = (material) =>
         page.evaluate(
-          (material) => window.app.$sound.player.ready("flat", material),
+          // (on the board's squares, which have no material here)
+          (material) =>
+            window.app.$sound.player.ready("flat", material, "none"),
           material
         );
       expect(await ready("wood")).toBe(0);
@@ -2269,6 +2361,154 @@ test.describe("playing on moves", () => {
     expect(await heard(page, () => loadPTN(page, GAME))).toEqual([]);
   });
 
+  test.describe("with Navigation Sounds", () => {
+    // One ply back or forward, as the arrow keys step
+    const back = (page, payload = {}) =>
+      dispatch(page, "game/PREV", { half: false, times: 1, ...payload });
+    const forward = (page, payload = {}) =>
+      dispatch(page, "game/NEXT", { half: false, times: 1, ...payload });
+    test.beforeEach(async ({ page }) => {
+      await setUI(page, "soundNavigation", true);
+    });
+    test.afterEach(async ({ page }) => {
+      await setUI(page, "soundNavigation", false);
+    });
+
+    test("a step forward sounds the move's landings", async ({ page }) => {
+      await back(page);
+      await back(page);
+      expect(await heard(page, () => forward(page))).toEqual([
+        "capStack 0.30 true",
+      ]);
+      expect(await heard(page, () => forward(page))).toEqual([
+        "flat 0.30 true",
+      ]);
+    });
+
+    test("a step back sounds the pieces returning", async ({ page }) => {
+      // b2, a placement taken back: its piece back to its reserve, laid out
+      // in a line on the 2D board
+      expect(await heard(page, () => back(page))).toEqual(["flat 0.30 true"]);
+      // d3<: the capstone back on d3, empty
+      expect(await heard(page, () => back(page))).toEqual(["cap 0.30 true"]);
+    });
+
+    test("a placement taken back lands on its pile in 2.5D", async ({
+      page,
+    }) => {
+      const view = (tilted) =>
+        page.evaluate(async (tilted) => {
+          const { state, dispatch } = window.app.$store;
+          for (const key of ["board25D", "board3D"]) {
+            await dispatch("ui/SET_UI", [
+              key,
+              tilted ? true : state.ui.defaults[key],
+            ]);
+          }
+        }, tilted);
+      await view(true);
+      try {
+        // b2, Black's fourth flat: on top of the pile of five it came from
+        expect(await heard(page, () => back(page))).toEqual([
+          "flatStack 0.30 true",
+        ]);
+      } finally {
+        await view(false);
+      }
+    });
+
+    test("a step to a ply by its ID sounds as a step does", async ({
+      page,
+    }) => {
+      await back(page);
+      await back(page);
+      const d3 = await page.evaluate(
+        () =>
+          window.app.$store.state.game.ptn.allPlies.find(
+            (ply) => ply.text === "d3<"
+          ).id
+      );
+      expect(
+        await heard(page, () =>
+          dispatch(page, "game/GO_TO_PLY", { plyID: d3, isDone: true })
+        )
+      ).toEqual(["capStack 0.30 true"]);
+    });
+
+    test("a jump of several plies sounds what it changes", async ({ page }) => {
+      // To the start: every piece back to its reserve
+      const start = await heard(page, () => dispatch(page, "game/FIRST"));
+      expect(start.length).toBeGreaterThan(1);
+      expect(start.length).toBeLessThanOrEqual(6);
+      expect(start.some((sound) => sound.startsWith("cap "))).toBe(true);
+      // To the end: the capstone landing on a stack among them. All come
+      // within an eighth of a second
+      const end = await heard(page, () => dispatch(page, "game/LAST"));
+      expect(end.length).toBeGreaterThan(1);
+      expect(end.length).toBeLessThanOrEqual(6);
+      const times = end.map((sound) => Number(sound.split(" ")[1]));
+      expect(Math.min(...times)).toBeCloseTo(0.3, 2);
+      expect(Math.max(...times)).toBeLessThanOrEqual(0.44);
+      expect(end.every((sound) => sound.endsWith("true"))).toBe(true);
+    });
+
+    test("a jump that goes nowhere, or is passed over, is silent", async ({
+      page,
+    }) => {
+      expect(await heard(page, () => dispatch(page, "game/LAST"))).toEqual([]);
+      expect(
+        await heard(page, () =>
+          dispatch(page, "game/PREV", { half: false, times: 3, quiet: true })
+        )
+      ).toEqual([]);
+    });
+
+    test("a step passed over without being shown is silent", async ({
+      page,
+    }) => {
+      await back(page);
+      await back(page);
+      expect(await heard(page, () => forward(page, { quiet: true }))).toEqual(
+        []
+      );
+      expect(await heard(page, () => back(page, { quiet: true }))).toEqual([]);
+    });
+
+    test("a wheel's steps sound only the last, the one shown", async ({
+      page,
+    }) => {
+      const { scrollNavigation, scrollThreshold } = await page.evaluate(
+        () => window.app.$store.state.ui
+      );
+      await setUI(page, "scrollNavigation", true);
+      await setUI(page, "scrollThreshold", 100);
+      // Not while the loading screen (as the first tilted view shows) is
+      // still fading out over the board, to catch the wheel itself
+      await expect(page.locator(".q-loading")).toHaveCount(0);
+      const box = await page.locator(".board-container").boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      // Two plies back at once: b2, then d3<, the one shown
+      const sounds = await heard(page, () => page.mouse.wheel(0, -200));
+      await setUI(page, "scrollNavigation", scrollNavigation);
+      await setUI(page, "scrollThreshold", scrollThreshold);
+      expect(sounds).toEqual(["cap 0.30 true"]);
+    });
+
+    test("is silent without board animation, in Live Games and off", async ({
+      page,
+    }) => {
+      await back(page);
+      await setUI(page, "animateBoard", false);
+      expect(await heard(page, () => back(page))).toEqual([]);
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "sound", "live");
+      expect(await heard(page, () => forward(page))).toEqual([]);
+      await setUI(page, "sound", "moves");
+      await setUI(page, "soundNavigation", false);
+      expect(await heard(page, () => back(page))).toEqual([]);
+    });
+  });
+
   test("an illegal move is silent", async ({ page, pageErrors }) => {
     // a1 is taken. The mutation is committed, but no ply is added
     expect(
@@ -2507,9 +2747,11 @@ test.describe("playing on moves", () => {
   });
 
   test("a silent embed makes no sounds ahead", async ({ page }) => {
-    // (in the material the 2D board's pieces sound)
+    // (in the material the 2D board's pieces sound, on its squares)
     const ready = (body) =>
-      body.evaluate(() => window.app.$sound.player.ready("flat", "none"));
+      body.evaluate(() =>
+        window.app.$sound.player.ready("flat", "none", "none")
+      );
     await inEmbed(page, "", async (body) => {
       await page.waitForTimeout(1000);
       expect(await ready(body)).toBe(0);

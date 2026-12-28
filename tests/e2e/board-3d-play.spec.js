@@ -1838,13 +1838,13 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
 });
 
 // As Square.vue's rules: a segment fades in on the road-in curve, slow to
-// start, where the square shows its connections (Road Connections on); a
-// completed road shown with them off fades in on road-out, quick to start.
-// e3, empty before 5. e3 completes the road, with the fade slowed to 30 s.
-test("a road's segments fade in on 2D's curves", async ({ page }) => {
+// start, where the square shows its connections (Road Connections on). (A
+// completed road lights up in turn: road-animation.spec.js.) 5. e3 joins d3
+// and completes no road, with the fade slowed to 30 s.
+test("a connection's segments fade in on 2D's curve", async ({ page }) => {
   await loadPTN(
     page,
-    '[Size "5"]\n[TPS "x5/x5/1,1,1,1,x/x5/2,2,2,2,x 1 5"]\n\n5. e3'
+    '[Size "5"]\n[TPS "x5/x5/x2,1,1,x/x5/2,2,2,2,x 1 5"]\n\n5. e3'
   );
   await enter3D(page);
   // e3's centre, as drawn, while the fade runs
@@ -1859,8 +1859,8 @@ test("a road's segments fade in on 2D's curves", async ({ page }) => {
         opacity: found ? found.opacity : 0,
       };
     });
-  const fadeIn = async (showRoads) => {
-    await setUI(page, "showRoads", showRoads);
+  try {
+    await setUI(page, "showRoads", true);
     await page.evaluate(() =>
       window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
     );
@@ -1868,23 +1868,14 @@ test("a road's segments fade in on 2D's curves", async ({ page }) => {
     expect((await e3()).opacity).toBe(0);
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.01));
     await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
-  };
-  try {
-    // Road-out: past 0.15 of its way within the first percent of its time
-    await fadeIn(false);
-    await expect
-      .poll(async () => {
-        const { animating, opacity } = await e3();
-        return animating && opacity > 0.15 * 0.8;
-      })
-      .toBe(true);
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
-    // Road-in: still under a hundredth of its way at a twentieth of its time
-    await fadeIn(true);
+    // Still under a hundredth of its way at a twentieth of its time
     await page.waitForTimeout(1500);
     const { animating, opacity } = await e3();
     expect(animating).toBe(true);
     expect(opacity).toBeLessThan(0.01 * 0.8);
+    // and there in the end
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await expect.poll(async () => (await e3()).opacity).toBeGreaterThan(0.1);
   } finally {
     await page.evaluate(() => {
       const { scene } = window.__vm.BoardScene;

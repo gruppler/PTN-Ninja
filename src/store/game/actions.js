@@ -27,6 +27,7 @@ import {
   isPlaytakGameMainlineEnded,
   isPlaytakFollowSessionActive,
   PLAYTAK_API_BASE_URL,
+  PLAYTAK_API_HAS_LIVE_GAMES,
   PLAYTAK_START_TIMEOUT_ERROR,
   resyncPlaytakGame,
   stopPlaytakOngoingGamesSession,
@@ -426,7 +427,7 @@ export const IMPORT_FROM_CLIPBOARD = async function ({ dispatch, getters }) {
           try {
             const params = parseURLparams(route);
             games[0] = new Game(params);
-            await dispatch("ADD_GAME", game);
+            await dispatch("ADD_GAME", games[0]);
             return true;
           } catch (error) {
             console.error(error);
@@ -812,6 +813,8 @@ export async function FETCH_PLAYTAK_GAME({}, { id, state = null }) {
     const idStr = String(id);
     if (idStr && game.tag("playtakid") !== idStr) {
       game.setTags({ playtakid: idStr }, false, true);
+      // Its default name includes the ID
+      game.setName();
     }
     return game;
   } else {
@@ -937,6 +940,8 @@ export async function FETCH_TAKEXPLORER_GAME({}, { id, state = null }) {
     const idStr = String(id);
     if (idStr && game.tag("playtakid") !== idStr) {
       game.setTags({ playtakid: idStr }, false, true);
+      // Its default name includes the ID
+      game.setName();
     }
     return game;
   } else {
@@ -1034,7 +1039,10 @@ export const FOLLOW_PLAYTAK_GAME = async function (
         // have no way to recover the final values.
         let backfillGame = null;
         try {
-          const finalGame = await dispatch("FETCH_PLAYTAK_GAME", { id });
+          // (on staging the API's game with this ID may be another one)
+          const finalGame = PLAYTAK_API_HAS_LIVE_GAMES
+            ? await dispatch("FETCH_PLAYTAK_GAME", { id })
+            : null;
           if (finalGame && finalGame.ptn) {
             // Prefer merging the missed moves into the game as it stands,
             // so analysis and recorded clocks survive.
@@ -1550,7 +1558,12 @@ export const SET_PLAYTAK_LAST_MAINLINE_RESULT = function (
   });
 };
 
-export const SET_PLAYER = function ({ commit }, player) {
+// Whether a game is in the list of games yet. A new game is the current one
+// a moment before ADD_GAME lists it (with the config it has by then), and
+// until it does there is no listed game to save to.
+const isListed = (state, game) => state.list.some((g) => g.name === game.name);
+
+export const SET_PLAYER = function ({ commit, state }, player) {
   const game = Vue.prototype.$game;
   if (!game) {
     return;
@@ -1558,7 +1571,7 @@ export const SET_PLAYER = function ({ commit }, player) {
   player = Number(player) || null;
   const config = { ...game.config, player };
   Object.assign(game.config, config);
-  if (!this.state.ui.embed) {
+  if (!this.state.ui.embed && isListed(state, game)) {
     commit("SAVE_CONFIG", { game, config });
   }
 };
@@ -1567,7 +1580,7 @@ export const SET_PLAYER = function ({ commit }, player) {
 // preferSavedResults) into the current game's config so it is restored when
 // the game is loaded again. Called (throttled) from analysis/SET.
 export const SAVE_ANALYSIS_SELECTION = function (
-  { commit, dispatch },
+  { commit, dispatch, state },
   selection
 ) {
   const game = Vue.prototype.$game;
@@ -1593,6 +1606,9 @@ export const SAVE_ANALYSIS_SELECTION = function (
   };
   const config = { ...game.config, analysis };
   Object.assign(game.config, config);
+  if (!isListed(state, game)) {
+    return;
+  }
   commit("SAVE_CONFIG", { game, config });
   dispatch("SAVE_CURRENT_GAME", false);
 };
@@ -2207,14 +2223,22 @@ export const LAST = function ({ commit, dispatch, state }) {
   return !state.error;
 };
 
-export const PREV = function ({ commit, dispatch, state }, { half, times }) {
-  commit("PREV", { half, times });
+// `quiet`: a step passed over without being shown, which makes no sound
+// (boot/sound.js)
+export const PREV = function (
+  { commit, dispatch, state },
+  { half, times, quiet }
+) {
+  commit("PREV", { half, times, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };
 
-export const NEXT = function ({ commit, dispatch, state }, { half, times }) {
-  commit("NEXT", { half, times });
+export const NEXT = function (
+  { commit, dispatch, state },
+  { half, times, quiet }
+) {
+  commit("NEXT", { half, times, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };
@@ -2227,9 +2251,9 @@ export const SET_TARGET = function ({ commit, dispatch, state }, ply) {
 
 export const GO_TO_PLY = function (
   { commit, dispatch, state },
-  { plyID, isDone }
+  { plyID, isDone, quiet }
 ) {
-  commit("GO_TO_PLY", { plyID, isDone });
+  commit("GO_TO_PLY", { plyID, isDone, quiet });
   dispatch("SAVE_CURRENT_GAME_STATE");
   return !state.error;
 };

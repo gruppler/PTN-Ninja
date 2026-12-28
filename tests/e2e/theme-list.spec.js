@@ -367,7 +367,7 @@ test("the dialog's changes to mine leave the chosen theme's row as it is", async
       })
     )
     .toBe("wood");
-  await page.locator(".theme-config-list .q-field__control").first().click();
+  await page.locator(".theme-config-selector .q-field__control").click();
   await expect(page.locator(".theme-selector-option").first()).toBeVisible();
   await expect(subtitle(await row(page, "My Own"))).toHaveText("Metal");
 });
@@ -460,7 +460,7 @@ test("the theme editor's list names the theme's materials as edited", async ({
       OWN
     )
   ).toBe("metal");
-  await page.locator(".theme-config-list .q-field__control").first().click();
+  await page.locator(".theme-config-selector .q-field__control").click();
   await expect(page.locator(".theme-selector-option").first()).toBeVisible();
   await expect(subtitle(await row(page, "My Own"))).toHaveText("Wood");
 });
