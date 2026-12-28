@@ -295,3 +295,76 @@ test("names: a user can only claim the name their account carries", async () => 
     registeredAs("carol", "Carol").doc("names/carol").set({ uid: "carol" })
   );
 });
+
+// Games the takBot mirrors in through the Admin SDK
+const mirrorTables = ["gamesPublic", "staging_gamesPublic"];
+
+function mirroredGame({ isOpen = false, createdBy = null } = {}) {
+  return {
+    source: "takbot",
+    name: "",
+    config: {
+      isPrivate: false,
+      isOpen,
+      players: [null, null],
+      discordIds: ["1", "2"],
+      playerNames: ["ann", "bob"],
+    },
+    tags: {},
+    state: {
+      tps: "",
+      plyIndex: 0,
+      hasEnded: false,
+      result: null,
+      drawOffer: null,
+    },
+    discord: {},
+    createdBy,
+    updatedBy: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+test("mirrored games: signed-in users can get and list; no auth cannot", async () => {
+  for (const table of mirrorTables) {
+    await seedGame(table, "m", mirroredGame());
+    await assertSucceeds(as("zed").doc(`${table}/m`).get());
+    await assertSucceeds(as("zed").collection(table).get());
+    await assertSucceeds(as("zed").doc(`${table}/m/branches/root`).get());
+    await assertFails(noAuth().doc(`${table}/m`).get());
+    await assertFails(noAuth().collection(table).get());
+    await assertFails(noAuth().doc(`${table}/m/branches/root`).get());
+  }
+});
+
+test("mirrored games: no client writes", async () => {
+  for (const table of mirrorTables) {
+    await seedGame(table, "m", mirroredGame());
+    for (const db of [as("alice"), registeredAs("carol", "Carol")]) {
+      const doc = db.doc(`${table}/m`);
+      const root = db.doc(`${table}/m/branches/root`);
+      await assertFails(db.doc(`${table}/new`).set(mirroredGame()));
+      await assertFails(doc.set(mirroredGame()));
+      await assertFails(doc.update({ name: "x" }));
+      await assertFails(doc.delete());
+      await assertFails(root.set({ uid: null, ptn: "x" }));
+      await assertFails(root.update({ ptn: "x" }));
+      await assertFails(root.delete());
+      await assertFails(
+        db.doc(`${table}/m/branches/other`).set({ uid: "alice" })
+      );
+    }
+  }
+});
+
+test("mirrored games: an open game cannot be deleted by its creator", async () => {
+  for (const table of mirrorTables) {
+    await seedGame(
+      table,
+      "m",
+      mirroredGame({ isOpen: true, createdBy: "alice" })
+    );
+    await assertFails(as("alice").doc(`${table}/m`).delete());
+  }
+});

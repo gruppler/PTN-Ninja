@@ -43,6 +43,20 @@
       ]
     },
     {
+      "collectionGroup": "staging_gamesPublic",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state.hasEnded",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "gamesPrivate",
       "queryScope": "COLLECTION",
       "fields": [

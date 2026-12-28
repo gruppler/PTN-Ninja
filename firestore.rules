@@ -41,6 +41,20 @@ service cloud.firestore {
         existingData().config.isOpen == true;
     }
 
+    // Public games, and the takBot mirror's staging copy of them, are read alike
+    function canReadPublic() {
+      return isSignedIn();
+    }
+
+    function canGetPublicBranch(branch) {
+      return branch == 'root' && canReadPublic();
+    }
+
+    // Mirrored games belong to takBot, which writes them with the Admin SDK
+    function isMirrored() {
+      return existingData().get('source', '') == 'takbot';
+    }
+
     // One name per account: a registered user claims the name their ID
     // token carries (their display name), lower-cased
     match /names/{name} {
@@ -53,12 +67,23 @@ service cloud.firestore {
     }
 
     match /gamesPublic/{game} {
-      allow get, list: if isSignedIn();
+      allow get, list: if canReadPublic();
       allow create, update: if false;
-      allow delete: if canDeleteOpenGame();
+      allow delete: if !isMirrored() && canDeleteOpenGame();
 
       match /branches/{branch} {
-        allow get: if branch == 'root' && isSignedIn();
+        allow get: if canGetPublicBranch(branch);
+        allow list, write: if false;
+      }
+    }
+
+    // Where the takBot mirror's staging writes. Holds mirrored games only.
+    match /staging_gamesPublic/{game} {
+      allow get, list: if canReadPublic();
+      allow write: if false;
+
+      match /branches/{branch} {
+        allow get: if canGetPublicBranch(branch);
         allow list, write: if false;
       }
     }
