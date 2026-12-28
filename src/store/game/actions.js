@@ -1455,6 +1455,8 @@ export const SET_BRANCH_POINT_OVERRIDES = async function (
     return;
   }
   const game = { ...state.list[0] };
+  // The games in the list don't have the key they're stored by
+  game.key = getGameKey(game);
   try {
     game.ptnUI = {
       ...(game.ptnUI || {}),

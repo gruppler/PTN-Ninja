@@ -456,6 +456,48 @@ test("an undo in Discord removes the moves", async ({ page }) => {
   await expectPanelPlies(page, PLIES.slice(0, 2));
 });
 
+test("a line that branches off a move undone in Discord stays, and is stored", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  const errors = page.locator(".q-notification.bg-negative");
+  // Another move in place of c3
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+  );
+  await playAhead(page, ["d4"]);
+  await page.waitForTimeout(500);
+  await expect(errors).toHaveCount(0);
+
+  await setTakbotPlies(id, PLIES.slice(0, 2));
+  // It takes the place of the removed move, as the viewer's own
+  const expected = { plies: ["a1", "e5", "d4"], branches: [], synced: 2 };
+  const localGame = () =>
+    page.evaluate(() => {
+      const { $game, $store } = window.app;
+      const texts = (isBranch) =>
+        $game.plies
+          .filter((ply) => ply && Boolean(ply.branch) === isBranch)
+          .map((ply) => ply.text);
+      return {
+        plies: texts(false),
+        branches: texts(true),
+        synced: $store.state.game.config.syncedMainline,
+      };
+    });
+  await expect.poll(localGame, { timeout: TIMEOUT }).toEqual(expected);
+  await page.waitForTimeout(500);
+  await expect(errors).toHaveCount(0);
+
+  await page.goto("/");
+  await waitForGame(page, id);
+  expect(await localGame()).toEqual(expected);
+});
+
 test("a takBot game that ends shows its result and moves to Recent", async ({
   page,
 }) => {
