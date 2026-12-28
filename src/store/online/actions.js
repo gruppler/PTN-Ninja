@@ -657,6 +657,8 @@ export const LISTEN_GAME = async function (
       listenerPath: gameKey,
       unlisten: true,
       next: (game) => game && dispatch("APPLY_REMOTE", { id, isPrivate, game }),
+      missing: () =>
+        dispatch("game/KEEP_ENDED_GAME", id, { root: true }).catch(notifyError),
       error,
     }),
     dispatch("LISTEN_DOC", {

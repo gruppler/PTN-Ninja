@@ -5,7 +5,6 @@ const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
   createAccount,
-  deleteTakbotGame,
   seedTakbotGame,
   setTakbotPlies,
   signIn,
@@ -740,18 +739,6 @@ test("a reopened takBot game offers no seat before its document arrives", async 
   await expectPanelPlies(page, PLIES);
   // Firestore can't be reached from now on
   await page.route(`${FIRESTORE}/**`, (route) => route.abort());
-  await expectNoSeatWithoutDocument(page, id);
-});
-
-test("a takBot game whose document was deleted offers no seat", async ({
-  page,
-}) => {
-  const id = takbotGameID();
-  await seedTakbotGame(id, { plies: PLIES });
-  await signInRegistered(page);
-  await openLink(page, id);
-  await expectPanelPlies(page, PLIES);
-  await deleteTakbotGame(id);
   await expectNoSeatWithoutDocument(page, id);
 });
 

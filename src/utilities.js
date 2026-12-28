@@ -772,7 +772,17 @@ export const UNLISTEN = (state, path) => {
 
 export const LISTEN_DOC = function (
   { commit, dispatch, state },
-  { converter, path, listenerPath, stateKey, id, next, error, unlisten }
+  {
+    converter,
+    path,
+    listenerPath,
+    stateKey,
+    id,
+    next,
+    error,
+    missing,
+    unlisten,
+  }
 ) {
   const key = listenerPath || path;
   if (state.listeners[key]) {
@@ -790,29 +800,42 @@ export const LISTEN_DOC = function (
     }
   }
 
+  // `missing` is called when the server itself says there's no such document.
+  // Offline, a document that isn't in the cache is also reported not to exist.
+  // If the server then confirms it, only the snapshot's metadata changes
   const unsubscribe = db
     .doc(path)
     .withConverter(converter)
-    .onSnapshot({
-      next: (snapshot) => {
-        let doc = null;
-        let stateID = snapshot.id;
-        if (snapshot.exists) {
-          doc = snapshot.data();
-          commit("SET", { stateKey, stateID, doc });
-        } else {
-          commit("REMOVE", { stateKey, stateID });
-        }
-        if (isFunction(state.listeners[key].next)) {
-          state.listeners[key].next(doc);
-        }
-      },
-      error: (error) => {
-        if (isFunction(state.listeners[key].error)) {
-          state.listeners[key].error(error);
-        }
-      },
-    });
+    .onSnapshot(
+      { includeMetadataChanges: isFunction(missing) },
+      {
+        next: (snapshot) => {
+          let doc = null;
+          let stateID = snapshot.id;
+          if (snapshot.exists) {
+            doc = snapshot.data();
+            commit("SET", { stateKey, stateID, doc });
+          } else {
+            commit("REMOVE", { stateKey, stateID });
+          }
+          if (isFunction(state.listeners[key].next)) {
+            state.listeners[key].next(doc);
+          }
+          if (
+            isFunction(missing) &&
+            !snapshot.exists &&
+            !snapshot.metadata.fromCache
+          ) {
+            missing();
+          }
+        },
+        error: (error) => {
+          if (isFunction(state.listeners[key].error)) {
+            state.listeners[key].error(error);
+          }
+        },
+      }
+    );
 
   commit("LISTEN", { path: key, unsubscribe, next, error });
   return key;

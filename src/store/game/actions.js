@@ -2,7 +2,12 @@ import Vue from "vue";
 import { Loading, Platform } from "quasar";
 import { i18n } from "../../boot/i18n";
 import { compact, isEmpty, isEqual, isString, throttle } from "lodash";
-import { notifyError, notifyWarning, notifyUndo } from "../../utilities";
+import {
+  notifyError,
+  notifyHint,
+  notifyWarning,
+  notifyUndo,
+} from "../../utilities";
 import { TPStoPNG } from "tps-ninja/src/TPStoPNG.js";
 import { TPStoSVGString } from "tps-ninja/src/TPStoSVG.js";
 import { imageOptions } from "../../utils/imageExport";
@@ -10,7 +15,7 @@ import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
-import { getLocalConfig, isLockedConfig } from "../../Game/online";
+import { getLocalConfig, isLockedConfig, isMirrored } from "../../Game/online";
 import TPS from "../../Game/PTN/TPS";
 import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
@@ -590,6 +595,57 @@ export const DUPLICATE_GAME = function (
     // Not shared: each goes on to record its own changes
     history: game.history.concat(),
   });
+};
+
+// The current game's document is gone from the server. If it's a mirrored game
+// that was still being played, it was ended in Discord: keep what's here as a
+// local game, in place of the online one, and say so. Any other game is left as
+// it is
+export const KEEP_ENDED_GAME = async function (
+  { commit, dispatch, getters, state },
+  id
+) {
+  const isCurrent = () => {
+    const game = Vue.prototype.$game;
+    const listed = state.list[0];
+    return Boolean(
+      game &&
+        listed &&
+        [game.config, listed.config].every(
+          (config) =>
+            config &&
+            config.id === id &&
+            config.isOnline &&
+            isMirrored(config) &&
+            !config.hasEnded
+        )
+    );
+  };
+  if (!isCurrent()) {
+    return;
+  }
+
+  // A local game is stored by its name, which a stored game that isn't in the
+  // list may have. If the online game's record is gone, another tab has done
+  // this already, and the record with this name is the same game
+  const keys = await gamesDB.getAllKeys("games");
+  if (!isCurrent()) {
+    return;
+  }
+  const name = getters.uniqueName(
+    Vue.prototype.$game.name,
+    true,
+    keys.includes(id) ? keys : []
+  );
+  commit("MAKE_GAME_LOCAL", name);
+  dispatch("online/UNLISTEN_GAME", id, { root: true });
+  notifyHint("gameEndedInDiscord", { icon: "discord" });
+
+  // Only once the new record is there does the old one go
+  dispatch("SAVE_CURRENT_GAME", true);
+  if (await gamesDB.getKey("games", name)) {
+    await gamesDB.delete("games", id);
+  }
 };
 
 export const REMOVE_GAME = async function (

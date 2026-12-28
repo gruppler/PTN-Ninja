@@ -2,6 +2,7 @@ import Vue from "vue";
 import { cloneDeep, every, isEmpty, omit } from "lodash";
 import { postMessage, withEcho } from "../../utilities";
 import Game from "../../Game";
+import { getLocalConfig } from "../../Game/online";
 import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
 import Linenum from "../../Game/PTN/Linenum";
@@ -624,6 +625,20 @@ export const REMOVE_MULTIPLE_GAMES = (state, { start, count }) => {
 
 export const RENAME_CURRENT_GAME = (state, name) => {
   Vue.prototype.$game.setName(name);
+};
+
+// Turn the current online game into a local one, under a name
+export const MAKE_GAME_LOCAL = (state, name) => {
+  const game = Vue.prototype.$game;
+  game.config = getLocalConfig(game.config);
+  game.setName(name);
+  state.name = name;
+  state.config = getLocalConfig(state.config);
+  const listed = state.list[0];
+  listed.name = name;
+  listed.config = { ...game.config };
+  // An online game is listed with its tags; a local one's are in its PTN
+  listed.tags = undefined;
 };
 
 export const SET_CURRENT_PTN = (state, ptn) => {
