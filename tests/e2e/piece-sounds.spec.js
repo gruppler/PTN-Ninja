@@ -361,8 +361,8 @@ test("each move makes the sounds of its landings", async ({ page }) => {
   ]);
 });
 
-// Taken back, a spread's pieces land together on the square they left; a
-// placement's piece goes back to its reserve, flat, onto its pile if anything
+// Taken back, a spread's pieces land on the square they left, those of each
+// square it dropped on together, the nearest's first; a placement's piece goes back to its reserve, flat, onto its pile if anything
 // lies under it there
 test("a jump lands what differs between two positions", async ({ page }) => {
   const changes = await page.evaluate(() => {
@@ -407,14 +407,14 @@ test("each move taken back makes the sound of its pieces returning", async ({
   );
   expect(returns).toEqual([
     "d3<: cap(1)", // back to an empty square
-    "2c3<11: cap(1)", // the whole stack, with the capstone on top
+    "2c3<11: flat(1) capStack(1)", // the flat, then the capstone onto it
     "b2+: flat(2)",
     "a3>: cap(1)",
     "c4-: wall(2)",
     "b3>*: capStack(1)", // the capstone back onto the stack it left
     "a2+: flat(2)",
     "d1>: wall(1)",
-    "2c3>11: cap(1)",
+    "2c3>11: flat(2) capStack(1)",
   ]);
   const placements = (piled) =>
     page.evaluate((piled) => {
@@ -2391,6 +2391,41 @@ test.describe("playing on moves", () => {
       expect(await heard(page, () => back(page))).toEqual(["flat 0.30 true"]);
       // d3<: the capstone back on d3, empty
       expect(await heard(page, () => back(page))).toEqual(["cap 0.30 true"]);
+    });
+
+    test("a spread taken back sounds each group of pieces landing", async ({
+      page,
+    }) => {
+      test.setTimeout(120000);
+      const show = async (view) => {
+        // board25D first, so as never to pass through the other tilted view
+        await setUI(page, "board25D", view === "2.5d");
+        await setUI(page, "board3D", view !== "2d");
+      };
+      await loadPTN(page, GAME);
+      try {
+        // 2c3>11. On the 2D and 2.5D boards its pieces land at once: a quick
+        // clatter, as a jump's. On the 3D board the capstone, from two
+        // squares away, lands a drop's gap after the flat.
+        for (const [view, last] of [
+          ["2d", "0.33"],
+          ["2.5d", "0.33"],
+          ["3d", "0.39"],
+        ]) {
+          await show(view);
+          await expect(page.locator(".q-loading")).toHaveCount(0);
+          // (again from the end until the 3D board is up)
+          const takenBack = async () => {
+            await dispatch(page, "game/LAST");
+            return heard(page, () => back(page));
+          };
+          await expect
+            .poll(takenBack, { message: view, timeout: 30000 })
+            .toEqual(["flat 0.30 true", `capStack ${last} true`]);
+        }
+      } finally {
+        await show("2d");
+      }
     });
 
     test("a placement taken back lands on its pile in 2.5D", async ({
