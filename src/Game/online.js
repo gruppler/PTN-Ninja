@@ -7,7 +7,7 @@ import Ply from "./PTN/Ply";
 import Result from "./PTN/Result";
 import Tag from "./PTN/Tag";
 
-import { each, map, pick, zipObject } from "lodash";
+import { each, map, omit, pick, zipObject } from "lodash";
 
 export const getPlayer = (game, uid) => {
   return game && game.config && game.config.players
@@ -16,9 +16,35 @@ export const getPlayer = (game, uid) => {
 };
 
 // Whether a game is one that takBot mirrors from Discord, by the `source` of
-// its document, or of the local game's config. No PTN Ninja account is seated in it, and only the bot writes it: its empty seats
-// aren't open, and everyone here watches.
+// its document, or of the local game's config. No PTN Ninja account is seated
+// in it, and only the bot writes it: its empty seats aren't open, and everyone
+// here watches.
 export const isMirrored = (game) => Boolean(game && game.source === "takbot");
+
+// What a local game's config has because it's a copy of an online game: which
+// one, who's in it, and how far it's synced
+const ONLINE_CONFIG = [
+  "id",
+  "collection",
+  "path",
+  "source",
+  "isOnline",
+  "isOpen",
+  "isPrivate",
+  "hasEnded",
+  "players",
+  "player",
+  "playerNames",
+  "playerSeat",
+  "discordIds",
+  "reservedFor",
+  "syncedMainline",
+];
+
+// The config for a duplicate of a game: a plain local one, even if the game is
+// online. A local game's own config comes back the same.
+export const getLocalConfig = (config) =>
+  config && config.isOnline ? omit(config, ONLINE_CONFIG) : { ...config };
 
 export default class GameOnline {
   getPlayerFromUID(uid) {

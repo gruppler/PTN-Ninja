@@ -410,6 +410,7 @@ import Chat from "../components/drawers/Chat";
 import OpeningsFilterIcons from "../components/drawers/OpeningsFilterIcons";
 
 import Game from "../Game";
+import { getLocalConfig } from "../Game/online";
 import { HOTKEYS } from "../keymap";
 import { isModalRoute } from "../utils/seamlessDialogs";
 import { shouldShowChangelogAfterUpdate } from "../utils/changelog";
@@ -1161,7 +1162,14 @@ export default {
       }
     },
     duplicate() {
-      this.$store.dispatch("game/ADD_GAME", this.$game);
+      const game = this.$game;
+      this.$store.dispatch("game/ADD_GAME", {
+        ...game,
+        // Getters, which the spread leaves out
+        state: game.minState,
+        annotations: game.annotations,
+        config: getLocalConfig(game.config),
+      });
     },
     share() {
       this.$refs.shareButton.share();

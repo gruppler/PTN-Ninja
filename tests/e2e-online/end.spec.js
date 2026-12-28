@@ -255,6 +255,44 @@ test("resigning a forced-setting game lifts the lock too", async ({
   await expect.poll(() => forcedOff(alicePage)).toEqual([]);
 });
 
+test("a duplicate of an ended game is a local one, playable from both seats", async ({
+  browser,
+}) => {
+  const { game, alicePage } = await startGame(
+    browser,
+    "x5/x5/x5/x5/1,2,x3 1 2"
+  );
+  await callFunction(alicePage, "resign", game);
+  await alicePage.waitForFunction(
+    () => window.app.$store.getters["online/hasEnded"],
+    null,
+    { timeout: SYNC_TIMEOUT }
+  );
+
+  await alicePage
+    .locator(".q-header .q-btn:has(.mdi-dots-vertical)")
+    .first()
+    .click();
+  await alicePage
+    .locator(".q-menu .q-item", { hasText: "Duplicate" })
+    .first()
+    .click();
+  await alicePage.waitForFunction(
+    () => !window.app.$store.state.game.config.isOnline,
+    null,
+    { timeout: SYNC_TIMEOUT }
+  );
+  await place(alicePage, "c3");
+  await expect.poll(() => mainline(alicePage)).toEqual(["c3"]);
+  await place(alicePage, "d3");
+  await expect.poll(() => mainline(alicePage)).toEqual(["c3", "d3"]);
+  expect(
+    await alicePage.evaluate(() =>
+      window.app.$game.plies.map((ply) => ply.player)
+    )
+  ).toEqual([1, 2]);
+});
+
 test("Resign is unavailable, and refused, while a seat is open", async ({
   browser,
 }) => {

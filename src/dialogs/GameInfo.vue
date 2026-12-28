@@ -360,6 +360,7 @@
 <script>
 import PlyPreview from "../components/controls/PlyPreview";
 import Result from "../components/PTN/Result";
+import { getLocalConfig } from "../Game/online";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -499,7 +500,7 @@ export default {
     duplicate() {
       this.$store.dispatch("game/ADD_GAME", {
         ...this.$game,
-        config: { ...this.$game.config, isOnline: false },
+        config: getLocalConfig(this.$game.config),
       });
     },
   },

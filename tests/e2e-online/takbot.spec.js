@@ -514,6 +514,134 @@ test("tags PTN can't hold are left out, and the game still opens", async ({
   expect(warnings[0]).toContain("abandoned");
 });
 
+/** The listed games: their names, online ids and storage keys */
+const listedGames = (page) =>
+  page.evaluate(async () => {
+    const list = window.app.$store.state.game.list.map((game) => ({
+      name: game.name,
+      id: (game.config && game.config.id) || null,
+      isOnline: Boolean(game.config && game.config.isOnline),
+    }));
+    const keys = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("games");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const request = open.result
+          .transaction("games")
+          .objectStore("games")
+          .getAllKeys();
+        request.onsuccess = () => {
+          open.result.close();
+          resolve(request.result);
+        };
+      };
+    });
+    return { list, keys };
+  });
+
+const duplicateFromInfo = async (page) => {
+  await page.evaluate(() => {
+    window.app.$router.push({ name: "info-view" });
+  });
+  await page.locator(".q-dialog .q-btn:has(.mdi-content-copy)").first().click();
+};
+
+const duplicateFromMenu = async (page) => {
+  await page
+    .locator(".q-header .q-btn:has(.mdi-dots-vertical)")
+    .first()
+    .click();
+  await page
+    .locator(".q-menu .q-item", { hasText: "Duplicate" })
+    .first()
+    .click();
+};
+
+for (const [route, duplicate] of [
+  ["Game Info", duplicateFromInfo],
+  ["the main menu", duplicateFromMenu],
+]) {
+  test(`duplicating a finished takBot game from ${route} makes a local game`, async ({
+    page,
+  }) => {
+    const id = takbotGameID();
+    const plies = ["a1", { ply: "e5", comments: ["good luck"] }, "c3"];
+    const ending = { hasEnded: true, result: "R-0" };
+    await seedTakbotGame(id, { plies, ...ending });
+    await signInAsGuest(page);
+    await openLink(page, id);
+    await expectPanelPlies(page, PLIES);
+    const before = await listedGames(page);
+    const original = before.list.find((game) => game.id === id);
+
+    await duplicate(page);
+    await expect
+      .poll(async () => (await listedGames(page)).list.length, {
+        timeout: TIMEOUT,
+      })
+      .toBe(before.list.length + 1);
+    const after = await listedGames(page);
+    const [copy, ...others] = after.list;
+    expect(others).toEqual(before.list);
+    expect(copy).toEqual({
+      name: `${original.name} (1)`,
+      id: null,
+      isOnline: false,
+    });
+    expect([...after.keys].sort()).toEqual([...before.keys, copy.name].sort());
+    await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+
+    // It has the moves, tags and notes, and nothing of the online game
+    await expectPanelPlies(page, PLIES);
+    await expectAllNotes(page, { 1: ["*good luck"] });
+    expect(await names(page)).toEqual(takbotPlayers(id));
+    expect(
+      await page.evaluate(() =>
+        [
+          "id",
+          "source",
+          "players",
+          "player",
+          "playerNames",
+          "discordIds",
+          "isOnline",
+          "syncedMainline",
+        ].filter((key) => key in window.app.$game.config)
+      )
+    ).toEqual([]);
+
+    // Moves can be played on it, and undone
+    await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+    await playAhead(page, ["d4"]);
+    await expectPanelPlies(page, [...PLIES, "d4"]);
+    await undo(page);
+    await expectPanelPlies(page, PLIES);
+    // Neither are its moves the server's any more
+    await page.evaluate(() => window.app.$store.dispatch("game/DELETE_PLY", 2));
+    await expectPanelPlies(page, PLIES.slice(0, 2));
+    await undo(page);
+    await expectPanelPlies(page, PLIES);
+
+    // The original's changes don't reach it
+    await setTakbotPlies(id, [...plies, "b2"], ending);
+    await page.waitForTimeout(1500);
+    await expectPanelPlies(page, PLIES);
+
+    // Both are there after a reload, and the original still follows
+    await page.goto("/");
+    await page.waitForFunction(
+      () => window.app && window.app.$store.state.game.list.length > 1
+    );
+    expect((await listedGames(page)).keys.sort()).toEqual(
+      [...after.keys].sort()
+    );
+    await expectPanelPlies(page, PLIES);
+    await openLink(page, id);
+    await expectPanelPlies(page, [...PLIES, "b2"]);
+    await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+  });
+}
+
 /**
  * Reload the app as a registered user with a takBot game open, and check
  * that no seat is offered though the game's document isn't there
