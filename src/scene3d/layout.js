@@ -824,12 +824,18 @@ function unplayedPlace(piece, id, config, vertical, gap = 0) {
   let along, y;
   if (piece.isCapstone) {
     along = 1;
-    // A capstone can't float: no dbs here, unlike the 2.5D board
+    // (no dbs here: a capstone has no empty place under it)
     y = ((counts.cap - piece.index - 1) % pile) * CAP_HEIGHT;
   } else {
     const groups = Math.ceil((counts.flat + dbs) / pile) - (counts.cap ? 0 : 1);
     along = Math.floor(slot / pile) / (groups || 1);
-    y = (slot % pile) * FLAT_THICKNESS;
+    let level = slot % pile;
+    if (dbs && color === 2 && index === 0) {
+      // The flat lent to player 2 has two empty places under it (where the
+      // double stack would be): it rests on what's below them
+      level -= Math.min(level, 2);
+    }
+    y = level * FLAT_THICKNESS;
   }
   // Beside the board: how far past its last column the piece's own column
   // is, and how far up the panel from beside the board's bottom row

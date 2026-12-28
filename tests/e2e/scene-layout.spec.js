@@ -621,6 +621,7 @@ test("pieces sit where the 2.5D board puts them", async ({ page }) => {
     ['[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5', [1, 0]], // two capstones each
     ['[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2', [0, 0]],
     ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1]],
+    ['[Size "5"]\n[Opening "double black stack"]', [0, 0]],
   ];
   await setUI(page, "unplayedPieces", true);
   await setUI(page, "board25D", true);
@@ -635,7 +636,6 @@ test("pieces sit where the 2.5D board puts them", async ({ page }) => {
       const { pieces } = state.game.board;
       const { config } = state.game;
       const S = config.size;
-      const dbs = config.openingDoubleBlackStack ? 1 : 0;
       const walk = (vm) =>
         vm.$options.name === "Board"
           ? vm
@@ -657,11 +657,10 @@ test("pieces sit where the 2.5D board puts them", async ({ page }) => {
         const col = x / 100,
           row = -y / 100,
           level = Math.round(z * 5);
-        // An unplayed capstone stands CAP_HEIGHT on the one below it, and
-        // never floats the extra level 2.5D gives it in a double black stack
+        // An unplayed capstone stands CAP_HEIGHT on the one below it
         const height =
           !piece.square && piece.isCapstone
-            ? ((level - dbs + S) % S) * dimensions.CAP_HEIGHT
+            ? level * dimensions.CAP_HEIGHT
             : level * dimensions.FLAT_THICKNESS;
         const off = Math.max(
           Math.abs(p.x + (S - 1) / 2 - col),
@@ -681,6 +680,56 @@ test("pieces sit where the 2.5D board puts them", async ({ page }) => {
     expect(result.keys.length, label).toBeGreaterThan(0);
     expect(result.ids, label).toEqual(result.keys); // each piece once
     expect(result.wrong, label).toEqual([]);
+  }
+});
+
+// In a double black stack, player 2's column holds player 1's lent flat but
+// has given two away, which leaves two empty places under it
+test("no unplayed piece floats in a double black stack game", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await setUI(page, "unplayedPieces", true);
+  for (let size = 3; size <= 8; size++) {
+    for (const plies of ["", "1. a1", "1. a1 b2 2. b1"]) {
+      const label = `${size}x${size} "${plies}"`;
+      await loadPTN(
+        page,
+        `[Size "${size}"]\n[Opening "double black stack"]\n\n${plies}`
+      );
+      const floating = await page.evaluate(async () => {
+        const { layout, dimensions } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        const { pieces } = state.game.board;
+        const piles = {};
+        layout
+          .pieceTransforms({
+            pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: true,
+          })
+          .filter((p) => !pieces[p.id].square)
+          .forEach((p) => {
+            const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
+            (piles[key] = piles[key] || []).push(p);
+          });
+        const wrong = [];
+        Object.values(piles).forEach((pile) => {
+          let top = 0;
+          pile
+            .sort((a, b) => a.y - b.y)
+            .forEach((p) => {
+              if (Math.abs(p.y - top) > 1e-9) {
+                wrong.push({ id: p.id, y: p.y, top });
+              }
+              top = p.y + dimensions.PIECE_HEIGHT[p.kind];
+            });
+        });
+        return wrong;
+      });
+      expect(floating, label).toEqual([]);
+    }
   }
 });
 
@@ -2257,6 +2306,7 @@ test.describe("vertical layout", () => {
       ['[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5', [1, 0]],
       ['[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2', [0, 0]],
       ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1]],
+      ['[Size "5"]\n[Opening "double black stack"]', [0, 0]],
     ];
     await setUI(page, "unplayedPieces", true);
     await setUI(page, "board25D", true);
@@ -2278,7 +2328,6 @@ test.describe("vertical layout", () => {
         const { pieces } = state.game.board;
         const { config } = state.game;
         const S = config.size;
-        const dbs = config.openingDoubleBlackStack ? 1 : 0;
         const walk = (vm) =>
           vm.$options.name === "Board"
             ? vm
@@ -2320,7 +2369,7 @@ test.describe("vertical layout", () => {
             level = Math.round(z * 5);
           const height =
             !piece.square && piece.isCapstone
-              ? ((level - dbs + 2 * S) % (2 * S)) * dimensions.CAP_HEIGHT
+              ? level * dimensions.CAP_HEIGHT
               : level * dimensions.FLAT_THICKNESS;
           const off = Math.max(
             Math.abs(p.x + (S - 1) / 2 - col),
