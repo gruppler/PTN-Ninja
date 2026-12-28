@@ -46,6 +46,7 @@
 import Vue from "vue";
 import movableDialog, { INTERACTIVE } from "./movableDialog";
 import maximizableDialog from "./maximizableDialog";
+import resting from "../../utils/restingHeight";
 
 // Marks the control whose Enter or Space is its own (src/boot/shortkey.js)
 const OWN_KEYS = "data-own-keys";
@@ -179,11 +180,13 @@ export default {
         ? { width: this.width, ...this.moveStyle }
         : this.moveStyle;
     },
+    // By the screen's height with no keyboard up: a dialog must not jump
+    // to fill the screen as its text field takes focus
     autoMaximized() {
       return (
         !this.noMaximize &&
-        (this.$q.screen.width < this.$q.screen.height
-          ? this.$q.screen.height <= this.$q.screen.sizes.sm
+        (this.$q.screen.width < resting.height
+          ? resting.height <= this.$q.screen.sizes.sm
           : this.$q.screen.width <= this.$q.screen.sizes.xs)
       );
     },
