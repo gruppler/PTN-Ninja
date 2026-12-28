@@ -42,6 +42,7 @@
 import { isArray, isObject } from "lodash";
 import movableDialog from "./movableDialog";
 import maximizableDialog from "./maximizableDialog";
+import resting from "../../utils/restingHeight";
 
 const HEIGHT = 700;
 
@@ -114,7 +115,7 @@ export default {
       return (
         this.$q.screen.lt.sm ||
         (this.$q.screen.width <= this.$q.screen.sizes.md &&
-          this.$q.screen.height <= this.$q.screen.sizes.sm)
+          resting.height <= this.$q.screen.sizes.sm)
       );
     },
     height() {
