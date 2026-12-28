@@ -170,8 +170,8 @@ test("the join prompt appears once, and not again after it's dismissed", async (
   await expect(joinDialog(bobPage)).toBeHidden();
 });
 
-/** Open a game from the Open list of the online games dialog, with OK */
-async function openFromList(page, game, filter = "open") {
+/** Open a game from a list of the online games dialog, with OK */
+async function openFromList(page, game, filter = "ongoing") {
   await page.evaluate(async (filter) => {
     await window.app.$router
       .push({ name: "load-online", params: { filter } })

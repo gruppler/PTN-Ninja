@@ -163,7 +163,13 @@
             </template>
 
             <template v-else-if="col.name === 'close'">
-              <q-btn @click.stop="close(props.row)" icon="close" flat dense />
+              <q-btn
+                v-if="col.value"
+                @click.stop="close(props.row)"
+                icon="close"
+                flat
+                dense
+              />
             </template>
 
             <template v-else>{{ col.value }}</template>
@@ -199,7 +205,7 @@ import { uiOptions } from "../../dialogs/GameInfo";
 import { compact, sortBy, uniqBy, without } from "lodash";
 
 const MAX_SELECTED = Infinity;
-const FILTERS = ["mine", "open", "ongoing", "recent"];
+const FILTERS = ["mine", "ongoing", "recent"];
 const LIMIT = 50;
 const CREATED = { sortBy: "createdAt", descending: true };
 const UPDATED = { sortBy: "updatedAt", descending: true };
@@ -233,11 +239,6 @@ export default {
           value: "mine",
           icon: "account",
           label: this.$t("Mine"),
-        },
-        {
-          value: "open",
-          icon: "open_game",
-          label: this.$t("Open"),
         },
         {
           value: "ongoing",
@@ -425,19 +426,22 @@ export default {
     games() {
       const hasEnded = (game) => !!(game.state && game.state.hasEnded);
       const time = (game, key) => (game[key] ? +new Date(game[key]) : 0);
+      const { gamesOpen, gamesOngoing, gamesRecent } = this.$store.state.online;
       let source;
-      if (this.filter === "mine") {
-        source = this.myGames;
-      } else {
-        source = Object.values(
-          this.$store.state.online[
-            {
-              open: "gamesOpen",
-              ongoing: "gamesOngoing",
-              recent: "gamesRecent",
-            }[this.filter]
-          ]
-        );
+      switch (this.filter) {
+        case "mine":
+          source = this.myGames;
+          break;
+        case "ongoing":
+          // Both lists are limited, and a busy list of games being played
+          // could leave out a game that waits for an opponent
+          source = uniqBy(
+            [...Object.values(gamesOpen), ...Object.values(gamesOngoing)],
+            (game) => game.config.id
+          );
+          break;
+        default:
+          source = Object.values(gamesRecent);
       }
       let games = source.map((game) => ({
         ...game,
@@ -453,36 +457,37 @@ export default {
             (game) => (hasEnded(game) ? 1 : 0),
             (game) => -time(game, "updatedAt"),
           ]);
-        case "open":
-          return sortBy(
-            games.filter((game) => !hasEnded(game) && game.config.isOpen),
-            (game) => -time(game, "createdAt")
-          );
         case "ongoing":
-          games = games.filter(
-            (game) => !hasEnded(game) && !game.config.isOpen
+          // Games waiting for an opponent first, newest first; then the
+          // games being played, by their latest move
+          return sortBy(
+            games.filter((game) => !hasEnded(game)),
+            [
+              (game) => (game.config.isOpen ? 0 : 1),
+              (game) =>
+                -time(game, game.config.isOpen ? "createdAt" : "updatedAt"),
+            ]
           );
-          break;
         case "recent":
           games = games.filter((game) => hasEnded(game));
           break;
       }
       return sortBy(games, (game) => -time(game, "updatedAt"));
     },
-    // The first list shown: Mine if the user has any games, otherwise Open
+    // The first list shown: Mine if the user has any games, otherwise Ongoing
     defaultFilter() {
-      return this.hasMyGames ? "mine" : "open";
+      return this.hasMyGames ? "mine" : "ongoing";
     },
     activeGameIDs() {
       return compact(this.$store.state.game.list.map((game) => game.config.id));
     },
     visibleColumns() {
       let columns = this.columns.map((col) => col.name);
-      if (this.filter !== "open") {
+      if (this.filter !== "ongoing") {
         columns = without(columns, "close");
       }
       columns = without(columns, "name");
-      if (["open", "ongoing"].includes(this.filter)) {
+      if (this.filter === "ongoing") {
         columns = without(columns, "result");
       }
       return columns;
@@ -574,6 +579,7 @@ export default {
       return (
         !isMirrored(game) &&
         game.config.isOpen &&
+        !!this.user &&
         game.createdBy === this.user.uid
       );
     },
@@ -649,7 +655,7 @@ export default {
         this.hasMyGames = false;
         this.unlistenMine();
         if (this.$route.params.filter === "mine") {
-          this.filter = "open";
+          this.filter = "ongoing";
         }
         return;
       }

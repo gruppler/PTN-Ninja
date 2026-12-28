@@ -145,8 +145,8 @@ test("two players play a public game to a road win, one reloads, a guest game en
     await alicePage.evaluate(() => window.app.$store.state.game.config)
   ).toMatchObject({ isOnline: true, isPrivate: false, player: 1 });
 
-  // --- Bob finds it in the Open list and opens it with OK
-  await openDialog(bobPage, "open");
+  // --- Bob finds it in the Ongoing list and opens it with OK
+  await openDialog(bobPage, "ongoing");
   await expect
     .poll(() => rowIDs(bobPage), { timeout: SYNC_TIMEOUT })
     .toContain(game1);

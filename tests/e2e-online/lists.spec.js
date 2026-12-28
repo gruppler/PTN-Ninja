@@ -131,7 +131,7 @@ test("an ongoing public game is listed under Ongoing until it ends", async ({
   await callFunction(bobPage, "joinGame", game);
 
   await openDialog(carolPage);
-  await expect.poll(() => filterParam(carolPage)).toBe("open");
+  await expect.poll(() => filterParam(carolPage)).toBe("ongoing");
   await selectFilter(carolPage, "Ongoing");
   await expect
     .poll(() => rowIDs(carolPage), { timeout: TIMEOUT })
@@ -147,7 +147,7 @@ test("an ongoing public game is listed under Ongoing until it ends", async ({
     .toContain(game.id);
 });
 
-test("an open game is listed under Open and not under Mine for others", async ({
+test("an open game is listed under Ongoing and not under Mine for others", async ({
   browser,
 }) => {
   const [alice, bob] = await Promise.all([
@@ -159,7 +159,7 @@ test("an open game is listed under Open and not under Mine for others", async ({
   const game = await createGame(alicePage, { isPrivate: false });
 
   await openDialog(bobPage);
-  await expect.poll(() => filterParam(bobPage)).toBe("open");
+  await expect.poll(() => filterParam(bobPage)).toBe("ongoing");
   await expect
     .poll(() => rowIDs(bobPage), { timeout: TIMEOUT })
     .toContain(game.id);
@@ -221,7 +221,7 @@ test("a game I'm invited to is listed under Mine before I join", async ({
   await openDialog(carolPage);
   await expect
     .poll(() => filterParam(carolPage), { timeout: TIMEOUT })
-    .toBe("open");
+    .toBe("ongoing");
   await selectFilter(carolPage, "Mine");
   expect(await rowIDs(carolPage)).toEqual([]);
 });
@@ -246,10 +246,12 @@ test("reopening the dialog drops games that left a list while it was closed", as
   await expect
     .poll(() => rowIDs(carolPage), { timeout: TIMEOUT })
     .toContain(openGame.id);
-  await selectFilter(carolPage, "Ongoing");
   await expect
     .poll(() => rowIDs(carolPage), { timeout: TIMEOUT })
     .toContain(playing.id);
+  // A game waiting for an opponent comes before the games being played
+  const ids = await rowIDs(carolPage);
+  expect(ids.indexOf(openGame.id)).toBeLessThan(ids.indexOf(playing.id));
 
   // Close the dialog; meanwhile one game is joined and the other ends
   await carolPage.evaluate(() => {
@@ -265,8 +267,6 @@ test("reopening the dialog drops games that left a list while it was closed", as
     .poll(() => rowIDs(carolPage), { timeout: TIMEOUT })
     .toContain(openGame.id);
   expect(await rowIDs(carolPage)).not.toContain(playing.id);
-  await selectFilter(carolPage, "Open");
-  expect(await rowIDs(carolPage)).not.toContain(openGame.id);
 
   // The same goes for Mine
   await openDialog(alicePage);
