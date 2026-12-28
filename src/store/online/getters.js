@@ -296,6 +296,10 @@ export const sendStatus = (state, getters) => (plyIndex) => {
     : null;
 };
 
+// Whether a move is on its way, whichever line is being viewed
+export const isSending = (state) =>
+  Object.values(state.sendStatus).some(({ status }) => status === "sending");
+
 // My next move, if it's waiting to be sent: not one being sent
 export const heldPly = (state, getters) =>
   getters.unsentPly &&

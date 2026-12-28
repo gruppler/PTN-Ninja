@@ -2289,8 +2289,8 @@ export const REDO = function ({ commit, dispatch, rootGetters }) {
   });
 };
 
-export const TRIM_BRANCHES = function ({ commit, dispatch, rootGetters }) {
-  if (isLocked(rootGetters)) {
+export const TRIM_BRANCHES = function ({ commit, dispatch, getters }) {
+  if (!getters.canTrimBranches) {
     return;
   }
   this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
@@ -2299,12 +2299,16 @@ export const TRIM_BRANCHES = function ({ commit, dispatch, rootGetters }) {
   });
 };
 
-export const TRIM_TO_BOARD = function ({ commit, dispatch, rootGetters }) {
+export const TRIM_TO_BOARD = function ({
+  commit,
+  dispatch,
+  getters,
+  rootGetters,
+}) {
   if (isLocked(rootGetters)) {
     return;
   }
-  const game = Vue.prototype.$game;
-  if (game && game.getProtectedMainlinePlies().length) {
+  if (!getters.canTrimToBoard) {
     notifyWarning("trimToBoard");
     return;
   }
@@ -2315,12 +2319,16 @@ export const TRIM_TO_BOARD = function ({ commit, dispatch, rootGetters }) {
   });
 };
 
-export const TRIM_TO_PLY = function ({ commit, dispatch, rootGetters }) {
+export const TRIM_TO_PLY = function ({
+  commit,
+  dispatch,
+  getters,
+  rootGetters,
+}) {
   if (isLocked(rootGetters)) {
     return;
   }
-  const game = Vue.prototype.$game;
-  if (game && game.getProtectedMainlinePlies().length) {
+  if (!getters.canTrimToPly) {
     notifyWarning("trimToPly");
     return;
   }

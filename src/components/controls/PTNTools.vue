@@ -56,17 +56,21 @@
         </q-menu>
       </q-btn>
 
-      <q-btn icon="trim" spread stretch flat :disable="isDisabled">
+      <q-btn icon="trim" spread stretch flat :disable="isLocked">
         <hint>{{ $t(isLocked ? "hint.gameLocked" : "Trim") }}</hint>
         <q-menu
-          v-if="!isDisabled"
+          v-if="!isLocked"
           transition-show="none"
           transition-hide="none"
           auto-close
           square
         >
           <q-list>
-            <q-item clickable @click="$store.dispatch('game/TRIM_BRANCHES')">
+            <q-item
+              clickable
+              :disable="!canTrimBranches"
+              @click="$store.dispatch('game/TRIM_BRANCHES')"
+            >
               <q-item-section side>
                 <q-icon name="branch" />
               </q-item-section>
@@ -152,6 +156,9 @@ export default {
     },
     canEditCurrentPTN() {
       return this.$store.getters["game/canEditCurrentPTN"];
+    },
+    canTrimBranches() {
+      return this.$store.getters["game/canTrimBranches"];
     },
     canTrimToBoard() {
       return this.$store.getters["game/canTrimToBoard"];

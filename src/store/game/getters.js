@@ -76,16 +76,21 @@ export const disabledOptions = (state, getters, rootState, rootGetters) => {
   return disabled;
 };
 
-// Whether the current game can be duplicated: any local game, and an online one
-// once it has ended, by its document or, without it, the local game's config
-export const canDuplicate = (state, getters, rootState, rootGetters) => {
+// Whether the current game is an online one that hasn't ended, by its document
+// or, without it, the local game's config
+const isOngoingOnline = (state, rootGetters) => {
   const config = state.config || {};
   return Boolean(
-    !config.isOnline ||
-      config.hasEnded ||
-      (rootGetters["online/isCurrentGame"] && rootGetters["online/hasEnded"])
+    config.isOnline &&
+      !config.hasEnded &&
+      !(rootGetters["online/isCurrentGame"] && rootGetters["online/hasEnded"])
   );
 };
+
+// Whether the current game can be duplicated: any local game, and an online one
+// once it has ended
+export const canDuplicate = (state, getters, rootState, rootGetters) =>
+  !isOngoingOnline(state, rootGetters);
 
 export const currentBranchIndex = (state) => {
   const branches = state.ptn.branchMenu;
@@ -276,7 +281,12 @@ export const hasProtectedMainline = (state) =>
 
 // Consult the reactive config before $game, as canEditCurrentPTN does, so
 // Vuex doesn't cache the first value
-const canTrim = (state) => {
+const canTrim = (state, getters, rootState, rootGetters) => {
+  // An ongoing online game starts where the server has it start, even before
+  // there are any moves to protect
+  if (isOngoingOnline(state, rootGetters)) {
+    return false;
+  }
   if (!hasProtectedMainlineInState(state)) {
     return true;
   }
@@ -286,6 +296,13 @@ const canTrim = (state) => {
 };
 export const canTrimToBoard = canTrim;
 export const canTrimToPly = canTrim;
+
+// Whether the branches can be trimmed. Not from a locked game, nor while a move
+// is being sent: trimming gives plies new IDs, and the move is known by its ID
+// if the server refuses it
+export const canTrimBranches = (state, getters, rootState, rootGetters) =>
+  !rootGetters["online/isLocked"] &&
+  !(rootGetters["online/isCurrentGame"] && rootGetters["online/isSending"]);
 
 export const canDeleteBranch = (state) => (branch) => {
   if (!hasProtectedMainline(state)) {

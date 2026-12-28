@@ -836,9 +836,12 @@ export default class GameMutations {
     if (Object.keys(this.branches).length === 1) {
       return;
     }
-    // In a live game the main line mirrors the server, so trim to it rather
-    // than to whichever branch is being viewed.
-    const toMainline = this.getProtectedMainlinePlies().length > 0;
+    // In a live or online game the main line mirrors the server, so trim to it
+    // rather than to whichever branch is being viewed. An online game's is the
+    // server's even before it has any moves.
+    const toMainline =
+      Boolean(this.config.isOnline) ||
+      this.getProtectedMainlinePlies().length > 0;
     this.recordChange(() => {
       let ptn;
       let state = { ...this.minState, targetBranch: "" };
