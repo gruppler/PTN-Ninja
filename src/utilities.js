@@ -2,6 +2,7 @@ import store from "./store";
 import { auth, db, functions } from "./boot/firebase.js";
 import { i18n } from "./boot/i18n";
 import Ply, { annotateLine } from "./Game/PTN/Ply";
+import { isMirrored } from "./Game/online";
 import { toDate } from "date-fns";
 import { isArray, isFunction, isObject, isString, omit } from "lodash";
 import Vue from "vue";
@@ -487,6 +488,15 @@ export const formatHint = (hint) => {
 
 //#region Online Games
 
+// A name as a PTN player tag can hold it. "?" is PTN's unknown player, as the
+// PlayTak game list shows one.
+const toPlayerTag = (name) =>
+  String(name === null || name === undefined ? "" : name)
+    .replace(/"/g, "''")
+    .replace(/{/g, "(")
+    .replace(/}/g, ")")
+    .trim() || "?";
+
 export const gameConverter = {
   toFirestore(game) {
     // Convert Game object to Firestore document format
@@ -536,6 +546,12 @@ export const gameConverter = {
         ? data.config.players.indexOf(auth.currentUser.uid) + 1
         : 0;
     data.config.size = (data.tags && data.tags.size) || 6;
+
+    // The bot stores its players' Discord names as they are
+    if (isMirrored(data) && data.tags) {
+      data.tags.player1 = toPlayerTag(data.tags.player1);
+      data.tags.player2 = toPlayerTag(data.tags.player2);
+    }
 
     // Convert timestamps
     if (data.tags && data.tags.date) {

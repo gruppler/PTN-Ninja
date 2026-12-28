@@ -163,19 +163,28 @@ const takbotGameID = () => `${Date.now()}${100 + (counter++ % 900)}`;
 /** The players of a seeded takBot game, with names no other game has */
 const takbotPlayers = (id) => [`White${id}`, `Black${id}`];
 
-// The Discord channel each seeded game was given
-const takbotChannels = {};
+// What each seeded game was given besides its plies and its ending
+const takbotGames = {};
 
 /**
  * Write a 5x5 game mirrored from takBot: its document and its root branch.
- * A ply is a string, or { ply, comments }.
+ * A ply is a string, or { ply, comments }. `players` are the raw Discord names,
+ * `config` and `tags` are added to those the bot writes for a live game.
  */
 async function seedTakbotGame(
   id,
-  { plies = [], hasEnded = false, result = "", discord = null } = {}
+  {
+    plies = [],
+    hasEnded = false,
+    result = "",
+    discord = null,
+    players = takbotPlayers(id),
+    config = {},
+    tags = {},
+  } = {}
 ) {
-  takbotChannels[id] = discord;
-  const [player1, player2] = takbotPlayers(id);
+  takbotGames[id] = { discord, players, config, tags };
+  const [player1, player2] = players;
   const createdAt = new Date(Number(id.slice(0, 13)));
   const updatedAt = new Date();
   await setDocument(`gamesPublic/${id}`, {
@@ -187,8 +196,18 @@ async function seedTakbotGame(
       players: [null, null],
       discordIds: [null, null],
       playerNames: [player1, player2],
+      flatCounts: true,
+      stackCounts: true,
+      showRoads: true,
+      ...config,
     },
-    tags: { player1, player2, size: 5, ...(hasEnded ? { result } : {}) },
+    tags: {
+      player1,
+      player2,
+      size: 5,
+      ...(hasEnded ? { result } : {}),
+      ...tags,
+    },
     state: {
       tps: "x5/x5/x5/x5/x5 1 1",
       plyIndex: plies.length,
@@ -217,12 +236,7 @@ async function seedTakbotGame(
 
 /** Rewrite a seeded takBot game with these plies, as takBot does */
 const setTakbotPlies = (id, plies, { hasEnded = false, result = "" } = {}) =>
-  seedTakbotGame(id, {
-    plies,
-    hasEnded,
-    result,
-    discord: takbotChannels[id],
-  });
+  seedTakbotGame(id, { ...takbotGames[id], plies, hasEnded, result });
 
 module.exports = {
   createAccount,

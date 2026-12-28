@@ -375,6 +375,71 @@ test("comments join the notes the viewer made on a move played ahead", async ({
   expect(await allNotes(page)).toEqual({ 3: ["nice", "again"] });
 });
 
+const names = (page) =>
+  page.evaluate(() => {
+    const { player1, player2 } = window.app.$store.state.game.ptn.tags;
+    return [player1, player2];
+  });
+
+test("a takBot game opens whatever its players are called", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    players: ['Joe "X" K', "Bob {UTC+1}"],
+  });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  expect(await names(page)).toEqual(["Joe ''X'' K", "Bob (UTC+1)"]);
+  await expect(page.getByText("Joe ''X'' K").first()).toBeVisible();
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+
+  await setTakbotPlies(id, [...PLIES, "d4"]);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+});
+
+test("a takBot player with a blank name is unnamed", async ({ page }) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES, players: ["  ", `Black${id}`] });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  expect(await names(page)).toEqual(["", `Black${id}`]);
+  expect(
+    await page.evaluate(
+      () => window.app.$store.state.online.currentGame.game.tags.player1
+    )
+  ).toBe("?");
+});
+
+test("tags PTN can't hold are left out, and the game still opens", async ({
+  page,
+}) => {
+  const warnings = [];
+  page.on("console", (message) => {
+    if (/Skipped the tag/.test(message.text())) {
+      warnings.push(message.text());
+    }
+  });
+  const id = takbotGameID();
+  const ending = { hasEnded: true, result: "abandoned" };
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    ...ending,
+    tags: { komi: "lots", opening: "odd", flats: 1000, site: 'a"b', event: 5 },
+  });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  await setTakbotPlies(id, [...PLIES, "d4"], ending);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("abandoned");
+});
+
 /**
  * Reload the app as a registered user with a takBot game open, and check
  * that no seat is offered though the game's document isn't there

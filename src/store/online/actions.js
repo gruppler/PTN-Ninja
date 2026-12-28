@@ -1,6 +1,7 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { generateName, isDefaultName } from "../../Game/base";
 import { isMirrored } from "../../Game/online";
+import Tag from "../../Game/PTN/Tag";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
 import {
   call,
@@ -486,6 +487,28 @@ const tagText = (value) => {
   return String(value);
 };
 
+// The tags already reported as unusable
+const skippedTags = new Set();
+
+// A server tag's text as the local game would hold it, or null if PTN can't
+// hold it: the tag is then left out, rather than keeping the game from opening
+const remoteTagText = (id, key, value) => {
+  const text = tagText(value);
+  if (!text) {
+    return "";
+  }
+  try {
+    return new Tag(false, key, text).valueText;
+  } catch (error) {
+    const skipped = JSON.stringify([id, key, text]);
+    if (!skippedTags.has(skipped)) {
+      skippedTags.add(skipped);
+      console.warn(`Skipped the tag ${key} "${text}" of game ${id}:`, error);
+    }
+    return null;
+  }
+};
+
 // The local game's name: its players, size, result and creation time
 const gameName = (game, root) =>
   generateName(
@@ -704,8 +727,9 @@ export const APPLY_REMOTE = function (
     };
     const tags = {};
     MIRRORED_TAGS.forEach((key) => {
-      if (tagText(remoteTags[key]) !== tagText(localTags[key])) {
-        tags[key] = tagText(remoteTags[key]);
+      const text = remoteTagText(id, key, remoteTags[key]);
+      if (text !== null && text !== tagText(localTags[key])) {
+        tags[key] = text;
       }
     });
     if (Object.keys(tags).length) {
