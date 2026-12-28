@@ -26,9 +26,12 @@ export const hasEnded = (state, getters) =>
 export const result = (state, getters) =>
   (getters.hasEnded && getters.currentState.result) || "";
 
-// Whether the current game is mirrored from takBot, so it can only be watched
-export const isMirrored = (state) =>
-  isMirroredGame(state.currentGame && state.currentGame.game);
+// Whether the current game is mirrored from takBot, so it can only be watched.
+// Until its document arrives, or if it never does, the local game's config says
+export const isMirrored = (state, getters, rootState) =>
+  isMirroredGame(
+    (state.currentGame && state.currentGame.game) || rootState.game.config
+  );
 
 export const mySeat = (state, getters) => {
   const game = state.currentGame && state.currentGame.game;

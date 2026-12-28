@@ -503,6 +503,13 @@ async function checkJoin(game, context, name, deps) {
   const uid = requireUid(context);
   const { isPrivate, players = [], reservedFor } = game.config;
 
+  // takBot's games are played in Discord: their empty seats aren't open
+  if (game.source === "takbot") {
+    throw new GameError(
+      "failed-precondition",
+      "This game is played in Discord"
+    );
+  }
   if (game.state.hasEnded) {
     throw new GameError("failed-precondition", "Game has already ended");
   }

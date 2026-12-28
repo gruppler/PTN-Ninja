@@ -144,6 +144,19 @@ async function setDocument(path, data) {
   }
 }
 
+/** Delete a seeded takBot game: its root branch and its document */
+async function deleteTakbotGame(id) {
+  for (const path of [`gamesPublic/${id}/branches/root`, `gamesPublic/${id}`]) {
+    const response = await fetch(
+      `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/${path}`,
+      { method: "DELETE", headers: { Authorization: "Bearer owner" } }
+    );
+    if (!response.ok) {
+      throw new Error(`${path} delete failed: ${await response.text()}`);
+    }
+  }
+}
+
 /** A game id as takBot makes them: 13 digits of Date.now(), and more */
 const takbotGameID = () => `${Date.now()}${100 + (counter++ % 900)}`;
 
@@ -213,6 +226,7 @@ const setTakbotPlies = (id, plies, { hasEnded = false, result = "" } = {}) =>
 
 module.exports = {
   createAccount,
+  deleteTakbotGame,
   seedTakbotGame,
   setTakbotPlies,
   takbotGameID,

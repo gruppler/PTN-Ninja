@@ -15,8 +15,8 @@ export const getPlayer = (game, uid) => {
     : 0;
 };
 
-// Whether a game's document is one that takBot mirrors from Discord. No PTN
-// Ninja account is seated in it, and only the bot writes it: its empty seats
+// Whether a game is one that takBot mirrors from Discord, by the `source` of
+// its document, or of the local game's config. No PTN Ninja account is seated in it, and only the bot writes it: its empty seats
 // aren't open, and everyone here watches.
 export const isMirrored = (game) => Boolean(game && game.source === "takbot");
 

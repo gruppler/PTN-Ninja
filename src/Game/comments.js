@@ -4,10 +4,14 @@ import Comment, {
   setBotName,
 } from "./PTN/Comment";
 import Evaluation from "./PTN/Evaluation";
-import Ply from "./PTN/Ply";
+import Ply, { pliesEqual } from "./PTN/Ply";
 import { inverseBoardTransform } from "../utils/boardTransform";
 
 import { isFunction, omit } from "lodash";
+
+// The plies of a game's main line, without placeholders
+const getMainline = (game) =>
+  game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
 
 const isEmptyAnnotation = (annotation) =>
   !annotation ||
@@ -296,17 +300,68 @@ export default class GameComments {
     this.board.updateCommentsOutput();
   }
 
-  // Set the notes of plies ({ [plyID]: messages }) as a live game's server has
-  // them. Not recorded in the undo history.
-  setServerNotes(notes) {
-    for (const plyID in notes) {
-      this.notes = omit(this.notes, plyID);
-      notes[plyID].forEach((message) => {
-        this._addComment("notes", message, plyID);
-      });
-    }
+  // Add the notes a live game's server has for plies of the main line
+  // ({ [plyID]: messages }), before any the user made on them. They aren't
+  // the user's to undo: rather than recording a change, add them to the PTNs
+  // in the undo history as well, wherever those have the same moves.
+  addServerNotes(notes) {
+    const mainline = getMainline(this);
+    this._addServerNotes(mainline, notes);
     this._updatePTN();
     this.board.updateCommentsOutput();
+
+    // One entry's PTN after is mostly the next one's PTN before
+    const updated = {};
+    const update = (ptn) => {
+      if (ptn && !(ptn in updated)) {
+        updated[ptn] = ptn;
+        try {
+          const game = new this.constructor({ ptn });
+          if (game._addServerNotes(mainline, notes)) {
+            game._updatePTN();
+            updated[ptn] = game.ptn;
+          }
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      return ptn && updated[ptn];
+    };
+    this.history.forEach((entry, i) => {
+      this.history[i] = Object.freeze({
+        ...entry,
+        beforePTN: update(entry.beforePTN),
+        afterPTN: update(entry.afterPTN),
+      });
+    });
+  }
+
+  // Add `notes`, by the IDs of the plies of `mainline`, to the same moves of
+  // this game's main line. Returns whether any were added.
+  _addServerNotes(mainline, notes) {
+    const plies = getMainline(this);
+    let hasAdded = false;
+    for (let i = 0; i < mainline.length; i++) {
+      if (!plies[i] || !pliesEqual(plies[i], mainline[i])) {
+        break;
+      }
+      const messages = notes[mainline[i].id];
+      if (!messages) {
+        continue;
+      }
+      const { id } = plies[i];
+      const own = this.notes[id] || [];
+      this.notes = omit(this.notes, id);
+      messages.forEach((message) => this._addComment("notes", message, id));
+      // Redoing a move the server took back brings its notes back too, so
+      // they may be here already when the server has the move again
+      const hasThem = this.notes[id].every(
+        (note, j) => own[j] && own[j].message === note.message
+      );
+      this.notes[id].push(...(hasThem ? own.slice(messages.length) : own));
+      hasAdded = true;
+    }
+    return hasAdded;
   }
 
   // The moves leading to a ply, joined by spaces ("" for the position before

@@ -3,7 +3,9 @@
 // only the bot writes them, so everyone here only watches.
 const { test, expect } = require("@playwright/test");
 const {
+  FIRESTORE,
   createAccount,
+  deleteTakbotGame,
   seedTakbotGame,
   setTakbotPlies,
   signIn,
@@ -289,6 +291,159 @@ test("move comments are that move's notes", async ({ page }) => {
   ]);
   await expectPanelPlies(page, [...PLIES, "b4"]);
   expect(await allNotes(page)).toEqual({ 1: ["good luck"], 3: ["instead"] });
+});
+
+/** Play moves of the viewer's own from the current position */
+const playAhead = (page, plies) =>
+  page.evaluate(async (plies) => {
+    for (const ply of plies) {
+      await window.app.$store.dispatch("game/INSERT_PLY", ply);
+    }
+  }, plies);
+
+const undo = async (page) => {
+  await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+  await page.waitForTimeout(500);
+};
+
+test("undoing a move played ahead keeps the comments that came since", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+
+  await playAhead(page, ["d4", "b2"]);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+  await setTakbotPlies(id, [...PLIES, { ply: "d4", comments: ["nice"] }]);
+  await expect.poll(() => allNotes(page)).toEqual({ 3: ["nice"] });
+
+  await undo(page);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  expect(await allNotes(page)).toEqual({ 3: ["nice"] });
+
+  // Redoing it does too
+  await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+  expect(await allNotes(page)).toEqual({ 3: ["nice"] });
+});
+
+test("Undo after an undo in Discord keeps the comments of the moves left", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  const plies = ["a1", { ply: "e5", comments: ["good luck"] }, "c3"];
+  await seedTakbotGame(id, { plies: [...plies, "d4"] });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+
+  await setTakbotPlies(id, plies);
+  await expectPanelPlies(page, PLIES);
+  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+  await undo(page);
+  await expectPanelPlies(page, PLIES);
+  expect(await allNotes(page)).toEqual({ 1: ["good luck"] });
+});
+
+test("comments join the notes the viewer made on a move played ahead", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+
+  await playAhead(page, ["d4"]);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/ADD_NOTE", { message: "mine", plyID: 3 })
+  );
+  await setTakbotPlies(id, [
+    ...PLIES,
+    { ply: "d4", comments: ["nice", "again"] },
+  ]);
+  await expect
+    .poll(() => allNotes(page))
+    .toEqual({ 3: ["nice", "again", "mine"] });
+
+  // Undoing the viewer's note leaves the comments
+  await undo(page);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  expect(await allNotes(page)).toEqual({ 3: ["nice", "again"] });
+});
+
+/**
+ * Reload the app as a registered user with a takBot game open, and check
+ * that no seat is offered though the game's document isn't there
+ */
+async function expectNoSeatWithoutDocument(page, id) {
+  await page.goto("/");
+  await page.waitForFunction(
+    (id) => {
+      const store = window.app && window.app.$store;
+      return (
+        store &&
+        store.state.online.user &&
+        store.state.game.config &&
+        store.state.game.config.id === id
+      );
+    },
+    id,
+    { timeout: 30000 }
+  );
+  await page.waitForTimeout(1500);
+  await expectPanelPlies(page, PLIES);
+  expect(
+    await page.evaluate(() => {
+      const { getters, state } = window.app.$store;
+      return {
+        hasDocument: Boolean(
+          state.online.currentGame && state.online.currentGame.game
+        ),
+        isMirrored: getters["online/isMirrored"],
+        isPlayer: getters["online/isPlayer"],
+        openPlayer: getters["game/openPlayer"],
+      };
+    })
+  ).toEqual({
+    hasDocument: false,
+    isMirrored: true,
+    isPlayer: false,
+    openPlayer: 0,
+  });
+  await page.locator(".game-selector .q-field__prepend .q-btn").last().click();
+  await page.waitForTimeout(500);
+  await expect(
+    page.locator(".q-dialog", { hasText: "Join Game" })
+  ).toBeHidden();
+}
+
+test("a reopened takBot game offers no seat before its document arrives", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInRegistered(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  // Firestore can't be reached from now on
+  await page.route(`${FIRESTORE}/**`, (route) => route.abort());
+  await expectNoSeatWithoutDocument(page, id);
+});
+
+test("a takBot game whose document was deleted offers no seat", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await signInRegistered(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  await deleteTakbotGame(id);
+  await expectNoSeatWithoutDocument(page, id);
 });
 
 test("an undo in Discord removes the moves", async ({ page }) => {

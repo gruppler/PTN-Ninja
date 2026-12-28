@@ -467,6 +467,8 @@ const getRemoteConfig = (game, uid) => {
     player: uid ? players.indexOf(uid) + 1 : 0,
     isOpen: !!config.isOpen,
     reservedFor: config.reservedFor || null,
+    // Kept with the local game, to know it's mirrored without its document
+    ...(isMirrored(game) ? { source: game.source } : {}),
     hasEnded: !!(game.state && game.state.hasEnded),
   };
 };
@@ -834,9 +836,9 @@ const removeServerPlies = (dispatch, rootState, kept) => {
   }
 };
 
-// Append server plies ({ ply, comments }) to the synced main line, and make
-// their comments, if any, their notes. Notes are only set here, as a ply
-// arrives, so those the user adds later are kept. game/APPEND_PLIES commits
+// Append server plies ({ ply, comments }) to the synced main line, and add
+// their comments, if any, to their notes. That only happens here, as a ply
+// arrives. game/APPEND_PLIES commits
 // synchronously, so a ply that fails to apply throws here.
 const appendServerPlies = (dispatch, rootState, plies, syncedMainlineCount) => {
   dispatch(
@@ -853,7 +855,7 @@ const appendServerPlies = (dispatch, rootState, plies, syncedMainlineCount) => {
         notes[mainline[syncedMainlineCount + i].id] = comments;
       }
     });
-    dispatch("game/SET_SERVER_NOTES", notes, { root: true });
+    dispatch("game/ADD_SERVER_NOTES", notes, { root: true });
   }
 };
 

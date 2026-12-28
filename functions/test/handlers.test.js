@@ -673,3 +673,53 @@ test("concurrent answers to a request settle once", async () => {
 });
 
 //#endregion
+
+// A game mirrored from takBot has two empty seats, and only the bot writes it
+const seedMirroredGame = async () => {
+  const id = "1767225600000123";
+  const ref = adminDb().doc(`gamesPublic/${id}`);
+  await ref.set({
+    source: "takbot",
+    name: "",
+    config: { isPrivate: false, isOpen: false, players: [null, null] },
+    tags: { player1: "Ann", player2: "Ben", size: 3 },
+    state: {
+      tps: "x3/x3/x3 1 1",
+      plyIndex: 0,
+      hasEnded: false,
+      result: "",
+      drawOffer: null,
+    },
+    createdBy: null,
+    updatedBy: null,
+  });
+  await ref.collection("branches").doc("root").set({
+    parent: null,
+    name: "root",
+    uid: null,
+    plies: [],
+  });
+  return id;
+};
+
+for (const [name, handler, data] of [
+  ["joinGame", joinGameHandler, {}],
+  ["insertPly", insertPlyHandler, { ply: "a1", plyIndex: 0 }],
+  ["resign", resignHandler, {}],
+  ["makeRequest", makeRequestHandler, { type: "draw" }],
+  ["withdrawRequest", withdrawRequestHandler, {}],
+  ["acceptRequest", acceptRequestHandler, {}],
+  ["declineRequest", declineRequestHandler, {}],
+]) {
+  test(`${name} refuses a game mirrored from takBot`, async () => {
+    const id = await seedMirroredGame();
+    const before = await loadGame(id);
+    await assert.rejects(
+      handler({ id, isPrivate: false, ...data }, alice),
+      (e) =>
+        e instanceof GameError &&
+        ["failed-precondition", "permission-denied"].includes(e.code)
+    );
+    assert.deepEqual(await loadGame(id), before);
+  });
+}

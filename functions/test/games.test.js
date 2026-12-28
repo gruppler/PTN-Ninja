@@ -376,6 +376,29 @@ test("checkJoin", async () => {
   );
 });
 
+test("checkJoin refuses a game mirrored from takBot, whatever its seats", async () => {
+  const bob = context("bobUid", { name: "Bob" });
+  for (const isOpen of [false, true]) {
+    await assert.rejects(
+      () =>
+        checkJoin(
+          {
+            source: "takbot",
+            config: { isPrivate: false, isOpen, players: [null, null] },
+            state: { hasEnded: false },
+          },
+          bob,
+          undefined,
+          deps
+        ),
+      (e) =>
+        e instanceof GameError &&
+        e.code === "failed-precondition" &&
+        /Discord/.test(e.message)
+    );
+  }
+});
+
 test("a registered player's name must be the one their account registered", async () => {
   const open = {
     config: { isPrivate: false, isOpen: true, players: ["aliceUid", null] },

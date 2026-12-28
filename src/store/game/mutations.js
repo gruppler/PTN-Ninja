@@ -1620,8 +1620,8 @@ export const SET_NOTES = (state, { plyID, messages }) => {
   Vue.prototype.$game.setNotes(plyID, messages);
 };
 
-export const SET_SERVER_NOTES = (state, notes) => {
-  Vue.prototype.$game.setServerNotes(notes);
+export const ADD_SERVER_NOTES = (state, notes) => {
+  Vue.prototype.$game.addServerNotes(notes);
 };
 
 export const REMOVE_NOTE = (state, { plyID, index }) => {
