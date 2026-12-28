@@ -116,7 +116,7 @@
                 v-ripple
               >
                 <q-item-section side>
-                  <q-icon name="check" />
+                  <q-icon name="apply" />
                 </q-item-section>
                 <q-item-section>{{ $t("Accept") }}</q-item-section>
               </q-item>
@@ -170,7 +170,7 @@
                 v-ripple
               >
                 <q-item-section side>
-                  <q-icon name="check" />
+                  <q-icon name="apply" />
                 </q-item-section>
                 <q-item-section>{{ $t("Accept") }}</q-item-section>
               </q-item>
