@@ -103,6 +103,7 @@ export const HOTKEYS = {
     showToolbarAnalysis: ["shift", "a"],
     showAllBranches: ["shift", "b"],
     axisLabels: ["x"],
+    axisLabelsSmall: ["shift", "x"],
     board3D: ["d"],
     showRoads: ["r"],
     stackCounts: ["s"],
