@@ -56,11 +56,14 @@ service cloud.firestore {
     }
 
     // One name per account: a registered user claims the name their ID
-    // token carries (their display name), lower-cased
+    // token carries (their display name), lower-cased. An account with Discord
+    // gets its name from the claimName function instead, which can check that
+    // it holds no other.
     match /names/{name} {
       allow get: if isSignedIn();
       allow create: if isUser(incomingData().uid) &&
         request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+        request.auth.token.get('discordId', null) == null &&
         name == request.auth.token.get('name', '').lower() &&
         incomingData().keys().hasOnly(['uid']);
       allow update, delete: if false;

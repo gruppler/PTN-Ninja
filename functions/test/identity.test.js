@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const admin = require("firebase-admin");
 const { adminDb, context, clearFirestore } = require("./helpers");
 const { DiscordError } = require("../lib/discord");
+const { deleteUserData } = require("../lib/handlers");
 const {
   PROFILE_COLLECTIONS,
   isValidName,
@@ -26,6 +27,17 @@ const other = { id: "222", username: "other", displayName: "O", avatar: null };
 
 const guest = (uid) => context(uid, { anonymous: true });
 const registered = (uid) => context(uid, { name: uid });
+// The token of an account that signed in with Discord
+const discordUser = (uid, person) => ({
+  auth: {
+    uid,
+    token: {
+      discordId: person.id,
+      discordName: person.username,
+      firebase: { sign_in_provider: "custom" },
+    },
+  },
+});
 
 // Handler dependencies with a Discord that answers `person`, or throws it
 const deps = (person, overrides = {}) => ({
@@ -411,6 +423,54 @@ test("one account racing to connect two Discord ids gets one", async () => {
   assert.equal((await claimsOf("a")).discordId, ids[0]);
 });
 
+test("two Discord ids racing for one username: one gets the name", async () => {
+  await makeGuest("g1");
+  await makeGuest("g2");
+  const uids = ["g1", "g2"];
+  const results = await Promise.all([
+    signIn(ann, guest("g1")),
+    signIn({ ...other, username: ann.username }, guest("g2")),
+  ]);
+  assert.deepEqual(
+    results.map(({ token }) => tokenUid(token)),
+    uids
+  );
+  const won = results.findIndex(({ name }) => name === "ann_d");
+  assert.notEqual(won, -1);
+  assert.equal(results[1 - won].name, null);
+  assert.deepEqual(await docs("names"), { ann_d: { uid: uids[won] } });
+  assert.equal((await auth.getUser(uids[won])).displayName, "ann_d");
+  assert.equal((await auth.getUser(uids[1 - won])).displayName, undefined);
+  assert.equal(Object.keys(await docs("discordLinks")).length, 2);
+});
+
+test("a display name with no names document behind it is not a name", async () => {
+  // Registered with an email, but lost the name to someone else
+  await makeRegistered("a", "Al");
+  await link("a", ann);
+  await db.doc("names/al").set({ uid: "b" });
+  await makeGuest("g1");
+  const { name, token } = await signIn(ann, guest("g1"));
+  assert.equal(tokenUid(token), "a");
+  assert.equal(name, null);
+  assert.deepEqual(await docs("names"), { al: { uid: "b" } });
+});
+
+test("a Discord account is a registered caller", async () => {
+  await makeGuest("b");
+  await link("b", ann, "Ann");
+  const caller = discordUser("b", ann);
+  assert.deepEqual(await signIn(ann, caller), {
+    result: "connected",
+    discordName: "ann_d",
+  });
+  await refuses(
+    () => signIn(other, caller),
+    "failed-precondition",
+    "Discord already connected"
+  );
+});
+
 test("a link to a deleted account is replaced", async () => {
   for (const [uid, make, caller] of [
     ["g1", makeGuest, guest],
@@ -508,6 +568,23 @@ test("signing in again finishes what a failure of Auth left undone", async () =>
   });
 });
 
+test("signing in works once a token can be signed", async () => {
+  await makeGuest("g1");
+  await assert.rejects(
+    signIn(ann, guest("g1"), {
+      auth: authWith({
+        createCustomToken: () => Promise.reject(new Error("Can't sign")),
+      }),
+    })
+  );
+  const { result, name, token } = await signIn(ann, guest("g1"));
+  assert.equal(result, "signedIn");
+  assert.equal(name, "ann_d");
+  assert.equal(tokenUid(token), "g1");
+  assert.deepEqual(await docs("names"), { ann_d: { uid: "g1" } });
+  assert.equal((await docs("discordLinks"))["111"].uid, "g1");
+});
+
 //#region discordDisconnect
 
 const disconnect = (caller, overrides) =>
@@ -535,6 +612,21 @@ test("an account with no password can't disconnect", async () => {
     "failed-precondition",
     "Add a password first"
   );
+});
+
+test("a Discord account can disconnect once it has a password", async () => {
+  await makeGuest("b");
+  await link("b", ann, "Ann");
+  const caller = discordUser("b", ann);
+  await refuses(
+    () => disconnect(caller),
+    "failed-precondition",
+    "Add a password first"
+  );
+  await auth.updateUser("b", { email: "b@example.com", password: "secret123" });
+  assert.deepEqual(await disconnect(caller), {});
+  assert.deepEqual(await docs("discordLinks"), {});
+  assert.deepEqual(await claimsOf("b"), {});
 });
 
 test("disconnecting needs a caller with a Discord id", async () => {
@@ -603,6 +695,48 @@ test("a nameless Discord account claims a name", async () => {
     "failed-precondition",
     "Name already set"
   );
+});
+
+test("a Discord account that wrote its own display name can still claim a name", async () => {
+  await makeGuest("g1", { displayName: "Champion" });
+  await link("g1", ann);
+  const caller = discordUser("g1", ann);
+  assert.deepEqual(await claimName("Ann", caller), { name: "Ann" });
+  assert.deepEqual(await docs("names"), { ann: { uid: "g1" } });
+  assert.equal((await auth.getUser("g1")).displayName, "Ann");
+});
+
+test("an email account that lost its name to another can claim one", async () => {
+  await makeRegistered("a", "Alex");
+  await db.doc("names/alex").set({ uid: "b" });
+  await refuses(
+    () => claimName("Alex", registered("a")),
+    "already-exists",
+    "Player exists"
+  );
+  assert.deepEqual(await claimName("Alan", registered("a")), { name: "Alan" });
+  assert.deepEqual(await docs("names"), {
+    alex: { uid: "b" },
+    alan: { uid: "a" },
+  });
+  assert.equal((await auth.getUser("a")).displayName, "Alan");
+});
+
+test("an account that owns a name can't claim another", async () => {
+  await makeRegistered("a", "Alex");
+  await db.doc("names/alex").set({ uid: "a" });
+  await makeGuest("g1");
+  await link("g1", ann, "Ann");
+  const error = ["failed-precondition", "Name already set"];
+  for (const name of ["Alan", "Alex "]) {
+    await refuses(() => claimName(name, registered("a")), ...error);
+  }
+  for (const name of ["Bea", "ANN"]) {
+    await refuses(() => claimName(name, discordUser("g1", ann)), ...error);
+  }
+  // Nor by changing its display name first
+  await auth.updateUser("g1", { displayName: "Champion" });
+  await refuses(() => claimName("Champion", discordUser("g1", ann)), ...error);
 });
 
 test("claimName refuses taken and invalid names, guests, and the signed out", async () => {
@@ -685,6 +819,16 @@ test("claiming the same name again finishes what a failure of Auth left undone",
 });
 
 //#region Cleanup
+
+test("the cleanup spares a linked account whose claims were never set", async () => {
+  await db.doc("discordLinks/111").set({ uid: "g1" });
+  await db.doc("names/ann").set({ uid: "g1" });
+  assert.equal(await deleteUserData("g1"), false);
+  assert.deepEqual(await docs("names"), { ann: { uid: "g1" } });
+  await db.doc("discordLinks/111").delete();
+  assert.equal(await deleteUserData("g1"), true);
+  assert.deepEqual(await docs("names"), {});
+});
 
 test("the cleanup leaves Discord accounts alone", () => {
   const { isInactive } = require("../index");

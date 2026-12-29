@@ -303,9 +303,18 @@ async function acceptRequestHandler({ id, isPrivate } = {}, context) {
 
 //#endregion
 
-// Delete a user's Firestore data if they have no games.
-// Returns true if the user has no games (data removed), false otherwise.
+// Delete a user's Firestore data if they have no games and no Discord account.
+// Returns true if the data was removed, false if the account must be kept.
 async function deleteUserData(uid) {
+  // Checked here as well as by the claim, which may have failed to be set
+  const links = await db
+    .collection("discordLinks")
+    .where("uid", "==", uid)
+    .limit(1)
+    .get();
+  if (!links.empty) {
+    return false;
+  }
   for (const collection of ["gamesPublic", "gamesPrivate"]) {
     const games = await db
       .collection(collection)

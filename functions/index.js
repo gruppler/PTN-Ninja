@@ -274,16 +274,16 @@ exports.accountcleanup = functions.pubsub
   });
 
 async function deleteInactiveUser(user) {
-  let hasNoGames;
+  let isUnused;
   try {
-    // Removes the user's reserved name if they have no games
-    hasNoGames = await deleteUserData(user.uid);
+    // Removes the user's reserved name if they have no games and no Discord
+    isUnused = await deleteUserData(user.uid);
   } catch (error) {
-    return console.error(`Checking games for user ${user.uid} failed:`, error);
+    return console.error(`Checking data for user ${user.uid} failed:`, error);
   }
 
-  if (hasNoGames) {
-    // Delete the inactive user if they have zero games
+  if (isUnused) {
+    // Delete the inactive user if they have zero games and no Discord
     try {
       await auth.deleteUser(user.uid);
       console.log(

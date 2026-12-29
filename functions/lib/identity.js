@@ -135,7 +135,7 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
         linkedAt: new Date(),
       });
       // An account that registered since this guest token was issued may have a
-      // name already
+      // name already, or be about to claim its display name
       const hasName =
         !callerNames.empty ||
         (caller.providerData.length > 0 && !!caller.displayName);
@@ -152,22 +152,20 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
   });
 
 // The player name of an account, or null if it has none. Anyone can write their
-// own display name, so for an account with only Discord it must be the name the
-// account holds in `names`, and is put right if it isn't. `spelling` is how
+// own display name, so it is a name only if the account holds it in `names`. A
+// display name that differs from the name held is put right; `spelling` is how
 // that name is written, if it's the one held.
 const settleName = async ({ auth, db }, uid, spelling) => {
   // Read before `names`: a name is claimed there first
   const { displayName, providerData } = await auth.getUser(uid);
   const held = (await namesOf(db, uid).get()).docs.map(({ id }) => id);
-  if (
-    displayName &&
-    (providerData.length || held.includes(nameKey(displayName)))
-  ) {
+  if (displayName && held.includes(nameKey(displayName))) {
     return displayName;
   }
   const [key] = held;
   const name = key && nameKey(spelling) === key ? spelling.trim() : key || null;
-  if (name || displayName) {
+  // An account with an email may be registering, its name about to be claimed
+  if (name || (displayName && !providerData.length)) {
     await auth.updateUser(uid, { displayName: name });
   }
   return name;
@@ -237,8 +235,9 @@ const discordDisconnectHandler = async (data, context, deps) => {
   return {};
 };
 
-// Name an account that has none, as after a Discord sign-in whose username
-// couldn't be its name
+// Name an account that holds none in `names`, whatever its display name: after
+// a Discord sign-in whose username couldn't be its name, or a registration that
+// lost its name to another
 const claimNameHandler = async (data, context, { auth, db }) => {
   const uid = requireUid(context);
   if (!isRegistered(context)) {
@@ -246,9 +245,6 @@ const claimNameHandler = async (data, context, { auth, db }) => {
   }
   const account =
     (await getAccount(auth, uid)) || fail("unauthenticated", "Not signed in");
-  if (account.displayName) {
-    fail("failed-precondition", "Name already set");
-  }
   const { name } = data || {};
   if (!isValidName(name)) {
     fail("invalid-argument", "Invalid name");
@@ -260,11 +256,14 @@ const claimNameHandler = async (data, context, { auth, db }) => {
       transaction.get(nameRef),
       transaction.get(namesOf(db, uid)),
     ]);
-    if (nameDoc.exists && nameDoc.data().uid === uid) {
-      // Claimed before, but the display name was never set
-      return;
-    }
     if (!held.empty) {
+      const isUnfinished =
+        held.docs.some(({ id }) => id === nameRef.id) &&
+        nameKey(account.displayName || "") !== nameRef.id;
+      if (isUnfinished) {
+        // Claimed before, but the display name was never set
+        return;
+      }
       fail("failed-precondition", "Name already set");
     }
     if (nameDoc.exists) {

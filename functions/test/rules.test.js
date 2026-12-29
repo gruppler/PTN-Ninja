@@ -296,6 +296,23 @@ test("names: a user can only claim the name their account carries", async () => 
   );
 });
 
+test("names: an account with Discord gets its name from the server", async () => {
+  const claim = (uid, name, token) =>
+    env
+      .authenticatedContext(uid, { name, ...token })
+      .firestore()
+      .doc(`names/${name.toLowerCase()}`)
+      .set({ uid });
+  const discord = { discordId: "111", discordName: "carol" };
+  for (const provider of ["custom", "password"]) {
+    const firebase = { sign_in_provider: provider };
+    await assertFails(claim("carol", "Carol", { ...discord, firebase }));
+  }
+  await assertSucceeds(
+    claim("carol", "Carol", { firebase: { sign_in_provider: "password" } })
+  );
+});
+
 test("discordLinks: closed to every client", async () => {
   await seed((db) => db.doc("discordLinks/x").set({ uid: "alice" }));
   for (const db of [as("alice"), registeredAs("alice", "Alice"), noAuth()]) {
