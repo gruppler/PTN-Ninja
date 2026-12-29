@@ -208,9 +208,6 @@
             </div>
           </q-tab>
         </q-tabs>
-        <div v-if="!hasAnalysis" class="bg-ui text-center q-px-sm q-pt-sm">
-          {{ $t("hint.gameLocked") }}
-        </div>
         <div
           class="row items-center justify-between bg-ui q-px-sm"
           style="height: 34px"

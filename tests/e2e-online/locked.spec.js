@@ -308,11 +308,11 @@ async function closeBoardMenu(page) {
   await expect(page.locator(".board-menu")).toHaveCount(0);
 }
 
-/** Nothing about analysis is there, but the line that says why */
+/** Nothing about analysis is there, nor a line about it */
 async function expectNoAnalysis(page) {
   await dispatch(page, "game/LAST");
   await expectAnalysisShown(page, false);
-  await expect(page.locator("#right-drawer").getByText(HINT)).toBeVisible();
+  await expect(page.locator("#right-drawer").getByText(HINT)).toHaveCount(0);
   // (asking an engine selects it)
   const botID = await page.evaluate(
     () => window.app.$store.state.analysis.botID
@@ -450,7 +450,7 @@ test.describe("a locked game", () => {
     expect(await getter(page, "online/isLocked")).toBe(true);
   });
 
-  test("isn't analyzed, and says why", async ({ page }) => {
+  test("isn't analyzed", async ({ page }) => {
     const queries = [];
     page.on("request", (request) => {
       if (/opening|explorer|tak-?db/i.test(request.url())) {
@@ -466,7 +466,7 @@ test.describe("a locked game", () => {
     expect(queries).toEqual([]);
 
     const panel = page.locator("#right-drawer");
-    await expect(panel.getByText(HINT)).toBeVisible();
+    await expect(panel.getByText(HINT)).toHaveCount(0);
     for (const name of ["openings", "engines"]) {
       await expect(panel.locator(`.q-tab[data-test="${name}"]`)).toHaveCount(0);
     }
