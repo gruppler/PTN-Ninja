@@ -39,14 +39,16 @@
             />
           </template>
         </q-input>
-        <q-btn
-          v-else
-          @click="connectDiscord"
-          :label="$t('Connect Discord')"
-          icon="discord"
-          color="primary"
-          class="full-width text-textDark"
-        />
+        <!-- Wrapped: a full-width child of a gutter overflows it -->
+        <div v-else>
+          <q-btn
+            @click="connectDiscord"
+            :label="$t('Connect Discord')"
+            icon="discord"
+            color="primary"
+            class="full-width text-textDark"
+          />
+        </div>
 
         <div v-if="!hasPassword" class="text-subtitle1">
           {{ $t("Add an email and password") }}
