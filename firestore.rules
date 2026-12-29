@@ -117,6 +117,42 @@ service cloud.firestore {
       allow read: if isSignedIn();
     }
 
+    // Requests asking takBot to act for a Discord-connected account. takBot
+    // answers by updating them with the Admin SDK.
+    function canCreateRequest() {
+      let fields = ['type', 'uid', 'discordId', 'gameId', 'payload',
+        'createdAt', 'status'];
+      let data = incomingData();
+      return isUser(data.uid) &&
+        data.keys().hasAll(fields) &&
+        data.keys().hasOnly(fields) &&
+        data.discordId != null &&
+        data.discordId == request.auth.token.get('discordId', null) &&
+        data.type in ['move', 'undo', 'draw', 'resign', 'rematch', 'newGame'] &&
+        data.status == 'pending' &&
+        data.createdAt == request.time &&
+        data.payload is map &&
+        (data.gameId == null || data.gameId is string);
+    }
+
+    // Deleting a request cancels it, which is only possible before takBot
+    // takes it up
+    function canCancelRequest() {
+      return isUser(existingData().uid) && existingData().status == 'pending';
+    }
+
+    match /requests/{id} {
+      allow get: if isUser(existingData().uid);
+      allow create: if canCreateRequest();
+      allow delete: if canCancelRequest();
+    }
+
+    match /staging_requests/{id} {
+      allow get: if isUser(existingData().uid);
+      allow create: if canCreateRequest();
+      allow delete: if canCancelRequest();
+    }
+
     match /users/{uid}/{document=**} {
       allow read, write: if isUser(uid);
     }

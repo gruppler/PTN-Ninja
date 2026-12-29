@@ -1,5 +1,7 @@
 const { test, before, after, beforeEach } = require("node:test");
 const { assertFails, assertSucceeds } = require("@firebase/rules-unit-testing");
+const firebase = require("firebase/compat/app");
+require("firebase/compat/firestore");
 const { rulesEnv } = require("./helpers");
 
 let env;
@@ -429,5 +431,129 @@ test("mirrored games: signed-in users can list those of a Discord id", async () 
     await assertSucceeds(query(as("zed")).get());
     await assertSucceeds(query(registeredAs("carol", "Carol")).get());
     await assertFails(query(noAuth()).get());
+  }
+});
+
+// Requests asking takBot to act in a game, and its staging copy of them
+const requestTables = ["requests", "staging_requests"];
+
+const connected = (uid, discordId, provider = "custom") =>
+  env
+    .authenticatedContext(uid, {
+      name: uid,
+      discordId,
+      discordName: uid,
+      firebase: { sign_in_provider: provider },
+    })
+    .firestore();
+
+function request(overrides = {}) {
+  return {
+    type: "move",
+    uid: "carol",
+    discordId: "111",
+    gameId: "g1",
+    payload: { ptn: "a1" },
+    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    status: "pending",
+    ...overrides,
+  };
+}
+
+test("requests: a Discord-connected account can create one", async () => {
+  for (const table of requestTables) {
+    for (const provider of ["custom", "password"]) {
+      const db = connected("carol", "111", provider);
+      await assertSucceeds(db.collection(table).add(request()));
+    }
+    const db = connected("carol", "111");
+    for (const type of ["undo", "draw", "resign", "rematch", "newGame"]) {
+      await assertSucceeds(db.collection(table).add(request({ type })));
+    }
+    await assertSucceeds(
+      db.collection(table).add(request({ gameId: null, payload: {} }))
+    );
+  }
+});
+
+test("requests: only for the caller's own uid and Discord id", async () => {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    await assertFails(db.collection(table).add(request({ uid: "dave" })));
+    await assertFails(db.collection(table).add(request({ discordId: "222" })));
+    for (const other of [
+      as("carol"),
+      registeredAs("carol", "Carol"),
+      noAuth(),
+    ]) {
+      await assertFails(other.collection(table).add(request()));
+      await assertFails(
+        other.collection(table).add(request({ discordId: null }))
+      );
+    }
+  }
+});
+
+test("requests: refused when malformed", async () => {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    for (const overrides of [
+      { type: "chat" },
+      { status: "done" },
+      { extra: true },
+      { createdAt: new Date() },
+      { payload: "a1" },
+      { gameId: 1 },
+    ]) {
+      await assertFails(db.collection(table).add(request(overrides)));
+    }
+    for (const key of Object.keys(request())) {
+      const data = request();
+      delete data[key];
+      await assertFails(db.collection(table).add(data));
+    }
+  }
+});
+
+test("requests: the owner can get one, and cancel it while pending", async () => {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    const doc = db.doc(`${table}/r`);
+    await assertSucceeds(doc.set(request()));
+    await assertSucceeds(doc.get());
+    for (const other of [connected("dave", "222"), as("dave"), noAuth()]) {
+      await assertFails(other.doc(`${table}/r`).get());
+      await assertFails(other.doc(`${table}/r`).delete());
+    }
+    await assertSucceeds(doc.delete());
+  }
+});
+
+test("requests: no client update, and no delete once taken up", async () => {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    const doc = db.doc(`${table}/r`);
+    await assertSucceeds(doc.set(request()));
+    await assertFails(doc.update({ payload: { ptn: "b2" } }));
+    await assertFails(doc.update({ status: "done" }));
+    await assertFails(doc.set(request({ type: "resign" })));
+    for (const status of ["handling", "done", "rejected"]) {
+      await seed((admin) =>
+        admin.doc(`${table}/r`).set(request({ status, createdAt: new Date() }))
+      );
+      await assertSucceeds(doc.get());
+      await assertFails(doc.delete());
+      await assertFails(doc.update({ status: "pending" }));
+    }
+  }
+});
+
+test("requests: nobody can list them", async () => {
+  for (const table of requestTables) {
+    await seed((db) => db.doc(`${table}/r`).set({ uid: "carol" }));
+    const db = connected("carol", "111");
+    await assertFails(db.collection(table).get());
+    await assertFails(db.collection(table).where("uid", "==", "carol").get());
+    await assertFails(noAuth().collection(table).get());
   }
 });
