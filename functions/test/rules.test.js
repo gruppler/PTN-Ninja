@@ -296,6 +296,37 @@ test("names: a user can only claim the name their account carries", async () => 
   );
 });
 
+test("discordLinks: closed to every client", async () => {
+  await seed((db) => db.doc("discordLinks/x").set({ uid: "alice" }));
+  for (const db of [as("alice"), registeredAs("alice", "Alice"), noAuth()]) {
+    await assertFails(db.doc("discordLinks/x").get());
+    await assertFails(db.collection("discordLinks").get());
+    await assertFails(
+      db.collection("discordLinks").where("uid", "==", "alice").get()
+    );
+    await assertFails(db.doc("discordLinks/new").set({ uid: "alice" }));
+    await assertFails(db.doc("discordLinks/x").update({ uid: "bob" }));
+    await assertFails(db.doc("discordLinks/x").delete());
+  }
+});
+
+test("profiles: signed-in users can get and list; nobody can write", async () => {
+  for (const table of ["profiles", "staging_profiles"]) {
+    await seed((db) => db.doc(`${table}/x`).set({ name: "X" }));
+    for (const db of [as("zed"), registeredAs("alice", "Alice")]) {
+      await assertSucceeds(db.doc(`${table}/x`).get());
+      await assertSucceeds(db.collection(table).get());
+    }
+    await assertFails(noAuth().doc(`${table}/x`).get());
+    await assertFails(noAuth().collection(table).get());
+    for (const db of [as("zed"), registeredAs("alice", "Alice"), noAuth()]) {
+      await assertFails(db.doc(`${table}/new`).set({ name: "N" }));
+      await assertFails(db.doc(`${table}/x`).update({ name: "N" }));
+      await assertFails(db.doc(`${table}/x`).delete());
+    }
+  }
+});
+
 // Games the takBot mirrors in through the Admin SDK
 const mirrorTables = ["gamesPublic", "staging_gamesPublic"];
 

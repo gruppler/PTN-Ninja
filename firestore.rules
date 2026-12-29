@@ -104,6 +104,16 @@ service cloud.firestore {
       }
     }
 
+    // Discord players' public profiles, and the takBot mirror's staging copy of
+    // them. Written by takBot and Cloud Functions.
+    match /profiles/{id} {
+      allow read: if isSignedIn();
+    }
+
+    match /staging_profiles/{id} {
+      allow read: if isSignedIn();
+    }
+
     match /users/{uid}/{document=**} {
       allow read, write: if isUser(uid);
     }

@@ -28,6 +28,12 @@ const {
   declineRequestHandler,
   deleteUserData,
 } = require("./lib/handlers");
+const { identify } = require("./lib/discord");
+const {
+  discordAuthHandler,
+  discordDisconnectHandler,
+  claimNameHandler,
+} = require("./lib/identity");
 
 //#region URLs
 
@@ -188,6 +194,35 @@ exports.declineRequest = functions.https.onCall(wrap(declineRequestHandler));
 
 //#region Users
 
+const identityDeps = {
+  auth,
+  db,
+  identify: (request) =>
+    identify({
+      ...request,
+      clientId: process.env.DISCORD_CLIENT_ID,
+      clientSecret: process.env.DISCORD_CLIENT_SECRET,
+      fetch,
+    }),
+};
+
+// Sign in with Discord, or connect Discord to the caller's account
+exports.discordAuth = functions
+  .runWith({ secrets: ["DISCORD_CLIENT_SECRET"] })
+  .https.onCall((data, context) =>
+    discordAuthHandler(data, context, identityDeps)
+  );
+
+// Disconnect Discord from the caller's account
+exports.discordDisconnect = functions.https.onCall((data, context) =>
+  discordDisconnectHandler(data, context, identityDeps)
+);
+
+// Give the caller's account a player name if it has none
+exports.claimName = functions.https.onCall((data, context) =>
+  claimNameHandler(data, context, identityDeps)
+);
+
 // Helper function to delete all subcollections of a game document
 async function deleteGameSubcollections(snap, gameId) {
   console.log(`Deleting subcollections for game: ${gameId}`);
@@ -266,15 +301,23 @@ async function deleteInactiveUser(user) {
   return true;
 }
 
+// Whether the cleanup may delete an account that hasn't been used since `limit`
+// (ms). Discord accounts have no verified email, and hold no seat in the
+// Discord games they play, so nothing else would show they are in use.
+function isInactive(user, limit) {
+  return (
+    !user.emailVerified &&
+    !(user.customClaims && user.customClaims.discordId) &&
+    Date.parse(user.metadata.lastRefreshTime) < limit
+  );
+}
+exports.isInactive = isInactive;
+
 async function getInactiveUsers(users = [], nextPageToken) {
   const LIMIT = Date.now() - 21 * 864e5;
   const result = await auth.listUsers(1000, nextPageToken);
   // Find users that have not signed in in the last 3 weeks
-  const inactiveUsers = result.users.filter((user) => {
-    return (
-      !user.emailVerified && Date.parse(user.metadata.lastRefreshTime) < LIMIT
-    );
-  });
+  const inactiveUsers = result.users.filter((user) => isInactive(user, LIMIT));
 
   // Concat with list of previously found inactive users if there was more than 1000 users
   users = users.concat(inactiveUsers);

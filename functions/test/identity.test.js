@@ -1,0 +1,708 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const admin = require("firebase-admin");
+const { adminDb, context, clearFirestore } = require("./helpers");
+const { DiscordError } = require("../lib/discord");
+const {
+  PROFILE_COLLECTIONS,
+  isValidName,
+  discordAuthHandler,
+  discordDisconnectHandler,
+  claimNameHandler,
+} = require("../lib/identity");
+
+const db = adminDb();
+const auth = admin.auth();
+
+const REDIRECT = "https://ptn.ninja/auth/discord";
+const input = { code: "code", redirectUri: REDIRECT };
+const ann = {
+  id: "111",
+  username: "ann_d",
+  displayName: "Ann D",
+  avatar: "hash1",
+};
+const other = { id: "222", username: "other", displayName: "O", avatar: null };
+
+const guest = (uid) => context(uid, { anonymous: true });
+const registered = (uid) => context(uid, { name: uid });
+
+// Handler dependencies with a Discord that answers `person`, or throws it
+const deps = (person, overrides = {}) => ({
+  auth,
+  db,
+  identify: async () => {
+    if (person instanceof Error) {
+      throw person;
+    }
+    return person;
+  },
+  ...overrides,
+});
+
+// The real Auth with some methods replaced
+const authWith = (methods) =>
+  new Proxy(auth, {
+    get(target, key) {
+      if (key in methods) {
+        return methods[key];
+      }
+      const value = target[key];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+const signIn = (person, caller, overrides) =>
+  discordAuthHandler(input, caller, deps(person, overrides));
+
+const makeGuest = (uid, props = {}) => auth.createUser({ uid, ...props });
+const makeRegistered = (uid, displayName) =>
+  auth.createUser({
+    uid,
+    email: `${uid}@example.com`,
+    password: "secret123",
+    displayName,
+  });
+
+// An account already tied to a Discord person
+const link = async (uid, person, name) => {
+  await db.doc(`discordLinks/${person.id}`).set({
+    uid,
+    username: person.username,
+    displayName: person.displayName,
+    avatar: person.avatar,
+    linkedAt: new Date(0),
+  });
+  await auth.setCustomUserClaims(uid, {
+    discordId: person.id,
+    discordName: person.username,
+  });
+  if (name) {
+    await db.doc(`names/${name.toLowerCase()}`).set({ uid });
+    await auth.updateUser(uid, { displayName: name });
+  }
+};
+
+const docs = async (collection) =>
+  Object.fromEntries(
+    (await db.collection(collection).get()).docs.map((doc) => [
+      doc.id,
+      doc.data(),
+    ])
+  );
+
+// Everything these handlers may change
+const world = async () => {
+  const state = {};
+  for (const name of ["discordLinks", "names", ...PROFILE_COLLECTIONS]) {
+    state[name] = await docs(name);
+  }
+  state.users = Object.fromEntries(
+    (await auth.listUsers()).users
+      .sort((a, b) => a.uid.localeCompare(b.uid))
+      .map((user) => [
+        user.uid,
+        { name: user.displayName, claims: user.customClaims || {} },
+      ])
+  );
+  return state;
+};
+
+const fails = (promise, code, message) =>
+  assert.rejects(promise, (error) => {
+    assert.equal(error.message, message);
+    assert.equal(error.code, code);
+    assert.equal(error.constructor.name, "HttpsError");
+    return true;
+  });
+
+// Refused with this error, and nothing changed
+const refuses = async (act, code, message) => {
+  const before = await world();
+  await fails(act(), code, message);
+  assert.deepEqual(await world(), before);
+};
+
+const tokenUid = (token) =>
+  JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).uid;
+
+const claimsOf = async (uid) => (await auth.getUser(uid)).customClaims || {};
+
+const assertProfiles = async (person, connected = true) => {
+  for (const collection of PROFILE_COLLECTIONS) {
+    const profile = (await db.doc(`${collection}/${person.id}`).get()).data();
+    assert.ok(profile.updatedAt.toDate() instanceof Date);
+    delete profile.updatedAt;
+    assert.deepEqual(profile, {
+      name: person.displayName,
+      avatar: person.avatar
+        ? `https://cdn.discordapp.com/avatars/${person.id}/${person.avatar}.png?size=128`
+        : null,
+      connected,
+    });
+  }
+};
+
+const muted = async (fn) => {
+  const { error } = console;
+  const lines = [];
+  console.error = (...args) => lines.push(args);
+  try {
+    await fn();
+  } finally {
+    console.error = error;
+  }
+  return lines;
+};
+
+test.beforeEach(async () => {
+  await clearFirestore();
+  const { users } = await auth.listUsers();
+  await auth.deleteUsers(users.map(({ uid }) => uid));
+});
+
+test("isValidName", () => {
+  for (const name of ["Ann", " Ann ", "a.b", "__a", "Ünï"]) {
+    assert.equal(isValidName(name), true, name);
+  }
+  // The last ones can't be the id of a names document
+  for (const name of [
+    "ab",
+    " a ",
+    'a"b',
+    "a{b",
+    "a}b",
+    undefined,
+    3,
+    {},
+    "a/b",
+    "a/b/c",
+    "__ann__",
+    "a".repeat(101),
+  ]) {
+    assert.equal(isValidName(name), false, String(name));
+  }
+});
+
+//#region discordAuth
+
+test("a guest with a new Discord id becomes its account, named after it", async () => {
+  await makeGuest("g1");
+  const result = await signIn(ann, guest("g1"));
+  assert.equal(result.result, "signedIn");
+  assert.equal(result.name, "ann_d");
+  assert.equal(tokenUid(result.token), "g1");
+  const state = await world();
+  const { linkedAt, ...saved } = state.discordLinks["111"];
+  assert.ok(linkedAt.toDate() instanceof Date);
+  assert.deepEqual(saved, {
+    uid: "g1",
+    username: "ann_d",
+    displayName: "Ann D",
+    avatar: "hash1",
+  });
+  assert.deepEqual(Object.keys(state.discordLinks), ["111"]);
+  assert.deepEqual(state.names, { ann_d: { uid: "g1" } });
+  assert.deepEqual(state.users, {
+    g1: { name: "ann_d", claims: { discordId: "111", discordName: "ann_d" } },
+  });
+  await assertProfiles(ann);
+});
+
+test("a guest with a known Discord id switches to its account", async () => {
+  await makeGuest("b");
+  await link("b", ann, "Ann");
+  await makeGuest("g1");
+  const renamed = { ...ann, username: "ann_new", avatar: null };
+  const result = await signIn(renamed, guest("g1"));
+  assert.equal(result.result, "signedIn");
+  assert.equal(result.name, "Ann");
+  assert.equal(tokenUid(result.token), "b");
+  const state = await world();
+  const { linkedAt, ...saved } = state.discordLinks["111"];
+  assert.equal(linkedAt.toMillis(), 0);
+  assert.deepEqual(saved, {
+    uid: "b",
+    username: "ann_new",
+    displayName: "Ann D",
+    avatar: null,
+  });
+  assert.deepEqual(state.names, { ann: { uid: "b" } });
+  assert.deepEqual(state.users, {
+    b: { name: "Ann", claims: { discordId: "111", discordName: "ann_new" } },
+    g1: { name: undefined, claims: {} },
+  });
+  await assertProfiles(renamed);
+});
+
+test("a known account with no name is reported as nameless", async () => {
+  await makeGuest("b");
+  await link("b", ann);
+  await makeGuest("g1");
+  const { name, token } = await signIn(ann, guest("g1"));
+  assert.equal(name, null);
+  assert.equal(tokenUid(token), "b");
+  assert.deepEqual(await docs("names"), {});
+});
+
+test("a registered account connects a new Discord id", async () => {
+  await makeRegistered("a", "Al");
+  await db.doc("names/al").set({ uid: "a" });
+  assert.deepEqual(await signIn(ann, registered("a")), {
+    result: "connected",
+    discordName: "ann_d",
+  });
+  const state = await world();
+  assert.equal(state.discordLinks["111"].uid, "a");
+  assert.deepEqual(state.names, { al: { uid: "a" } });
+  assert.deepEqual(state.users, {
+    a: { name: "Al", claims: { discordId: "111", discordName: "ann_d" } },
+  });
+  await assertProfiles(ann);
+});
+
+test("a registered account can't connect another account's Discord id", async () => {
+  await makeRegistered("a", "Al");
+  await makeGuest("b");
+  await link("b", ann, "Ann");
+  await refuses(
+    () => signIn({ ...ann, username: "changed" }, registered("a")),
+    "failed-precondition",
+    "Discord linked elsewhere"
+  );
+});
+
+test("connecting the same Discord id again refreshes it", async () => {
+  await makeRegistered("a", "Al");
+  await link("a", ann);
+  const renamed = { ...ann, username: "ann_new", displayName: "New" };
+  assert.deepEqual(await signIn(renamed, registered("a")), {
+    result: "connected",
+    discordName: "ann_new",
+  });
+  const state = await world();
+  assert.equal(state.discordLinks["111"].uid, "a");
+  assert.equal(state.discordLinks["111"].username, "ann_new");
+  assert.equal(state.discordLinks["111"].linkedAt.toMillis(), 0);
+  assert.deepEqual(state.names, {});
+  assert.deepEqual(state.users, {
+    a: { name: "Al", claims: { discordId: "111", discordName: "ann_new" } },
+  });
+  await assertProfiles(renamed);
+});
+
+test("an account that holds a Discord id can't connect another", async () => {
+  await makeRegistered("a", "Al");
+  await link("a", ann);
+  const attempt = () => signIn(other, registered("a"));
+  const error = ["failed-precondition", "Discord already connected"];
+  await refuses(attempt, ...error);
+  // Also when the other id is someone else's
+  await makeGuest("b");
+  await link("b", other);
+  await refuses(attempt, ...error);
+});
+
+test("a guest token that outlived its guest can't add a second Discord id", async () => {
+  await makeGuest("g1");
+  await signIn(ann, guest("g1"));
+  await refuses(
+    () => signIn(other, guest("g1")),
+    "failed-precondition",
+    "Discord already connected"
+  );
+  // The same id signs in again
+  const { name, token } = await signIn(ann, guest("g1"));
+  assert.equal(name, "ann_d");
+  assert.equal(tokenUid(token), "g1");
+});
+
+test("a guest whose username can't be its name gets none", async () => {
+  await makeRegistered("a", "Taken");
+  await db.doc("names/taken").set({ uid: "a" });
+  for (const [index, username] of ["Taken", "ab", 'a"b', "__ann__"].entries()) {
+    const uid = `g${index}`;
+    await makeGuest(uid);
+    const id = `90${index}`;
+    const result = await signIn({ ...ann, id, username }, guest(uid));
+    assert.equal(result.result, "signedIn");
+    assert.equal(result.name, null);
+    assert.equal(tokenUid(result.token), uid);
+    assert.equal((await auth.getUser(uid)).displayName, undefined);
+    assert.deepEqual(await claimsOf(uid), {
+      discordId: id,
+      discordName: username,
+    });
+  }
+  assert.deepEqual(await docs("names"), { taken: { uid: "a" } });
+});
+
+test("a display name a guest gave itself is not its name", async () => {
+  await makeGuest("g1", { displayName: "Champion" });
+  await makeGuest("g2", { displayName: "Champion" });
+  assert.equal((await signIn(ann, guest("g1"))).name, "ann_d");
+  assert.equal((await auth.getUser("g1")).displayName, "ann_d");
+  assert.equal(
+    (await signIn({ ...other, username: "ann_d" }, guest("g2"))).name,
+    null
+  );
+  assert.equal((await auth.getUser("g2")).displayName, undefined);
+});
+
+test("a Discord account's own change of display name is not its name", async () => {
+  await makeGuest("b");
+  await link("b", ann, "Ann");
+  await auth.updateUser("b", { displayName: "Champion" });
+  await makeGuest("g1");
+  assert.equal((await signIn(ann, guest("g1"))).name, "ann");
+  assert.equal((await auth.getUser("b")).displayName, "ann");
+});
+
+test("two guests racing for one Discord id end up on one account", async () => {
+  for (let round = 0; round < 5; round++) {
+    const person = { ...ann, id: `70${round}`, username: `racer${round}` };
+    const uids = [`r${round}a`, `r${round}b`];
+    await Promise.all(uids.map((uid) => makeGuest(uid)));
+    const results = await Promise.all(
+      uids.map((uid) => signIn(person, guest(uid)))
+    );
+    const winner = (await docs("discordLinks"))[person.id].uid;
+    const loser = uids.find((uid) => uid !== winner);
+    assert.ok(uids.includes(winner));
+    for (const { result, token, name } of results) {
+      assert.equal(result, "signedIn");
+      assert.equal(tokenUid(token), winner);
+      assert.equal(name, person.username);
+    }
+    assert.equal((await claimsOf(winner)).discordId, person.id);
+    assert.deepEqual(await claimsOf(loser), {});
+    assert.equal((await auth.getUser(loser)).displayName, undefined);
+    assert.deepEqual((await docs("names"))[person.username], { uid: winner });
+  }
+});
+
+test("two registered accounts racing for one Discord id: one is refused", async () => {
+  await makeRegistered("a", "Al");
+  await makeRegistered("b", "Bo");
+  const results = await Promise.allSettled([
+    signIn(ann, registered("a")),
+    signIn(ann, registered("b")),
+  ]);
+  const lost = results.filter(({ status }) => status === "rejected");
+  assert.equal(lost.length, 1);
+  assert.equal(lost[0].reason.message, "Discord linked elsewhere");
+  const winner = results[0].status === "fulfilled" ? "a" : "b";
+  assert.equal((await docs("discordLinks"))["111"].uid, winner);
+  assert.equal((await claimsOf(winner)).discordId, "111");
+  assert.deepEqual(await claimsOf(winner === "a" ? "b" : "a"), {});
+});
+
+test("one account racing to connect two Discord ids gets one", async () => {
+  await makeRegistered("a", "Al");
+  const results = await Promise.allSettled([
+    signIn(ann, registered("a")),
+    signIn(other, registered("a")),
+  ]);
+  const lost = results.filter(({ status }) => status === "rejected");
+  assert.equal(lost.length, 1);
+  assert.equal(lost[0].reason.message, "Discord already connected");
+  const ids = Object.keys(await docs("discordLinks"));
+  assert.equal(ids.length, 1);
+  assert.equal((await claimsOf("a")).discordId, ids[0]);
+});
+
+test("a link to a deleted account is replaced", async () => {
+  for (const [uid, make, caller] of [
+    ["g1", makeGuest, guest],
+    ["a", makeRegistered, registered],
+  ]) {
+    await db.doc("discordLinks/111").set({
+      uid: "gone",
+      username: "old",
+      displayName: "Old",
+      avatar: null,
+      linkedAt: new Date(0),
+    });
+    await make(uid);
+    await signIn(ann, caller(uid));
+    const saved = (await docs("discordLinks"))["111"];
+    assert.equal(saved.uid, uid);
+    assert.equal(saved.username, "ann_d");
+    assert.notEqual(saved.linkedAt.toMillis(), 0);
+    assert.equal((await claimsOf(uid)).discordId, "111");
+  }
+});
+
+test("Discord's failures are reported and logged, and change nothing", async () => {
+  await makeGuest("g1");
+  await makeRegistered("a", "Al");
+  for (const caller of [guest("g1"), registered("a")]) {
+    const lines = await muted(async () => {
+      await refuses(
+        () => signIn(new DiscordError("rejected", 401), caller),
+        "permission-denied",
+        "Discord sign-in expired"
+      );
+      await refuses(
+        () => signIn(new DiscordError("unavailable"), caller),
+        "unavailable",
+        "Discord unavailable"
+      );
+    });
+    assert.equal(lines.length, 2);
+    assert.match(JSON.stringify(lines[0]), /rejected.*401/);
+    assert.match(JSON.stringify(lines[1]), /unavailable/);
+  }
+});
+
+test("bad requests never reach Discord", async () => {
+  await makeGuest("g1");
+  const never = deps(null, {
+    identify: () => assert.fail("Discord was called"),
+  });
+  for (const data of [
+    { code: "code", redirectUri: "https://evil.example/auth/discord" },
+    { code: "code", redirectUri: `${REDIRECT}/` },
+    { code: "code" },
+    { code: "", redirectUri: REDIRECT },
+    { code: 5, redirectUri: REDIRECT },
+    { redirectUri: REDIRECT },
+    null,
+    undefined,
+  ]) {
+    await refuses(
+      () => discordAuthHandler(data, guest("g1"), never),
+      "invalid-argument",
+      "Invalid request"
+    );
+  }
+  await refuses(
+    () => discordAuthHandler(input, { auth: null }, never),
+    "unauthenticated",
+    "Not signed in"
+  );
+});
+
+test("a caller whose account is gone can't be linked", async () => {
+  await refuses(
+    () => signIn(ann, guest("gone")),
+    "unauthenticated",
+    "Not signed in"
+  );
+});
+
+test("signing in again finishes what a failure of Auth left undone", async () => {
+  await makeGuest("g1", { displayName: "Champion" });
+  const broken = (method) => ({
+    auth: authWith({ [method]: () => Promise.reject(new Error("Auth down")) }),
+  });
+  await assert.rejects(signIn(ann, guest("g1"), broken("setCustomUserClaims")));
+  await assert.rejects(signIn(ann, guest("g1"), broken("updateUser")));
+  const { name, token } = await signIn(ann, guest("g1"));
+  assert.equal(name, "ann_d");
+  assert.equal(tokenUid(token), "g1");
+  const state = await world();
+  assert.deepEqual(state.names, { ann_d: { uid: "g1" } });
+  assert.deepEqual(state.users, {
+    g1: { name: "ann_d", claims: { discordId: "111", discordName: "ann_d" } },
+  });
+});
+
+//#region discordDisconnect
+
+const disconnect = (caller, overrides) =>
+  discordDisconnectHandler({}, caller, deps(null, overrides));
+
+test("disconnecting removes the link and the claims", async () => {
+  await makeRegistered("a", "Al");
+  await signIn(ann, registered("a"));
+  assert.deepEqual(await disconnect(registered("a")), {});
+  const state = await world();
+  assert.deepEqual(state.discordLinks, {});
+  assert.deepEqual(state.users, { a: { name: "Al", claims: {} } });
+  await assertProfiles(ann, false);
+  // The id is free again
+  await makeRegistered("b", "Bo");
+  await signIn(ann, registered("b"));
+  assert.equal((await docs("discordLinks"))["111"].uid, "b");
+});
+
+test("an account with no password can't disconnect", async () => {
+  await makeGuest("g1");
+  await signIn(ann, guest("g1"));
+  await refuses(
+    () => disconnect(registered("g1")),
+    "failed-precondition",
+    "Add a password first"
+  );
+});
+
+test("disconnecting needs a caller with a Discord id", async () => {
+  await makeRegistered("a", "Al");
+  await refuses(
+    () => disconnect(registered("a")),
+    "failed-precondition",
+    "Discord not connected"
+  );
+  await refuses(
+    () => disconnect({ auth: null }),
+    "unauthenticated",
+    "Not signed in"
+  );
+});
+
+test("disconnecting again finishes what a failure of Auth left undone", async () => {
+  await makeRegistered("a", "Al");
+  await signIn(ann, registered("a"));
+  await assert.rejects(
+    disconnect(registered("a"), {
+      auth: authWith({
+        setCustomUserClaims: () => Promise.reject(new Error("Auth down")),
+      }),
+    })
+  );
+  assert.deepEqual(await disconnect(registered("a")), {});
+  assert.deepEqual(await claimsOf("a"), {});
+});
+
+test("claims written late follow the link, not the call that wrote them", async () => {
+  await makeRegistered("a", "Al");
+  // Disconnected while the connecting call is about to write its claims
+  let interrupted = false;
+  await signIn(ann, registered("a"), {
+    auth: authWith({
+      setCustomUserClaims: async (uid, claims) => {
+        if (!interrupted) {
+          interrupted = true;
+          await disconnect(registered("a"));
+        }
+        return auth.setCustomUserClaims(uid, claims);
+      },
+    }),
+  });
+  assert.deepEqual(await docs("discordLinks"), {});
+  assert.deepEqual(await claimsOf("a"), {});
+});
+
+//#region claimName
+
+const claimName = (name, caller, overrides) =>
+  claimNameHandler({ name }, caller, deps(null, overrides));
+
+test("a nameless Discord account claims a name", async () => {
+  await makeGuest("g1");
+  await link("g1", ann);
+  assert.deepEqual(await claimName(" Ann ", registered("g1")), { name: "Ann" });
+  const state = await world();
+  assert.deepEqual(state.names, { ann: { uid: "g1" } });
+  assert.equal(state.users.g1.name, "Ann");
+  assert.equal(state.users.g1.claims.discordId, "111");
+  // Only once
+  await refuses(
+    () => claimName("Another", registered("g1")),
+    "failed-precondition",
+    "Name already set"
+  );
+});
+
+test("claimName refuses taken and invalid names, guests, and the signed out", async () => {
+  await makeRegistered("a", "Taken");
+  await db.doc("names/taken").set({ uid: "a" });
+  await makeGuest("g1");
+  await link("g1", ann);
+  await makeGuest("g2");
+  await refuses(
+    () => claimName("TAKEN", registered("g1")),
+    "already-exists",
+    "Player exists"
+  );
+  for (const name of ["ab", 'a"b', "", undefined, "a/b/c"]) {
+    await refuses(
+      () => claimName(name, registered("g1")),
+      "invalid-argument",
+      "Invalid name"
+    );
+  }
+  await refuses(
+    () => claimName("Free", guest("g2")),
+    "failed-precondition",
+    "Name already set"
+  );
+  await refuses(
+    () => claimName("Free", { auth: null }),
+    "unauthenticated",
+    "Not signed in"
+  );
+});
+
+test("two accounts racing for one name leave one owner", async () => {
+  await makeGuest("g1");
+  await link("g1", ann);
+  await makeGuest("g2");
+  await link("g2", other);
+  const uids = ["g1", "g2"];
+  const results = await Promise.allSettled(
+    uids.map((uid) => claimName("Ann", registered(uid)))
+  );
+  const won = results.findIndex(({ status }) => status === "fulfilled");
+  const lost = results[1 - won];
+  assert.equal(lost.status, "rejected");
+  assert.equal(lost.reason.message, "Player exists");
+  assert.deepEqual(await docs("names"), { ann: { uid: uids[won] } });
+  assert.equal((await auth.getUser(uids[won])).displayName, "Ann");
+  assert.equal((await auth.getUser(uids[1 - won])).displayName, undefined);
+});
+
+test("one account racing for two names gets one", async () => {
+  await makeGuest("g1");
+  await link("g1", ann);
+  const results = await Promise.allSettled(
+    ["Ann", "Bea"].map((name) => claimName(name, registered("g1")))
+  );
+  const won = results.filter(({ status }) => status === "fulfilled");
+  const lost = results.filter(({ status }) => status === "rejected");
+  assert.equal(won.length, 1);
+  assert.equal(lost[0].reason.message, "Name already set");
+  const { name } = won[0].value;
+  assert.deepEqual(await docs("names"), {
+    [name.toLowerCase()]: { uid: "g1" },
+  });
+  assert.equal((await auth.getUser("g1")).displayName, name);
+});
+
+test("claiming the same name again finishes what a failure of Auth left undone", async () => {
+  await makeGuest("g1");
+  await link("g1", ann);
+  await assert.rejects(
+    claimName("Ann", registered("g1"), {
+      auth: authWith({
+        updateUser: () => Promise.reject(new Error("Auth down")),
+      }),
+    })
+  );
+  assert.deepEqual(await claimName("Ann", registered("g1")), { name: "Ann" });
+  assert.equal((await auth.getUser("g1")).displayName, "Ann");
+});
+
+//#region Cleanup
+
+test("the cleanup leaves Discord accounts alone", () => {
+  const { isInactive } = require("../index");
+  const DAY = 864e5;
+  const limit = Date.now() - 21 * DAY;
+  const user = (days, props) => ({
+    emailVerified: false,
+    metadata: {
+      lastRefreshTime: new Date(Date.now() - days * DAY).toUTCString(),
+    },
+    ...props,
+  });
+  assert.equal(isInactive(user(22), limit), true);
+  assert.equal(isInactive(user(22, { customClaims: {} }), limit), true);
+  assert.equal(isInactive(user(20), limit), false);
+  assert.equal(isInactive(user(22, { emailVerified: true }), limit), false);
+  assert.equal(
+    isInactive(user(22, { customClaims: { discordId: "111" } }), limit),
+    false
+  );
+});

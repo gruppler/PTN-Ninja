@@ -120,6 +120,20 @@ test("createGame rejects an opponent name held by an unregistered or missing acc
   }
 });
 
+test("createGame finds an opponent who has only a Discord account", async () => {
+  await makeUser("bobUid", false);
+  await admin.auth().updateUser("bobUid", { displayName: "Bob" });
+  const invite = () => createGameHandler(input({ opponentName: "bob" }), alice);
+  await assert.rejects(invite(), (e) => e.message === "Invalid opponent name");
+  await admin
+    .auth()
+    .setCustomUserClaims("bobUid", { discordId: "1", discordName: "bob" });
+  const { id } = await invite();
+  const game = (await adminDb().doc(`gamesPublic/${id}`).get()).data();
+  assert.equal(game.config.reservedFor, "bobUid");
+  assert.equal(game.tags.player2, "Bob");
+});
+
 test("wrap converts GameError to HttpsError", async () => {
   await assert.rejects(
     wrap(createGameHandler)(input(), { auth: null }),

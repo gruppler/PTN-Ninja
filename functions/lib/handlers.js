@@ -48,7 +48,8 @@ const lookupName = async (name) => {
   if (!uid) {
     return null;
   }
-  // Only registered (non-anonymous) accounts can be invited by name
+  // Only registered accounts can be invited by name: those with an email, or
+  // with Discord, which is not a provider of its own
   let user;
   try {
     user = await app.auth().getUser(uid);
@@ -58,7 +59,10 @@ const lookupName = async (name) => {
     }
     throw error;
   }
-  if (!user.providerData.length) {
+  if (
+    !user.providerData.length &&
+    !(user.customClaims && user.customClaims.discordId)
+  ) {
     return null;
   }
   // The name as the account spells it; an account whose display name no

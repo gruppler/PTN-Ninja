@@ -1,6 +1,7 @@
 .quasar
 .firebase
 .env
+!functions/.env
 .DS_Store
 .thumbs.db
 node_modules
