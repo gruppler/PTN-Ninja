@@ -122,7 +122,7 @@ takBot:
 
 - Produces:
 
-  - `REDIRECTS: string[]` = `https://ptn.ninja/auth/discord`, `https://ptn-ninja.web.app/auth/discord`, `https://ptn-ninja-staging.web.app/auth/discord`, `https://ptn-ninja-dev.web.app/auth/discord`, `http://localhost:8081/auth/discord`, `http://localhost:8082/auth/discord`.
+  - `REDIRECTS: string[]` = `https://ptn.ninja/auth/discord`, `https://next.ptn.ninja/auth/discord`, `https://dev.ptn.ninja/auth/discord`, `http://localhost:8081/auth/discord`, `http://localhost:8082/auth/discord`.
   - `isAllowedRedirect(uri: string): boolean`: exact membership.
   - `identify({ code, redirectUri, clientId, clientSecret, fetch }): Promise<{ id, username, displayName, avatar }>`: POSTs `https://discord.com/api/oauth2/token` (form-encoded `client_id`, `client_secret`, `grant_type=authorization_code`, `code`, `redirect_uri`), then GETs `https://discord.com/api/users/@me` with the bearer token. `displayName` is `global_name || username`; `avatar` is the hash or `null`.
   - Throws `DiscordError("rejected")` when the token call answers 400 or 401, and `DiscordError("unavailable")` for any other failure of either call (network error, 5xx, 429, a body with no `id`). `DiscordError` has a `reason` property and never carries the secret or the code in its message.

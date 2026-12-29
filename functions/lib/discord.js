@@ -11,9 +11,8 @@ const TIMEOUT_MS = 10000;
 
 const REDIRECTS = [
   "https://ptn.ninja/auth/discord",
-  "https://ptn-ninja.web.app/auth/discord",
-  "https://ptn-ninja-staging.web.app/auth/discord",
-  "https://ptn-ninja-dev.web.app/auth/discord",
+  "https://next.ptn.ninja/auth/discord",
+  "https://dev.ptn.ninja/auth/discord",
   "http://localhost:8081/auth/discord",
   "http://localhost:8082/auth/discord",
 ];
