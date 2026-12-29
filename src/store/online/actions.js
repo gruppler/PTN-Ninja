@@ -544,10 +544,13 @@ export const RESIGN = async function (context) {
 // Call a request callable for the current game. The game's listener brings
 // the outcome (state.request, the result, or a shorter main line) to the
 // local game. A refusal is shown and rethrown.
-const callRequest = async ({ state }, name, data = {}) => {
+const callRequest = async ({ state, getters }, name, data = {}) => {
   const current = state.currentGame;
   if (!current) {
     throw new Error("No active game");
+  }
+  if (getters.isMirrored) {
+    throw new Error("No requests in a mirrored game");
   }
   try {
     return await call(name, {

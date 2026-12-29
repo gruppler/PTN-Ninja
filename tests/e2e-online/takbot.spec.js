@@ -284,7 +284,7 @@ const seatOf = (page) =>
     };
   });
 
-/** Wait until the user holds `seat`, on a board that takes both sides */
+/** Wait until the user holds `seat` */
 const expectSeat = (page, seat) =>
   expect
     .poll(() => seatOf(page), { timeout: TIMEOUT })
@@ -333,7 +333,7 @@ async function openAsPlayer(page, { seats = [2], ...game } = {}) {
     },
   });
   await openLink(page, id);
-  await expectLocalPlies(page, PLIES);
+  await expectLocalPlies(page, game.plies || PLIES);
   await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
   return id;
 }
@@ -415,6 +415,162 @@ test("in a game without a scratchboard, a player places nothing off their turn",
       () => window.app.$store.state.game.selected.pieces.length
     )
   ).toBe(0);
+});
+
+const selectedCount = (page) =>
+  page.evaluate(() => window.app.$store.state.game.selected.pieces.length);
+
+/** Click a piece of the reserve; the right button asks for a standing stone */
+async function clickReserve(page, selector, button = "left") {
+  await page.waitForTimeout(500);
+  await page
+    .locator(`.board-container .stone.unplayed${selector}`)
+    .first()
+    .click({ button, force: true, timeout: 5000 });
+}
+
+test("a player of a locked game picks pieces from the reserve", async ({
+  page,
+}) => {
+  await openAsPlayer(page, { config: { scratchboard: false } });
+  await expectSeat(page, 2);
+
+  await clickReserve(page, ".p2.C");
+  await expect.poll(() => selectedCount(page)).toBe(1);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "Cd4"]);
+  // Nothing more until it's sent
+  await clickReserve(page, ".p2:not(.C)");
+  expect(await selectedCount(page)).toBe(0);
+
+  await controls(page).locator(".undo-button").click();
+  await expectLocalPlies(page, PLIES);
+  await clickReserve(page, ".p2:not(.C)", "right");
+  await expect.poll(() => selectedCount(page)).toBe(1);
+  await clickSquare(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "Sb2"]);
+
+  // Nor from an earlier position
+  await controls(page).locator(".undo-button").click();
+  await expectLocalPlies(page, PLIES);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+  );
+  await clickReserve(page, ".p1:not(.C)");
+  expect(await selectedCount(page)).toBe(0);
+});
+
+for (const [who, open] of [
+  [
+    "a guest watching",
+    async (page) => {
+      const id = takbotGameID();
+      await seedTakbotGame(id, {
+        plies: PLIES,
+        tps: BLACK_TO_MOVE,
+        config: { discordIds: ["1", "2"], scratchboard: false },
+      });
+      await signInAsGuest(page);
+      await openLink(page, id);
+      await expectLocalPlies(page, PLIES);
+    },
+  ],
+  [
+    "a player off their turn",
+    (page) =>
+      openAsPlayer(page, { seats: [1], config: { scratchboard: false } }),
+  ],
+]) {
+  test(`${who} can't pick from the reserve of a locked game`, async ({
+    page,
+  }) => {
+    await open(page);
+    await clickReserve(page, ".p2:not(.C)");
+    await clickReserve(page, ".p2.C");
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SELECT_PIECE", { type: "cap" })
+    );
+    expect(await selectedCount(page)).toBe(0);
+  });
+}
+
+test("a player of a locked game can spread a stack on their turn", async ({
+  page,
+}) => {
+  // Black has two flats stacked in a1
+  const plies = ["a1", "e5", "c3", "a2", "b3", "a2-", "d4"];
+  await openAsPlayer(page, {
+    plies,
+    tps: "x4,1/x3,1,x/x,1,1,x2/x5/22,x4 2 4",
+    config: { scratchboard: false },
+  });
+  await expectSeat(page, 2);
+  await expectLocalPlies(page, plies);
+  await clickSquare(page, "a1");
+  await clickSquare(page, "a2");
+  await clickSquare(page, "a3");
+  await expectLocalPlies(page, [...plies, "2a1+11"]);
+});
+
+/** The local game's plies, branches and position */
+const snapshot = (page) =>
+  page.evaluate(() => {
+    const { $game, $store } = window.app;
+    const { plyID, plyIsDone } = $store.state.game.position;
+    return {
+      plies: $game.plies.filter(Boolean).map((ply) => ply.text),
+      branches: Object.keys($game.branches),
+      plyID,
+      plyIsDone,
+    };
+  });
+
+test("pasting moves into a locked game changes nothing for its player", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openAsPlayer(page, { config: { scratchboard: false } });
+  await expectSeat(page, 2);
+  const before = await snapshot(page);
+  // A whole line, and one from an earlier position
+  for (const text of ["d4 b2 c2", "2. b2"]) {
+    await page.evaluate(async (text) => {
+      await navigator.clipboard.writeText(text);
+      await window.app.$store.dispatch("game/IMPORT_FROM_CLIPBOARD");
+    }, text);
+    await page.waitForTimeout(1000);
+    expect(await snapshot(page)).toEqual(before);
+  }
+});
+
+test("a player has no draw offer or takeback request to make yet", async ({
+  page,
+}) => {
+  const calls = [];
+  page.on("request", (request) => {
+    if (/makeRequest/.test(request.url())) {
+      calls.push(request.url());
+    }
+  });
+  await openAsPlayer(page);
+  await expectSeat(page, 2);
+  await expect(controls(page).locator(".draw-button")).toBeDisabled();
+  await expect(controls(page).locator(".undo-button")).toBeDisabled();
+  expect(
+    await page.evaluate(async () => {
+      const { dispatch, getters } = window.app.$store;
+      let refused = false;
+      await dispatch("online/MAKE_REQUEST", "draw").catch(
+        () => (refused = true)
+      );
+      return {
+        refused,
+        canRequest: getters["online/canRequest"],
+        canRequestTakeback: getters["online/canRequestTakeback"],
+      };
+    })
+  ).toEqual({ refused: true, canRequest: false, canRequestTakeback: false });
+  expect(calls).toEqual([]);
 });
 
 test("an account playing itself holds whichever side is to move", async ({

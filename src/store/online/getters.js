@@ -189,10 +189,11 @@ export const opponentRequest = (state, getters) => {
 };
 
 // Whether I can make a request: a player in a game that's under way, with
-// none pending
+// none pending. Not in a mirrored game, which only the bot writes
 export const canRequest = (state, getters) =>
   Boolean(
-    getters.mySeat &&
+    !getters.isMirrored &&
+      getters.mySeat &&
       getters.hasOpponent &&
       !getters.hasEnded &&
       !getters.pendingRequest

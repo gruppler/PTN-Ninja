@@ -2097,8 +2097,12 @@ export const SELECT_DROP_PIECES = function (
   sendCompletedPly(dispatch, rootState, previous);
 };
 
-export const SELECT_PIECE = function ({ commit, rootGetters }, args) {
-  if (isLocked(rootGetters)) {
+export const SELECT_PIECE = function (
+  { commit, rootState, rootGetters },
+  args
+) {
+  // In a locked game, a piece is picked up only when it could be played
+  if (isLocked(rootGetters) && isOnlineInputBlocked(rootState, rootGetters)) {
     return;
   }
   commit("SELECT_PIECE", args);
@@ -2246,7 +2250,9 @@ export const INSERT_PLIES = async function (
   { commit, dispatch, rootState, rootGetters },
   { plies, prev }
 ) {
-  if (isOnlineInputBlocked(rootState, rootGetters)) {
+  // A locked game's players move on the board, one move at a time: a list of
+  // moves could play out a line, or start a branch from an earlier position
+  if (isLocked(rootGetters) || isOnlineInputBlocked(rootState, rootGetters)) {
     return;
   }
   if (isString(plies)) {
