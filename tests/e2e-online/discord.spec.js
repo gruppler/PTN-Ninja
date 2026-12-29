@@ -566,6 +566,9 @@ test("a new Discord account goes to choose a name, even if the refresh fails", a
   );
   expect(sentTo.pathname).toBe("/choose-name");
   expect(sentTo.searchParams.get("returnTo")).toBe("/settings");
+  // Signed in as the same uid, which raises no auth event
+  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: false });
+  await expect(dialog(page)).toContainText("Choose a name");
 });
 
 test("without a client id, nobody is sent to Discord", async ({ page }) => {
@@ -581,4 +584,265 @@ test("without a client id, nobody is sent to Discord", async ({ page }) => {
   expect(message).toBe("Discord unavailable");
   expect(discord.asked).toEqual([]);
   expect(await storedRequest(page)).toBe(null);
+});
+
+/* The buttons, and choosing a name */
+
+const dialog = (page) => page.locator(".q-dialog");
+
+const button = (page, name) =>
+  dialog(page).getByRole("button", { name, exact: true });
+
+const field = (page, label) => dialog(page).getByLabel(label, { exact: true });
+
+const path = (page) => new URL(page.url()).pathname;
+
+const goTo = (page, to) =>
+  page.evaluate((to) => {
+    // Not returned: the route it resolves to can't be serialized
+    window.app.$router.push(to);
+  }, to);
+
+/** A Discord-created account: Discord linked, no password and no name */
+async function openNameless(page, returnTo) {
+  const uid = await signInWithDiscord(page, discordAccount());
+  await goTo(page, { path: "/choose-name", query: { returnTo } });
+  await expect(dialog(page)).toContainText("Choose a name");
+  return uid;
+}
+
+test("Log In offers Discord on both tabs", async ({ page }) => {
+  const name = `Disc${unique()}`;
+  const account = await createAccount(name);
+  await setDiscord(account.uid, discordAccount());
+  const discord = await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", () => ({
+    result: { result: "signedIn", token: customToken(account.uid), name },
+  }));
+  await openApp(page);
+  await goTo(page, "/login");
+  await expect(button(page, "Sign in with Discord")).toBeVisible();
+  await dialog(page).getByRole("tab", { name: "Register" }).click();
+  await button(page, "Sign in with Discord").click();
+
+  await waitForReturn(page, "/account");
+  await expect(notice(page, "Signed in with Discord")).toBeVisible();
+  await expect(field(page, "Player Name")).toHaveValue(name);
+  expect(discord.asked).toHaveLength(1);
+});
+
+test("without a client id, the Discord buttons say so", async ({ page }) => {
+  await page.addInitScript(() => (window.discordClientID = ""));
+  const unavailable = "Couldn't reach Discord. Try again later.";
+  await openApp(page);
+  await goTo(page, "/login");
+  await button(page, "Sign in with Discord").click();
+  await expect(notice(page, unavailable)).toBeVisible();
+
+  await page.reload();
+  await signInRegistered(page);
+  await goTo(page, "/account");
+  await button(page, "Connect Discord").click();
+  await expect(notice(page, unavailable)).toBeVisible();
+});
+
+test("Account connects Discord, shows who, and disconnects it", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const linked = discordAccount();
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", async () => {
+    await setDiscord(uid, linked);
+    return { result: { result: "connected", discordName: linked.name } };
+  });
+  await interceptCallable(page, "discordDisconnect", async () => {
+    await clearDiscord(uid);
+    return { result: {} };
+  });
+  await goTo(page, "/account");
+  await expect(button(page, "Disconnect")).toHaveCount(0);
+  await button(page, "Connect Discord").click();
+
+  await waitForReturn(page, "/account");
+  await expect(field(page, "Discord")).toHaveValue(linked.name);
+  await expect(button(page, "Connect Discord")).toHaveCount(0);
+  await expect(field(page, "New Password")).toBeVisible();
+  await button(page, "Disconnect").click();
+
+  await expect(notice(page, "Discord disconnected")).toBeVisible();
+  await expect(button(page, "Connect Discord")).toBeVisible();
+});
+
+test("a Discord-only account adds a password before it can disconnect", async ({
+  page,
+}) => {
+  const linked = discordAccount();
+  const uid = await signInWithDiscord(page, linked);
+  const name = `Disc${unique()}`;
+  await page.evaluate(async (name) => {
+    await window.auth.currentUser.updateProfile({ displayName: name });
+    await window.app.$store.dispatch("online/REFRESH_USER");
+  }, name);
+  await goTo(page, "/account");
+  await expect(field(page, "Discord")).toHaveValue(linked.name);
+  await expect(button(page, "Disconnect")).toBeDisabled();
+  await expect(dialog(page)).toContainText("Add an email and password first");
+  await expect(field(page, "New Password")).toHaveCount(0);
+  await expect(button(page, "Verify Email Address")).toHaveCount(0);
+
+  // Both or neither
+  const email = `discord-${unique()}@example.com`;
+  await field(page, "Email Address").fill(email);
+  await expect(button(page, "OK")).toBeDisabled();
+  await field(page, "Password").fill("password123");
+  await button(page, "OK").click();
+  await expect(dialog(page)).toHaveCount(0, { timeout: TIMEOUT });
+  expect(await getUser(page)).toMatchObject({
+    uid,
+    email,
+    displayName: name,
+    hasPassword: true,
+    discordId: linked.id,
+  });
+
+  await goTo(page, "/account");
+  await expect(dialog(page)).not.toContainText("Add an email and password");
+  await button(page, "Disconnect").click();
+  await expect(button(page, "Connect Discord")).toBeVisible({
+    timeout: TIMEOUT,
+  });
+
+  await button(page, "Log Out").click();
+  await expect(field(page, "Password")).toBeVisible();
+  await field(page, "Email Address").fill(email);
+  await field(page, "Password").fill("password123");
+  await button(page, "Log In").click();
+  await expect(field(page, "Player Name")).toHaveValue(name, {
+    timeout: TIMEOUT,
+  });
+  expect(await getUser(page)).toMatchObject({ uid, discordId: null });
+});
+
+test("a new Discord account chooses a free name", async ({ page }) => {
+  const taken = `Taken${unique()}`;
+  await createAccount(taken);
+  const linked = discordAccount();
+  const uid = await signInAsGuest(page);
+  await setDiscord(uid, linked);
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", () => ({
+    result: { result: "signedIn", token: customToken(uid), name: null },
+  }));
+  await startDiscord(page);
+  await waitForReturn(page, "/choose-name");
+
+  // It can't be dismissed, only logged out of
+  await expect(dialog(page)).toContainText("Choose a name");
+  await expect(button(page, "Cancel")).toHaveCount(0);
+  await expect(button(page, "Log Out")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toContainText("Choose a name");
+
+  const input = field(page, "Player Name");
+  for (const invalid of ["ab", "a{bc}", "a/bc", "__abc__", "x".repeat(101)]) {
+    await input.fill(invalid);
+    await expect(dialog(page)).toContainText("Invalid player name");
+    await expect(button(page, "OK")).toBeDisabled();
+  }
+  await input.fill(taken);
+  await expect(dialog(page)).toContainText("That name is already taken");
+  // The server refuses it too
+  await button(page, "OK").click();
+  await expect(dialog(page).locator(".text-negative.q-mt-md")).toContainText(
+    "That name is already taken",
+    { timeout: TIMEOUT }
+  );
+
+  const name = `Free${unique()}`;
+  await input.fill(` ${name} `);
+  await button(page, "OK").click();
+  await page.waitForURL((url) => url.pathname === "/account", {
+    timeout: 30000,
+  });
+  await expect(field(page, "Player Name")).toHaveValue(name);
+  expect(await getUser(page)).toMatchObject({ uid, displayName: name });
+  const owner = await page.evaluate(
+    async (name) =>
+      (
+        await window.db.collection("names").doc(name.toLowerCase()).get()
+      ).data(),
+    name
+  );
+  expect(owner).toEqual({ uid });
+});
+
+test("Account without a name asks for one, then goes back to Account", async ({
+  page,
+}) => {
+  await signInWithDiscord(page, discordAccount());
+  await goTo(page, "/account");
+  await page.waitForURL((url) => url.pathname === "/choose-name");
+  await expect(dialog(page)).toContainText("Choose a name");
+});
+
+test("Choose a name goes where it was asked to, within the app only", async ({
+  page,
+}) => {
+  const calls = await interceptCallable(page, "claimName", () => ({
+    result: { name: "Stand In" },
+  }));
+  for (const [returnTo, expected] of [
+    ["/settings", "/settings"],
+    ["//example.com/x", "/account"],
+    ["https://example.com/x", "/account"],
+  ]) {
+    await openNameless(page, returnTo);
+    const origin = new URL(page.url()).origin;
+    // The stand-in names nobody, so give the account the name here
+    await page.evaluate(() =>
+      window.auth.currentUser.updateProfile({ displayName: "Stand In" })
+    );
+    await field(page, "Player Name").fill("Whatever");
+    await button(page, "OK").click();
+    await expect.poll(() => path(page), { timeout: TIMEOUT }).toBe(expected);
+    expect(new URL(page.url()).origin).toBe(origin);
+    await page.evaluate(() => window.app.$store.dispatch("online/LOG_OUT"));
+  }
+  expect(calls[0]).toEqual({ name: "Whatever" });
+});
+
+test("logging out of Choose a name leads to Log In", async ({ page }) => {
+  await openNameless(page);
+  await button(page, "Log Out").click();
+  await page.waitForURL((url) => url.pathname === "/login");
+  expect(await getUser(page)).toMatchObject({ isAnonymous: true });
+});
+
+test("a guest who opens Account lands on Log In", async ({ page }) => {
+  await openApp(page);
+  await goTo(page, "/account");
+  await page.waitForURL((url) => url.pathname === "/login");
+  await expect(button(page, "Sign in with Discord")).toBeVisible();
+
+  await page.goto("/choose-name");
+  await page.waitForURL((url) => url.pathname === "/login");
+});
+
+test("a guest whose Discord sign-in is refused lands on Log In", async ({
+  page,
+}) => {
+  const uid = await signInAsGuest(page);
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", () => ({
+    error: { status: "UNAVAILABLE", message: "Discord unavailable" },
+  }));
+  await startDiscord(page);
+  await page.waitForURL((url) => url.pathname === "/login", { timeout: 30000 });
+
+  await expect(
+    notice(page, "Couldn't reach Discord. Try again later.")
+  ).toBeVisible();
+  await expect(button(page, "Sign in with Discord")).toBeVisible();
+  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
 });

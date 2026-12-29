@@ -130,6 +130,11 @@ const routes = [
         component: () => import("../dialogs/Account"),
       },
       {
+        name: "choose-name",
+        path: "/choose-name",
+        component: () => import("../dialogs/ChooseName"),
+      },
+      {
         name: "play-online",
         path: "/online/new/play",
         redirect: { name: "add", params: { tab: "new", type: "online" } },

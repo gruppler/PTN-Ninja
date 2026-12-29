@@ -20,6 +20,14 @@
 
     <q-card>
       <q-card-section class="column no-wrap">
+        <q-btn
+          @click="signInWithDiscord"
+          :label="$t('Sign in with Discord')"
+          icon="discord"
+          color="primary"
+          class="full-width q-mb-md text-textDark"
+        />
+
         <smooth-reflow>
           <q-input
             v-show="tab === 'register'"
@@ -293,6 +301,11 @@ export default {
           },
         });
       }
+    },
+    signInWithDiscord() {
+      this.$store
+        .dispatch("online/DISCORD_START", { returnTo: "/account" })
+        .catch(this.notifyError);
     },
     submit() {
       if (this.tab === "register") {

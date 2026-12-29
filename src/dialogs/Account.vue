@@ -17,6 +17,41 @@
           </template>
         </q-input>
         <q-input
+          v-if="user && user.discordId"
+          :value="user.discordName"
+          :label="$t('Discord')"
+          :hint="user.hasPassword ? undefined : $t('hint.addPasswordFirst')"
+          readonly
+          filled
+        >
+          <template v-slot:prepend>
+            <q-icon name="discord" />
+          </template>
+          <template v-slot:append>
+            <q-btn
+              @click="disconnectDiscord"
+              :label="$t('Disconnect')"
+              :loading="disconnecting"
+              :disable="!user.hasPassword"
+              color="primary"
+              flat
+              dense
+            />
+          </template>
+        </q-input>
+        <q-btn
+          v-else
+          @click="connectDiscord"
+          :label="$t('Connect Discord')"
+          icon="discord"
+          color="primary"
+          class="full-width text-textDark"
+        />
+
+        <div v-if="!hasPassword" class="text-subtitle1">
+          {{ $t("Add an email and password") }}
+        </div>
+        <q-input
           v-model="email"
           ref="email"
           key="email"
@@ -37,7 +72,7 @@
           key="password"
           :type="showPassword ? 'text' : 'password'"
           autocomplete="new-password"
-          :label="$t('New Password')"
+          :label="$t(hasPassword ? 'New Password' : 'Password')"
           @keyup.enter.prevent="submit"
           hide-bottom-space
           filled
@@ -56,7 +91,7 @@
 
         <smooth-reflow>
           <q-btn
-            v-if="user && !user.emailVerified"
+            v-if="user && user.email && !user.emailVerified"
             @click="verify"
             :label="$t('Verify Email Address')"
             icon="email"
@@ -91,6 +126,7 @@
           @click="submit"
           :label="$t('OK')"
           :loading="submitting"
+          :disable="!canSubmit"
           color="primary"
           flat
         />
@@ -110,9 +146,9 @@ export default {
       loggingOut: false,
       verifying: false,
       submitting: false,
+      disconnecting: false,
       error: "",
       success: "",
-      playerName: "",
       email: "",
       password: "",
       showPassword: false,
@@ -124,6 +160,13 @@ export default {
     },
     username() {
       return this.user ? this.user.displayName : "";
+    },
+    hasPassword() {
+      return !this.user || this.user.hasPassword;
+    },
+    // An email and a password are added together
+    canSubmit() {
+      return this.hasPassword || !this.email === !this.password;
     },
   },
   methods: {
@@ -154,11 +197,48 @@ export default {
           this.error = error;
         });
     },
+    connectDiscord() {
+      this.$store
+        .dispatch("online/DISCORD_START", { returnTo: "/account" })
+        .catch(this.notifyError);
+    },
+    async disconnectDiscord() {
+      this.disconnecting = true;
+      this.error = "";
+      try {
+        await this.$store.dispatch("online/DISCORD_DISCONNECT");
+        this.notifySuccess("discordDisconnected");
+      } catch (error) {
+        this.error = error;
+        console.error(error);
+      }
+      this.disconnecting = false;
+    },
+    // Guests log in, and an account with no player name chooses one
+    checkUser() {
+      if (!this.user) {
+        return;
+      }
+      if (this.user.isAnonymous) {
+        this.$router.replace({ name: "login" });
+      } else if (!this.user.displayName) {
+        this.$router.replace({ name: "choose-name" });
+      }
+    },
     submit() {
-      if (this.email !== this.user.email || this.password) {
+      if (!this.canSubmit) {
+        return;
+      }
+      const changed = this.hasPassword
+        ? this.email !== this.user.email || this.password
+        : this.password;
+      if (changed) {
         this.submitting = true;
+        const action = this.hasPassword
+          ? "online/UPDATE_ACCOUNT"
+          : "online/ADD_PASSWORD";
         this.$store
-          .dispatch("online/UPDATE_ACCOUNT", {
+          .dispatch(action, {
             email: this.email,
             password: this.password,
           })
@@ -178,20 +258,20 @@ export default {
   },
   watch: {
     user(user) {
-      if (user && user.isAnonymous) {
-        return this.$router.replace({ name: "login" });
-      }
-      this.email = user ? user.email : "";
+      this.email = (user && user.email) || "";
+      this.checkUser();
     },
   },
   mounted() {
-    this.email = this.user ? this.user.email : "";
+    this.email = (this.user && this.user.email) || "";
     this.password = "";
     this.error = "";
     this.success = "";
     this.loggingOut = false;
     this.verifying = false;
     this.submitting = false;
+    this.disconnecting = false;
+    this.checkUser();
   },
 };
 </script>

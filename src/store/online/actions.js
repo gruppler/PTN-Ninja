@@ -119,8 +119,9 @@ export const ANONYMOUS = async ({ commit }) => {
 };
 
 // Read the account again with a new token, after anything that changes its
-// claims, name or providers
+// claims, name or providers. A new token alone doesn't bring the name.
 export const REFRESH_USER = async ({ commit }) => {
+  await auth.currentUser.reload();
   await auth.currentUser.getIdToken(true);
   await commitUser(commit);
 };
@@ -172,7 +173,7 @@ export const DISCORD_START = async (
 // Finish what DISCORD_START began, with what Discord sent back. Errors carry
 // the request's `returnTo`, if there was one.
 export const DISCORD_FINISH = async (
-  { dispatch },
+  { commit, dispatch },
   { code, state, error: discordError } = {}
 ) => {
   const request = takeDiscordRequest();
@@ -205,8 +206,10 @@ export const DISCORD_FINISH = async (
       if (result !== "signedIn") {
         throw error;
       }
-      // Signed in all the same
+      // Signed in all the same, maybe as the same uid, which leaves the
+      // store saying guest
       console.error("Failed to refresh the user:", error.code);
+      await commitUser(commit);
     }
     return { result, name, returnTo };
   } catch (error) {
@@ -217,6 +220,27 @@ export const DISCORD_FINISH = async (
 
 export const DISCORD_DISCONNECT = async ({ dispatch }) => {
   await call("discordDisconnect");
+  await dispatch("REFRESH_USER");
+};
+
+// Give a Discord-created account its one player name, and return it
+export const CLAIM_NAME = async ({ commit, dispatch, state }, name) => {
+  const { name: claimed } = await call("claimName", { name });
+  try {
+    await dispatch("REFRESH_USER");
+  } catch (error) {
+    // The name is theirs all the same
+    console.error("Failed to refresh the user:", error.code);
+    commit("SET_USER", { ...state.user, displayName: claimed });
+  }
+  return claimed;
+};
+
+// Give an account that signs in only with Discord an email and password too
+export const ADD_PASSWORD = async ({ dispatch }, { email, password }) => {
+  await auth.currentUser.linkWithCredential(
+    firebase.auth.EmailAuthProvider.credential(email, password)
+  );
   await dispatch("REFRESH_USER");
 };
 
