@@ -52,12 +52,21 @@ const ONLINE_CONFIG = [
   "discordIds",
   "reservedFor",
   "syncedMainline",
+  "seen",
+  "unseen",
 ];
 
 // The config for a duplicate of a game: a plain local one, even if the game is
 // online. A local game's own config comes back the same.
 export const getLocalConfig = (config) =>
   config && config.isOnline ? omit(config, ONLINE_CONFIG) : { ...config };
+
+// An online game's config with what's new in it since it was last on screen: a
+// number of moves, true for another change, or nothing
+export const withUnseen = (config, unseen) => ({
+  ...omit(config, "unseen"),
+  ...(unseen ? { unseen } : {}),
+});
 
 export default class GameOnline {
   getPlayerFromUID(uid) {

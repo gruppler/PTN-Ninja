@@ -2,7 +2,7 @@ import Vue from "vue";
 import { cloneDeep, every, isEmpty, omit } from "lodash";
 import { postMessage, withEcho } from "../../utilities";
 import Game from "../../Game";
-import { getLocalConfig } from "../../Game/online";
+import { getLocalConfig, withUnseen } from "../../Game/online";
 import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
 import Linenum from "../../Game/PTN/Linenum";
@@ -518,6 +518,16 @@ export const SET_GAME = function (state, game) {
     }
   }
   Vue.prototype.$game = game;
+  if (game.config.unseen) {
+    // It's on screen now
+    game.config = withUnseen(game.config);
+    const listed = state.list.find(
+      ({ config }) => config?.id === game.config.id
+    );
+    if (listed) {
+      listed.config = withUnseen(listed.config);
+    }
+  }
   migrateGameAnnotations(game);
   state.name = game.name;
   state.board = game.board.output.board;
@@ -578,6 +588,13 @@ export const ADD_GAME = (state, game) => {
     highlighterSquares: game.highlighterSquares,
     annotations: game.annotations,
   });
+};
+
+export const SET_UNSEEN = (state, { id, unseen }) => {
+  const listed = state.list.find(({ config }) => config?.id === id);
+  if (listed) {
+    listed.config = withUnseen(listed.config, unseen);
+  }
 };
 
 export const ADD_GAMES = (state, { games, index }) => {
@@ -659,6 +676,11 @@ export const SAVE_CURRENT_GAME = (state) => {
       state.list[0].history = game.history.concat();
       state.list[0].historyIndex = game.historyIndex;
       Vue.set(state.list[0], "annotations", game.annotations);
+      // How far an online game is synced moves on with its moves
+      const { id, isOnline } = game.config;
+      if (isOnline && state.list[0].config?.id === id) {
+        state.list[0].config = { ...game.config };
+      }
     }
   }
 };

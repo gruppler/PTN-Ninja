@@ -27,7 +27,7 @@
         :color="iconColor"
         :style="isPlaytakOption && !isPlaytakConnected ? 'opacity: 0.4' : ''"
       >
-        <q-badge v-if="option.config.unseen" floating />
+        <q-badge v-if="unseen" :label="unseen" floating />
       </q-icon>
     </q-item-section>
     <q-item-section class="fg-inherit">
@@ -147,6 +147,11 @@ export default {
       } else {
         return null;
       }
+    },
+    // How many new moves there are, or that something else changed
+    unseen() {
+      const unseen = this.option.config.unseen;
+      return unseen === true ? "!" : unseen;
     },
     komi() {
       return (

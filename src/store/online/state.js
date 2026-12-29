@@ -16,6 +16,8 @@ export default function () {
     // Open games reserved for the user, who hasn't joined yet
     gamesInvitedPublic: {},
     gamesInvitedPrivate: {},
+    // The open games followed while they aren't the current one
+    gamesBackground: {},
     gamesPrivate_branches: {},
     gamesPublic_branches: {},
     analyses: {},

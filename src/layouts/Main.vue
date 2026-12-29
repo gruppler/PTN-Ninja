@@ -517,6 +517,9 @@ export default {
     isLocked() {
       return this.$store.getters["online/isLocked"];
     },
+    backgroundGames() {
+      return this.$store.getters["online/backgroundGames"];
+    },
     isLockedRoute() {
       return (
         (this.isLocked && LOCKED_ROUTES.includes(this.$route.name)) ||
@@ -1303,6 +1306,12 @@ export default {
         if (!hasAnalysis) {
           this.$store.dispatch("analysis/STOP_ALL");
         }
+      },
+    },
+    backgroundGames: {
+      immediate: true,
+      handler(games) {
+        this.$store.dispatch("online/FOLLOW_BACKGROUND_GAMES", games);
       },
     },
     isLockedRoute: {

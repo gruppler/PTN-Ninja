@@ -307,3 +307,27 @@ export const heldPly = (state, getters) =>
   getters.sendStatus(getters.syncedPlyCount) !== "sending"
     ? getters.unsentPly
     : null;
+
+// How many open games are followed while they aren't the current one
+const MAX_BACKGROUND_GAMES = 10;
+
+// The open online games to follow in the background: those opened last that,
+// when they were last on screen, hadn't ended
+export const backgroundGames = (state, getters, rootState) =>
+  state.user
+    ? rootState.game.list
+        .map(({ config }) => config)
+        .filter(
+          (config) =>
+            config &&
+            config.isOnline &&
+            config.id &&
+            !config.hasEnded &&
+            config.id !== rootState.game.config.id
+        )
+        .slice(0, MAX_BACKGROUND_GAMES)
+        .map(({ id, isPrivate, collection }) => ({
+          id,
+          isPrivate: isPrivate ?? collection === "gamesPrivate",
+        }))
+    : [];

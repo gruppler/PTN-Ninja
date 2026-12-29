@@ -1,0 +1,315 @@
+// @ts-check
+// Online games that are open but not the current one: the game selector says how
+// many moves were made since they were last on screen, and nothing else does
+const { test, expect } = require("@playwright/test");
+const {
+  FIRESTORE,
+  createAccount,
+  deleteTakbotGame,
+  seedTakbotGame,
+  setTakbotPlies,
+  signIn,
+  signInAsGuest,
+  takbotGameID,
+} = require("./helpers");
+
+test.describe.configure({ timeout: 90000 });
+
+const TIMEOUT = 15000;
+const PLIES = ["a1", "e5", "c3"];
+const NOTICE = "This game was ended in Discord";
+
+const dispatch = (page, action, payload) =>
+  page.evaluate(
+    async ([action, payload]) => {
+      await window.app.$store.dispatch(action, payload);
+    },
+    [action, payload]
+  );
+
+const waitForGame = (page, id) =>
+  page.waitForFunction(
+    (id) => {
+      const store = window.app && window.app.$store;
+      const current = store && store.state.online?.currentGame;
+      return (
+        current &&
+        current.id === id &&
+        current.game &&
+        store.state.game.config.id === id
+      );
+    },
+    id,
+    { timeout: 30000 }
+  );
+
+/** Every ply of the game, those in branches marked */
+const plies = (page) =>
+  page.evaluate(() =>
+    window.app.$game.plies
+      .filter((ply) => ply && ply.text !== "--")
+      .map((ply) => (ply.branch ? "~" : "") + ply.text)
+  );
+
+const expectPlies = (page, expected) =>
+  expect.poll(() => plies(page), { timeout: TIMEOUT }).toEqual(expected);
+
+const listedIDs = (page) =>
+  page.evaluate(() =>
+    window.app.$store.state.game.list.map(({ config }) => (config || {}).id)
+  );
+
+/** Each open game's badge, by its id, as the game selector's rows show them */
+async function rowBadges(page) {
+  const ids = await listedIDs(page);
+  await page.locator(".game-selector .q-field__native").click();
+  const rows = page.locator(".game-selector-option");
+  await expect(rows).toHaveCount(ids.length);
+  const badges = await rows.evaluateAll((els) =>
+    els.map((el) => {
+      const badge = el.querySelector(".q-badge");
+      return badge && badge.textContent.trim();
+    })
+  );
+  await page
+    .locator(".q-header .q-toolbar")
+    .first()
+    .click({ force: true, position: { x: 2, y: 2 } });
+  await expect(rows).toHaveCount(0);
+  return Object.fromEntries(ids.map((id, i) => [id, badges[i]]));
+}
+
+/** The selector's own badge: how many games have something new */
+const selectorBadge = (page) =>
+  page.locator(".game-selector .q-field__append .q-badge");
+
+const expectBadge = async (page, id, text) => {
+  await expect(selectorBadge(page)).toHaveText("1", { timeout: TIMEOUT });
+  await expect
+    .poll(async () => (await rowBadges(page))[id], { timeout: TIMEOUT })
+    .toBe(text);
+};
+
+/** The ids of the games followed in the background, and the current one's */
+const followed = (page) =>
+  page.evaluate(() =>
+    Object.keys(window.app.$store.state.online.listeners)
+      .filter((key) => /^(background|game):/.test(key))
+      .map((key) => key.replace(/^background:.*:/, "background:"))
+      .sort()
+  );
+
+const expectFollowed = (page, expected) =>
+  expect
+    .poll(() => followed(page), { timeout: TIMEOUT })
+    .toEqual(expected.sort());
+
+const select = async (page, id) =>
+  dispatch(page, "game/SELECT_GAME", {
+    index: (await listedIDs(page)).indexOf(id),
+  });
+
+/** Open two mirrored games as a guest: `b` in the background, `a` current */
+async function openTwo(page, config = {}) {
+  const [a, b] = [takbotGameID(), takbotGameID()];
+  await seedTakbotGame(b, { plies: PLIES, config });
+  await seedTakbotGame(a, { plies: ["b1", "b5"] });
+  await signInAsGuest(page);
+  for (const [id, plies] of [
+    [b, PLIES],
+    [a, ["b1", "b5"]],
+  ]) {
+    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await waitForGame(page, id);
+    await expectPlies(page, plies);
+  }
+  await expectFollowed(page, [`background:${b}`, `game:${a}`]);
+  await expect(selectorBadge(page)).toHaveCount(0);
+  return { a, b };
+}
+
+for (const [which, config] of [
+  ["a", {}],
+  ["a locked", { scratchboard: false }],
+]) {
+  test(`${which} background game counts its new moves until it's opened`, async ({
+    page,
+  }) => {
+    const { a, b } = await openTwo(page, config);
+    await setTakbotPlies(b, [...PLIES, "d4", "c4"]);
+    await expectBadge(page, b, "2");
+    expect((await rowBadges(page))[a]).toBeNull();
+
+    // It's still there after a reload
+    await page.waitForTimeout(500);
+    await page.goto("/");
+    await waitForGame(page, a);
+    await expectBadge(page, b, "2");
+    // And without the server
+    await page.route(`${FIRESTORE}/**`, (route) => route.abort());
+    await page.waitForTimeout(500);
+    await page.goto("/");
+    await expectBadge(page, b, "2");
+    await page.unroute(`${FIRESTORE}/**`);
+    await page.goto("/");
+    await waitForGame(page, a);
+
+    await select(page, b);
+    await waitForGame(page, b);
+    await expectPlies(page, [...PLIES, "d4", "c4"]);
+    await expect(selectorBadge(page)).toHaveCount(0);
+    expect(await rowBadges(page)).toMatchObject({ [a]: null, [b]: null });
+    await expectFollowed(page, [`background:${a}`, `game:${b}`]);
+
+    // The game on screen never gets one, nor does it have one when it's left
+    await setTakbotPlies(b, [...PLIES, "d4", "c4", "b2"]);
+    await expectPlies(page, [...PLIES, "d4", "c4", "b2"]);
+    await expect(selectorBadge(page)).toHaveCount(0);
+    await select(page, a);
+    await waitForGame(page, a);
+    await page.waitForTimeout(2000);
+    await expect(selectorBadge(page)).toHaveCount(0);
+    await page.goto("/");
+    await waitForGame(page, a);
+    await page.waitForTimeout(1500);
+    await expect(selectorBadge(page)).toHaveCount(0);
+  });
+}
+
+test("a takeback in a background game shows without any new moves", async ({
+  page,
+}) => {
+  const { b } = await openTwo(page);
+  // One move fewer
+  await setTakbotPlies(b, PLIES.slice(0, 2));
+  await expectBadge(page, b, "!");
+  // Another in its place
+  await setTakbotPlies(b, ["a1", "e5", "d4"], { tps: "x5/x5/x5/x5/1,x4 1 1" });
+  await page.waitForTimeout(1000);
+  await expectBadge(page, b, "!");
+  await select(page, b);
+  await expectPlies(page, ["a1", "e5", "d4"]);
+  await expect(selectorBadge(page)).toHaveCount(0);
+});
+
+test("background games are followed only while they're open, 10 at most", async ({
+  page,
+}) => {
+  const { a, b } = await openTwo(page);
+  await dispatch(page, "game/REMOVE_GAME", (await listedIDs(page)).indexOf(b));
+  await expectFollowed(page, [`game:${a}`]);
+
+  const ids = Array.from({ length: 12 }, takbotGameID);
+  for (const id of ids) {
+    await seedTakbotGame(id, { plies: PLIES });
+    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await waitForGame(page, id);
+  }
+  const current = ids.pop();
+  await expectFollowed(page, [
+    `game:${current}`,
+    ...ids.slice(-10).map((id) => `background:${id}`),
+  ]);
+
+  // Signing in as someone else follows them anew, once each
+  await signIn(page, await createAccount(uniqueName("Alice")));
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const { listeners, user } = window.app.$store.state.online;
+          const keys = Object.keys(listeners).filter((key) =>
+            key.startsWith("background:")
+          );
+          return [
+            keys.length,
+            keys.every((key) => key.startsWith(`background:${user.uid}:`)),
+          ];
+        }),
+      { timeout: TIMEOUT }
+    )
+    .toEqual([10, true]);
+});
+
+let counter = 0;
+const uniqueName = (prefix) =>
+  `${prefix}${Date.now().toString(36)}${counter++}`;
+
+test("nothing but the badge tells of a background game", async ({ page }) => {
+  const notices = [];
+  await page.exposeFunction("onNotice", (text) => notices.push(text));
+  await page.addInitScript(() => {
+    // Every notification and dialog
+    new MutationObserver((mutations) =>
+      mutations.forEach(({ addedNodes }) =>
+        addedNodes.forEach((node) => {
+          if (node.nodeType !== 1) return;
+          for (const selector of [".q-notification", ".q-dialog"]) {
+            if (node.matches(selector) || node.querySelector(selector)) {
+              window.onNotice(`${selector} ${node.textContent}`);
+            }
+          }
+        })
+      )
+    ).observe(document, { childList: true, subtree: true });
+    window.Notification = function () {
+      window.onNotice("browser notification");
+    };
+  });
+  const { a, b } = await openTwo(page);
+  const soundsAskedFor = () =>
+    page.evaluate(() => {
+      if (!window.testPlayer) {
+        // The dev build names its modules by their paths
+        window.webpackJsonp.push([
+          ["background-spec"],
+          {
+            "background-spec": (module, exports, require) => {
+              window.testPlayer = require("./src/sound/player.js").player;
+            },
+          },
+          [["background-spec", "app", "vendor"]],
+        ]);
+      }
+      return window.testPlayer.played;
+    });
+  // (moving through the current game does ask for one)
+  await dispatch(page, "ui/SET_UI", ["soundNavigation", true]);
+  const before = await soundsAskedFor();
+  await dispatch(page, "game/PREV", { half: false, times: 1 });
+  await dispatch(page, "game/NEXT", { half: false, times: 1 });
+  await expect.poll(soundsAskedFor).toBeGreaterThan(before);
+  await page.waitForTimeout(1500);
+  const sounds = await soundsAskedFor();
+  notices.length = 0;
+
+  await setTakbotPlies(b, [...PLIES, "d4"]);
+  await expect(selectorBadge(page)).toHaveText("1", { timeout: TIMEOUT });
+  await setTakbotPlies(b, PLIES.slice(0, 2));
+  await page.waitForTimeout(1000);
+  await setTakbotPlies(b, PLIES, { hasEnded: true, result: "R-0" });
+  await page.waitForTimeout(1500);
+  await deleteTakbotGame(b);
+  await page.waitForTimeout(2000);
+  expect(notices).toEqual([]);
+  expect(await soundsAskedFor()).toBe(sounds);
+  await expectBadge(page, b, "!");
+  expect((await listedIDs(page))[0]).toBe(a);
+});
+
+test("a background game ended in Discord has a badge, and its notice once it's opened", async ({
+  page,
+}) => {
+  const { b } = await openTwo(page);
+  await deleteTakbotGame(b);
+  await expectBadge(page, b, "!");
+  const notice = page.locator(".q-notification", { hasText: NOTICE });
+  await expect(notice).toHaveCount(0);
+  await select(page, b);
+  await expect(notice).toHaveCount(1, { timeout: TIMEOUT });
+  await expectPlies(page, PLIES);
+  await expect(selectorBadge(page)).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.app.$store.state.game.config.unseen)
+  ).toBeUndefined();
+});

@@ -15,7 +15,12 @@ import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
-import { getLocalConfig, isLockedConfig, isMirrored } from "../../Game/online";
+import {
+  getLocalConfig,
+  isLockedConfig,
+  isMirrored,
+  withUnseen,
+} from "../../Game/online";
 import TPS from "../../Game/PTN/TPS";
 import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
@@ -179,7 +184,11 @@ export const SET_GAME = function ({ commit, dispatch }, game) {
 
   const title = game.name + " — " + i18n.t("app_title");
   const previousConfig = this.state.game.config;
+  const hadUnseen = Boolean(game.config && game.config.unseen);
   commit("SET_GAME", game);
+  if (hadUnseen) {
+    dispatch("SAVE_CURRENT_GAME", false);
+  }
 
   // Stop listening to the previous online game, and listen to this one once
   // signed in (online/INIT listens to it otherwise)
@@ -1747,6 +1756,28 @@ export const APPLY_TRANSFORM = function (
     this.dispatch("ui/RESET_TRANSFORM");
     dispatch("SAVE_CURRENT_GAME", true);
   });
+};
+
+// Set what's new in an open online game that isn't the current one: a number of
+// moves, true for any other change, or nothing
+export const SET_UNSEEN = async function ({ commit, state }, { id, unseen }) {
+  const { config } = state.list.find((game) => game.config?.id === id) || {};
+  if (!config || (config.unseen || false) === (unseen || false)) {
+    return;
+  }
+  commit("SET_UNSEEN", { id, unseen });
+  try {
+    // All at once, so as not to undo a change to the record in between
+    const { store, done } = gamesDB.transaction("games", "readwrite");
+    const record = await store.get(id);
+    if (record) {
+      await store.put({ ...record, config: withUnseen(record.config, unseen) });
+    }
+    await done;
+  } catch (error) {
+    // Not worth a notice: it's found out again when the game is followed next
+    console.error(error);
+  }
 };
 
 export const SELECT_GAME = function (

@@ -819,7 +819,7 @@ export const LISTEN_DOC = function (
             commit("REMOVE", { stateKey, stateID });
           }
           if (isFunction(state.listeners[key].next)) {
-            state.listeners[key].next(doc);
+            state.listeners[key].next(doc, snapshot.metadata);
           }
           if (
             isFunction(missing) &&

@@ -479,6 +479,11 @@ const getRemoteConfig = (game, uid) => {
       ? { scratchboard: config.scratchboard }
       : {}),
     hasEnded: !!(game.state && game.state.hasEnded),
+    // The position that's been on screen, to tell if it changes (getUnseen)
+    seen: {
+      plyIndex: (game.state && game.state.plyIndex) || 0,
+      tps: (game.state && game.state.tps) || "",
+    },
   };
 };
 
@@ -680,6 +685,88 @@ export const UNLISTEN_GAME = function ({ commit, dispatch, state }, id) {
     commit("CLEAR_CURRENT_GAME");
   }
 };
+
+//#region Background games
+
+// What's new in a game's document since the game was last on screen, by its
+// local config: how many moves, or true if it changed otherwise (it ended, or
+// moves were taken back). The document has the number of plies and the position,
+// so the moves themselves aren't loaded
+const getUnseen = (config, { state }) => {
+  const { hasEnded, plyIndex = 0, tps } = state || {};
+  const synced = parseInt(config.syncedMainline, 10) || 0;
+  if (plyIndex > synced) {
+    return plyIndex - synced;
+  }
+  const seen = config.seen;
+  return Boolean(
+    plyIndex < synced ||
+      (hasEnded && !config.hasEnded) ||
+      (seen && seen.plyIndex === plyIndex && seen.tps !== tps)
+  );
+};
+
+const BACKGROUND = "background:";
+
+// Follow these open games' documents, and no others, as the current user. All
+// that comes of it is what the game selector shows as unseen: the games
+// themselves only change once they're opened
+export const FOLLOW_BACKGROUND_GAMES = function (
+  { commit, dispatch, rootState, state },
+  games
+) {
+  const uid = state.user && state.user.uid;
+  const keyOf = ({ id }) => `${BACKGROUND}${uid}:${id}`;
+  const keys = games.map(keyOf);
+  Object.keys(state.listeners)
+    .filter((key) => key.startsWith(BACKGROUND) && !keys.includes(key))
+    .forEach((key) => {
+      dispatch("UNLISTEN", key);
+      commit("REMOVE", {
+        stateKey: "gamesBackground",
+        stateID: key.split(":").pop(),
+      });
+    });
+
+  games.forEach(({ id, isPrivate }) => {
+    const listenerPath = keyOf({ id });
+    if (state.listeners[listenerPath]) {
+      return;
+    }
+    const setUnseen = (getValue) => {
+      const listed = rootState.game.list.find(
+        ({ config }) => config && config.isOnline && config.id === id
+      );
+      if (listed && rootState.game.config.id !== id) {
+        dispatch(
+          "game/SET_UNSEEN",
+          { id, unseen: getValue(listed.config) },
+          { root: true }
+        );
+      }
+    };
+    dispatch("LISTEN_DOC", {
+      converter: gameConverter,
+      path: gamePath(id, isPrivate),
+      stateKey: "gamesBackground",
+      listenerPath,
+      unlisten: true,
+      // (a cached document may be older than what's been seen)
+      next: (game, { fromCache }) => {
+        if (game && !fromCache) {
+          setUnseen((config) => getUnseen(config, game));
+        }
+      },
+      missing: () => setUnseen((config) => config.unseen || isMirrored(config)),
+      error: (reason) => {
+        console.error(reason);
+        dispatch("UNLISTEN", listenerPath);
+      },
+    });
+  });
+};
+
+//#endregion
 
 const timeOf = (doc) => {
   const date = doc && doc.updatedAt;

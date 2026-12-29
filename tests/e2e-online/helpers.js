@@ -169,7 +169,8 @@ const takbotGames = {};
 /**
  * Write a 5x5 game mirrored from takBot: its document and its root branch.
  * A ply is a string, or { ply, comments }. `players` are the raw Discord names,
- * `config` and `tags` are added to those the bot writes for a live game.
+ * `config` and `tags` are added to those the bot writes for a live game. `tps`
+ * is the position the document gives, which isn't worked out from the plies.
  */
 async function seedTakbotGame(
   id,
@@ -181,9 +182,10 @@ async function seedTakbotGame(
     players = takbotPlayers(id),
     config = {},
     tags = {},
+    tps = "x5/x5/x5/x5/x5 1 1",
   } = {}
 ) {
-  takbotGames[id] = { discord, players, config, tags };
+  takbotGames[id] = { discord, players, config, tags, tps };
   const [player1, player2] = players;
   const createdAt = new Date(Number(id.slice(0, 13)));
   const updatedAt = new Date();
@@ -209,7 +211,7 @@ async function seedTakbotGame(
       ...tags,
     },
     state: {
-      tps: "x5/x5/x5/x5/x5 1 1",
+      tps,
       plyIndex: plies.length,
       hasEnded,
       result,
@@ -235,8 +237,8 @@ async function seedTakbotGame(
 }
 
 /** Rewrite a seeded takBot game with these plies, as takBot does */
-const setTakbotPlies = (id, plies, { hasEnded = false, result = "" } = {}) =>
-  seedTakbotGame(id, { ...takbotGames[id], plies, hasEnded, result });
+const setTakbotPlies = (id, plies, options = {}) =>
+  seedTakbotGame(id, { ...takbotGames[id], plies, ...options });
 
 module.exports = {
   createAccount,
