@@ -34,6 +34,19 @@ export const isLockedConfig = (config) =>
       !config.hasEnded
   );
 
+// The seat of a Discord account in a mirrored game: 1 or 2, 0 if it isn't
+// playing, or null if the config doesn't say who plays
+export const getDiscordSeat = (config, discordId) =>
+  config && Array.isArray(config.discordIds)
+    ? config.discordIds.indexOf(discordId) + 1
+    : null;
+
+// Whether such a game is locked to this user: to everyone but a Discord account
+// known not to be playing it. The one rule for the current game and any other
+export const isLockedFor = (config, user) =>
+  isLockedConfig(config) &&
+  !(user && user.discordId && getDiscordSeat(config, user.discordId) === 0);
+
 // What a local game's config has because it's a copy of an online game: which
 // one, who's in it, and how far it's synced
 const ONLINE_CONFIG = [

@@ -83,6 +83,10 @@ function dispatchNext() {
   worker.postMessage(item.request);
 }
 
+// Whether marking moves would be help the viewer isn't allowed: an automatic
+// mark says what analysis would (game/hidesAnalysis)
+const isHidden = () => Boolean(store.getters["game/hidesAnalysis"]);
+
 /**
  * Query whether a single position is in tak (immediate road-win threat).
  *
@@ -91,7 +95,7 @@ function dispatchNext() {
  * @returns {Promise<{ tak: boolean }>}
  */
 export function checkPosition(tps, size) {
-  if (store.getters["online/isLocked"]) {
+  if (isHidden()) {
     return Promise.reject(new Error("This game doesn't allow analysis yet"));
   }
   ensureWorker();
@@ -515,8 +519,10 @@ function isEngineRoadWin(tpsBefore, plyText, simulate, currentRoads = null) {
 }
 
 // The mark a new ply earns: tinue when an engine has it as a forced road win,
-// otherwise tak when it leaves the opponent in tak
-const autoMark = (isTinue, isTak) => (isTinue ? "tinue" : !!isTak);
+// otherwise tak when it leaves the opponent in tak. None where analysis is
+// hidden, not even the tinue that saved results would show
+const autoMark = (isTinue, isTak) =>
+  !isHidden() && (isTinue ? "tinue" : !!isTak);
 
 /**
  * Pre-check whether applying `plyInput` at the current board state puts

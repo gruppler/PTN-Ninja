@@ -21,7 +21,7 @@ import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
 import { storedUI } from "../../utils/materials";
 import { themeID } from "../../utils/themeNames";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
-import { isLockedConfig } from "../../Game/online";
+import { isLockedFor } from "../../Game/online";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
 import {
@@ -403,7 +403,7 @@ export const EXPORT_PTN = ({ dispatch, rootGetters, rootState }, games) => {
   games = games.filter((game) =>
     game === Vue.prototype.$game || game === rootState.game.list[0]
       ? !rootGetters["online/isLocked"]
-      : !isLockedConfig(game.config)
+      : !isLockedFor(game.config, rootState.online && rootState.online.user)
   );
   if (!games.length) {
     return;

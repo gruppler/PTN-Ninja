@@ -2,8 +2,9 @@ import { LocalStorage } from "quasar";
 import Vue from "vue";
 import { parseTPS } from "tps-ninja/src/Board.js";
 import {
+  getDiscordSeat,
   getPlayer,
-  isLockedConfig,
+  isLockedFor,
   isMirrored as isMirroredGame,
 } from "../../Game/online";
 
@@ -38,11 +39,9 @@ export const isMirrored = (state, getters, rootState) =>
   );
 
 // Whether the current game is a mirrored one that forbids help, hasn't ended
-// and locks this user out: no moves or edits, no analysis, and nothing that
-// takes it elsewhere. Someone who has shown, by their Discord account, that
-// they aren't playing is let in. Its document decides once it's here; until
-// then, or without it, the local game's config does, and nobody is let in, as
-// it doesn't say who plays
+// and locks this user out (isLockedFor): no moves or edits, no analysis, and
+// nothing that takes it elsewhere. Its document decides once it's here; until
+// then, or without it, the local game's config does
 export const isLocked = (state, getters, rootState) => {
   const config = rootState.game.config;
   if (!config || !config.isOnline) {
@@ -50,17 +49,18 @@ export const isLocked = (state, getters, rootState) => {
   }
   const game = getters.isCurrentGame ? state.currentGame.game : null;
   if (!game) {
-    return isLockedConfig(config);
+    return isLockedFor(config, state.user);
   }
-  if (state.user && state.user.discordId && !getters.discordSeat) {
-    return false;
-  }
-  return isLockedConfig({
-    isOnline: true,
-    source: game.source,
-    scratchboard: game.config && game.config.scratchboard,
-    hasEnded: getters.hasEnded || config.hasEnded,
-  });
+  return isLockedFor(
+    {
+      isOnline: true,
+      source: game.source,
+      scratchboard: game.config && game.config.scratchboard,
+      discordIds: game.config && game.config.discordIds,
+      hasEnded: getters.hasEnded || config.hasEnded,
+    },
+    state.user
+  );
 };
 
 // The current game's Discord thread, if takBot says it has one that's still
@@ -91,15 +91,22 @@ export const discordSeat = (state, getters) => {
 };
 
 // Whether the user may be one of the current game's players by their Discord
-// account: it isn't yet known who the user is, or they have a Discord account
-// and it has a seat, or the game's document, which says who plays, isn't here
-export const mayBeDiscordPlayer = (state, getters) =>
-  !state.user ||
-  Boolean(
+// account: it isn't yet known who the user is, or their Discord account has a
+// seat, or nothing says who plays. The document says, or without it the local
+// game's config
+export const mayBeDiscordPlayer = (state, getters, rootState) => {
+  if (!state.user) {
+    return true;
+  }
+  const game = getters.isCurrentGame && state.currentGame.game;
+  return Boolean(
     state.user.discordId &&
-      (getters.discordSeat ||
-        !(getters.isCurrentGame && state.currentGame.game))
+      getDiscordSeat(
+        game ? game.config : rootState.game.config,
+        state.user.discordId
+      ) !== 0
   );
+};
 
 export const syncedPlyCount = (state) => {
   const root = state.currentGame && state.currentGame.root;

@@ -90,7 +90,8 @@ const isOngoingOnline = (state, rootGetters) => {
 // (online/isLocked); others watching may analyze it. Any other online game
 // hides it from everyone until it ends. Everything that analyzes, or shows what
 // engines or openings say about a position (wherever that was found out), goes
-// by this. Annotations, notes and the marks on moves don't
+// by this, automatic tak and tinue marks included. Showing annotations, notes
+// and the marks moves already have doesn't
 export const hidesAnalysis = (state, getters, rootState, rootGetters) =>
   isOngoingOnline(state, rootGetters) &&
   (!rootGetters["online/isMirrored"] ||

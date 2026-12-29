@@ -890,7 +890,7 @@ const VIEWERS = {
  * Sign in as `viewer`, know an evaluation of every position of the game, and
  * open it
  */
-async function openAs(page, viewer, scratchboard) {
+async function openAs(page, viewer, scratchboard, moves = PLIES) {
   const { enter, connects, plays } = VIEWERS[viewer];
   const me = discordID();
   await enter(page);
@@ -899,14 +899,16 @@ async function openAs(page, viewer, scratchboard) {
   }
   const id = takbotGameID();
   await seedTakbotGame(id, {
-    plies: PLIES,
+    plies: moves,
     discord: DISCORD,
     config: { scratchboard, discordIds: [plays ? me : "1", "2"] },
   });
   await evaluateElsewhere(page);
   await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
   await waitForGame(page, id);
-  await expect.poll(() => plies(page), { timeout: TIMEOUT }).toEqual(PLIES);
+  await expect
+    .poll(() => plies(page), { timeout: TIMEOUT })
+    .toEqual(moves.map((ply) => ply.replace(/['"]/g, "")));
   return id;
 }
 
@@ -1017,16 +1019,17 @@ for (const [who, plays] of [
   });
 }
 
-for (const scratchboard of [true, false]) {
+// Without the document, the local game's copy of who plays is what's left
+for (const [viewer, scratchboard] of [
+  ["a Discord account that's playing", true],
+  ["a Discord account that's playing", false],
+  ["a Discord account that isn't playing", false],
+]) {
   const board = scratchboard ? "with" : "without";
-  test(`a Discord account isn't shown analysis of a game ${board} a scratchboard until its document says who plays`, async ({
+  test(`${viewer} is still known in a game ${board} a scratchboard without its document`, async ({
     page,
   }) => {
-    const id = await openAs(
-      page,
-      "a Discord account that's playing",
-      scratchboard
-    );
+    const id = await openAs(page, viewer, scratchboard);
     await page.waitForTimeout(500);
     await page.route(`${FIRESTORE}/**`, (route) => route.abort());
     await page.goto("/");
@@ -1034,6 +1037,16 @@ for (const scratchboard of [true, false]) {
     await page.waitForFunction(
       () => window.app.$store.state.online.user?.discordId
     );
+    const plays = viewer.endsWith("that's playing");
+    expect(await getter(page, "game/hidesAnalysis")).toBe(plays);
+    expect(await getter(page, "online/isLocked")).toBe(plays && !scratchboard);
+
+    // Nor is a seat taken for granted if the copy doesn't say
+    await page.evaluate(() => {
+      const { commit, state } = window.app.$store;
+      const { discordIds, ...config } = state.game.config;
+      commit("game/SET_CONFIG", config);
+    });
     expect(await getter(page, "game/hidesAnalysis")).toBe(true);
     expect(await getter(page, "online/isLocked")).toBe(!scratchboard);
   });
@@ -1081,6 +1094,137 @@ for (const [viewer, scratchboard] of [
       playing || !scratchboard
     );
     await expect(signInLine(page)).toHaveCount(playing ? 0 : 1);
+  });
+}
+
+/* Marks the app adds by itself are help too */
+
+// White's flat at e2 leaves a2 to finish the road. Black's c4 was marked in
+// Discord
+const TAK_PLIES = ["a1", "e5", "b2", "a4", "c2", "b4", "d2", "c4'"];
+
+for (const [viewer, marks] of [
+  ["a Discord account that's playing", false],
+  ["a Discord account that isn't playing", true],
+]) {
+  test(`${viewer} ${
+    marks ? "may have" : "isn't given"
+  } automatic marks on a scratch move`, async ({ page }) => {
+    await openAs(page, viewer, true, TAK_PLIES);
+    await withBots(page);
+    await dispatch(page, "ui/SET_UI", ["autoAnnotateTak", true]);
+    await dispatch(page, "game/LAST");
+    // An engine's solved road win, as saved results and live ones give it
+    const mark = await page.evaluate(async () => {
+      const { commit } = window.app.$store;
+      const { tpsAfter } = window.app.$game.plies[7];
+      commit("analysis/SET_BOT_POSITION", {
+        botID: "tiltak",
+        tps: tpsAfter,
+        suggestions: [
+          { ply: "e2", followingPlies: ["e1", "a2"], scoreText: "R2" },
+        ],
+      });
+      return window.testTak.checkPlyForTak(window.app.$game, "e2");
+    });
+    expect(mark).toBe(marks ? "tinue" : false);
+
+    const ptn = () => page.evaluate(() => window.app.$game.ptn);
+    await dispatch(page, "game/INSERT_PLY", "e2");
+    await page.waitForTimeout(1000);
+    // No online game is marked as its moves are played
+    expect(await ptn()).toMatch(/c4'\s+5\. e2(?!['"])/);
+
+    // Nor, for a player, when the marking is asked for outright
+    await page.evaluate(async () => {
+      const { $game } = window.app;
+      await window.testTak.annotatePlies($game, $game.plies.slice(-1));
+    });
+    expect(await ptn()).toMatch(
+      marks ? /c4'\s+5\. e2'/ : /c4'\s+5\. e2(?!['"])/
+    );
+    if (!marks) {
+      await page.evaluate(() => window.testTak.annotateGame(window.app.$game));
+      expect(await ptn()).toMatch(/c4'\s+5\. e2(?!['"])/);
+    }
+  });
+}
+
+test("a player's scratch moves can be marked once the game ends", async ({
+  page,
+}) => {
+  const id = await openAs(
+    page,
+    "a Discord account that's playing",
+    true,
+    TAK_PLIES
+  );
+  await withBots(page);
+  await setTakbotPlies(id, [...TAK_PLIES, "e2"], {
+    hasEnded: true,
+    result: "abandoned",
+  });
+  await expect
+    .poll(() => getter(page, "online/hasEnded"), { timeout: TIMEOUT })
+    .toBe(true);
+  await expect.poll(() => plies(page), { timeout: TIMEOUT }).toContain("e2");
+  await page.evaluate(async () => {
+    const { $game } = window.app;
+    await window.testTak.annotatePlies($game, $game.plies.slice(-1));
+  });
+  expect(await page.evaluate(() => window.app.$game.ptn)).toMatch(/e2'/);
+});
+
+/* Downloads follow the same rule as the rest */
+
+for (const [viewer, allowed] of [
+  ["a guest", false],
+  ["a Discord account that's playing", false],
+  ["a Discord account that isn't playing", true],
+]) {
+  test(`${viewer} ${
+    allowed ? "can" : "can't"
+  } download a game without a scratchboard`, async ({ page }) => {
+    await openAs(page, viewer, false);
+    const name = await page.evaluate(() => window.app.$game.name);
+    await page.evaluate(() => {
+      window.downloaded = [];
+      window.app.$store.subscribeAction(({ type, payload }) => {
+        if (type === "ui/DOWNLOAD_FILES") {
+          window.downloaded.push(...payload.map((file) => file.name));
+        }
+      });
+    });
+    const exportGames = (all) =>
+      page.evaluate(async (all) => {
+        const { dispatch, state } = window.app.$store;
+        window.downloaded = [];
+        await dispatch("ui/EXPORT_PTN", all ? [...state.game.list] : undefined);
+        return window.downloaded;
+      }, all);
+
+    // As the current game
+    expect((await exportGames(false)).includes(`${name}.ptn`)).toBe(allowed);
+
+    // And as one of the others
+    await dispatch(page, "game/ADD_GAME", {
+      name: "Local",
+      ptn: '[Size "5"]\n\n1. a1 e5',
+    });
+    const files = await exportGames(true);
+    expect(files).toContain("Local.ptn");
+    expect(files.includes(`${name}.ptn`)).toBe(allowed);
+
+    // The dialog counts the same games
+    const count = await page.evaluate(
+      () => window.app.$store.state.game.list.length
+    );
+    await page.evaluate(() => {
+      window.app.$router.push({ name: "download" });
+    });
+    await expect(page.locator(".q-dialog")).toContainText(
+      `${allowed ? count : count - 1} Games`
+    );
   });
 }
 

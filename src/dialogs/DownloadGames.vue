@@ -50,7 +50,7 @@
 </template>
 
 <script>
-import { isLockedConfig } from "../Game/online";
+import { isLockedFor } from "../Game/online";
 
 export default {
   name: "CloseGames",
@@ -78,7 +78,8 @@ export default {
       );
     },
     unlocked() {
-      return this.chosen.filter((game) => !isLockedConfig(game.config));
+      const user = this.$store.state.online?.user;
+      return this.chosen.filter((game) => !isLockedFor(game.config, user));
     },
     hasLocked() {
       return this.unlocked.length < this.chosen.length;

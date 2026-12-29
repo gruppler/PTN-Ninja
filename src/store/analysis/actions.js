@@ -321,10 +321,10 @@ export const BOT_DISCONNECT = ({ state }) => {
   bots[state.botID].disconnect();
 };
 
-// Stop every engine, whichever game it's working on, and in a locked game the
-// Tak checker, which otherwise marks moves in any game
+// Stop every engine, whichever game it's working on, and where analysis is
+// hidden the Tak checker, which otherwise marks moves in any game
 export const STOP_ALL = ({ rootGetters }) => {
-  if (rootGetters["online/isLocked"]) {
+  if (rootGetters["game/hidesAnalysis"]) {
     cancelAnnotation();
   }
   Object.values(bots).forEach((bot) => bot.stopAll());
