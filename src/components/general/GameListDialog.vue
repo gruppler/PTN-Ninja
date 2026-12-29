@@ -14,14 +14,15 @@
       </dialog-header>
 
       <q-btn-toggle
-        class="game-list-tabs highlight no-border-radius"
+        class="game-list-tabs no-border-radius"
         :value="tab"
         @input="$emit('update:tab', $event)"
         :options="tabs"
         :ripple="false"
         :stack="isTall"
+        toggle-color="primary"
         spread
-        flat
+        unelevated
       />
 
       <q-toolbar class="q-px-none">
