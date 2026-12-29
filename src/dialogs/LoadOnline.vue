@@ -7,7 +7,7 @@
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="online" :title="$t('Online')">
+      <dialog-header icon="discord" :title="$t('Discord')">
         <template v-slot:buttons>
           <q-btn icon="add" @click="add" dense flat>
             <hint>{{ $t("Create") }}</hint>

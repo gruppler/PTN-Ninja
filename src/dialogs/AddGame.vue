@@ -42,12 +42,12 @@
                 <q-item-section>{{ $t("Files") }}</q-item-section>
               </q-item>
 
-              <!-- Online -->
+              <!-- Discord and online games -->
               <q-item :to="{ name: 'load-online' }" replace clickable v-ripple>
                 <q-item-section avatar>
-                  <q-icon name="online" />
+                  <q-icon name="discord" />
                 </q-item-section>
-                <q-item-section>{{ $t("Online") }}</q-item-section>
+                <q-item-section>{{ $t("Discord") }}</q-item-section>
               </q-item>
 
               <!-- PlayTak Game -->

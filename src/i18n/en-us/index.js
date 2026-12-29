@@ -107,6 +107,7 @@ export default {
   "Disable PTN Tools": "Disable PTN Tools",
   "Disable Undo": "Disable Undo",
   Discard: "Discard",
+  Discord: "Discord",
   Dismiss: "Dismiss",
   Disorder: "Disorder",
   Download: "Download",
