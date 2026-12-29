@@ -1,153 +1,126 @@
 <template>
-  <large-dialog
+  <GameListDialog
     ref="dialog"
     :value="model"
-    width="800px"
-    content-class="non-selectable playtak-game-dialog"
+    icon="playtak"
+    :title="$tc('PlayTak Game', 2)"
+    :tabs="tabs"
+    :tab.sync="tab"
+    :table-view.sync="tableView"
+    :list-loading="listLoading"
+    :loading="loading"
+    :selected-count="loadTargetIDs.length"
+    @ok="load"
     @before-show="init"
     @hide="hide"
     no-route-dismiss
     v-bind="$attrs"
   >
-    <template v-slot:header>
-      <q-card-section class="q-pa-sm">
-        <q-input
-          ref="input"
-          v-model="gameID"
-          @keyup.enter.capture.prevent="load"
-          :label="$t('PlayTak Game ID')"
-          :rules="[!gameID?.length || validateGameID]"
-          hide-bottom-space
-          clearable
-          autofocus
-          filled
-          :dark="$store.state.ui.theme.accentDark"
-        >
-          <template v-slot:append>
-            <q-icon
-              @click="clipboard"
-              name="clipboard"
-              class="q-field__focusable-action"
-              right
-            />
-          </template>
-        </q-input>
-      </q-card-section>
-
-      <q-separator :dark="$store.state.ui.theme.accentDark" />
-
-      <q-tabs v-model="tab" dense align="justify" active-color="primary">
-        <q-tab name="ongoing" :label="$t('Ongoing')" />
-        <q-tab name="past" :label="$t('Recent')" />
-      </q-tabs>
-
-      <q-separator :dark="$store.state.ui.theme.accentDark" />
+    <template v-slot:buttons>
+      <q-btn icon="open_in_new" @click="openPlayTakGamesPage" dense flat>
+        <hint>{{ $tc("PlayTak Game", 2) }}</hint>
+      </q-btn>
     </template>
 
-    <q-card class="playtak-game-card fit column no-wrap">
-      <!--
-        Filters live inside the card (not the q-header slot) so the q-header
-        stays a constant size. Dynamically resizing the q-header breaks
-        `.q-page-container` padding-top updates on iOS Safari when the
-        container is forced to `position: absolute` by this dialog's layout.
-      -->
-      <q-card-section v-if="tab === 'past'" class="q-pa-sm">
-        <div class="row items-center no-wrap q-col-gutter-sm">
-          <div class="col">
-            <q-input
-              v-model="pastPlayerFilter"
-              debounce="300"
-              :label="$t('Player Name')"
-              clearable
-              hide-bottom-space
-              filled
-              dense
-            >
-              <template v-slot:prepend>
-                <q-icon name="search" />
-              </template>
-            </q-input>
-          </div>
-
-          <div class="col playtak-type-filter">
-            <q-select
-              v-model="pastGameTypeFilter"
-              :label="$t('Type')"
-              :options="pastGameTypeOptions"
-              behavior="menu"
-              transition-show="none"
-              transition-hide="none"
-              emit-value
-              map-options
-              clearable
-              hide-bottom-space
-              filled
-              dense
-            />
-          </div>
-        </div>
-      </q-card-section>
-
-      <q-separator v-if="tab === 'past'" />
-
-      <q-card-section class="q-pa-none col column no-wrap">
-        <div class="playtak-game-table-area">
-          <PlayTakGameTable
-            :games="games"
-            :selected-ids="selectedGameIDs"
-            :loading="tableLoading"
-            :show-date="tab === 'past'"
-            :show-result="tab === 'past'"
-            :show-load-more-placeholder="tab === 'past' && pastGamesHasMore"
-            :error="listError"
-            :empty-text="$t('No Games')"
-            @select="selectGame"
-            @reach-end="handleTableReachEnd"
+    <template v-slot:toolbar>
+      <q-input
+        ref="input"
+        class="col q-pa-sm"
+        v-model="gameID"
+        @keyup.enter.capture.prevent="load"
+        :label="$t('PlayTak Game ID')"
+        :rules="[!gameID?.length || validateGameID]"
+        hide-bottom-space
+        clearable
+        autofocus
+        filled
+        dense
+        :dark="$store.state.ui.theme.accentDark"
+      >
+        <template v-slot:append>
+          <q-icon
+            @click="clipboard"
+            name="clipboard"
+            class="q-field__focusable-action"
+            right
           />
-        </div>
-
-        <div
-          v-if="listError && games.length"
-          class="text-negative q-px-md q-pb-sm"
-        >
-          {{ listError }}
-        </div>
-      </q-card-section>
-    </q-card>
-
-    <template v-slot:footer>
-      <q-separator />
-      <q-card-actions class="row items-center justify-between">
-        <q-btn
-          @click="openPlayTakGamesPage"
-          :label="$tc('PlayTak Game', 0)"
-          icon="open_in_new"
-          flat
-        />
-
-        <div class="row items-center">
-          <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
-          <q-btn
-            :label="$t('OK')"
-            :disabled="isLoadDisabled"
-            :loading="loading"
-            @click="load"
-            color="primary"
-            :flat="isLoadDisabled"
-          />
-        </div>
-      </q-card-actions>
+        </template>
+      </q-input>
     </template>
-  </large-dialog>
+
+    <!--
+      Filters live above the list (not in the q-header slot) so the q-header
+      stays a constant size. Dynamically resizing the q-header breaks
+      `.q-page-container` padding-top updates on iOS Safari when the
+      container is forced to `position: absolute` by GameListDialog's layout.
+    -->
+    <q-card-section v-if="tab === 'past'" class="q-pa-sm">
+      <div class="row items-center no-wrap q-col-gutter-sm">
+        <div class="col">
+          <q-input
+            v-model="pastPlayerFilter"
+            debounce="300"
+            :label="$t('Player Name')"
+            clearable
+            hide-bottom-space
+            filled
+            dense
+          >
+            <template v-slot:prepend>
+              <q-icon name="search" />
+            </template>
+          </q-input>
+        </div>
+
+        <div class="col playtak-type-filter">
+          <q-select
+            v-model="pastGameTypeFilter"
+            :label="$t('Type')"
+            :options="pastGameTypeOptions"
+            behavior="menu"
+            transition-show="none"
+            transition-hide="none"
+            emit-value
+            map-options
+            clearable
+            hide-bottom-space
+            filled
+            dense
+          />
+        </div>
+      </div>
+    </q-card-section>
+
+    <q-separator v-if="tab === 'past'" />
+
+    <PlayTakGameTable
+      :games="games"
+      :selected-ids="selectedGameIDs"
+      :table-view="tableView"
+      :show-date="tab === 'past'"
+      :show-result="tab === 'past'"
+      :show-load-more-placeholder="tab === 'past' && pastGamesHasMore"
+      :error="listError"
+      :empty-text="$t('No Games')"
+      @select="selectGame"
+      @reach-end="handleTableReachEnd"
+    />
+
+    <div v-if="listError && games.length" class="text-negative q-px-md q-py-sm">
+      {{ listError }}
+    </div>
+  </GameListDialog>
 </template>
 
 <script>
+import GameListDialog from "../components/general/GameListDialog.vue";
 import PlayTakGameTable from "../components/controls/PlayTakGameTable.vue";
 import { PLAYTAK_GAMES_URL } from "../store/game/playtak";
 
 export default {
   name: "PlayTakGame",
   components: {
+    GameListDialog,
     PlayTakGameTable,
   },
   props: {
@@ -159,7 +132,12 @@ export default {
       loading: false,
       listLoading: false,
       listError: "",
+      tabs: [
+        { value: "ongoing", icon: "ongoing", label: this.$t("Ongoing") },
+        { value: "past", icon: "recent", label: this.$t("Recent") },
+      ],
       tab: "ongoing",
+      tableView: false,
       gameID: "",
       selectedGameIDs: [],
       ongoingGames: [],
@@ -176,9 +154,6 @@ export default {
     },
     games() {
       return this.tab === "ongoing" ? this.ongoingGames : this.pastGames;
-    },
-    tableLoading() {
-      return this.listLoading;
     },
     pastPlayerFilter: {
       get() {
@@ -238,9 +213,8 @@ export default {
         { label: this.$t("Tournament"), value: "Tournament" },
       ];
     },
-    isLoadDisabled() {
-      const targetCount = this.getLoadTargetIDs().length;
-      return this.loading || targetCount === 0;
+    loadTargetIDs() {
+      return this.getLoadTargetIDs();
     },
   },
   watch: {
@@ -799,45 +773,6 @@ export default {
 </script>
 
 <style lang="scss">
-.playtak-game-dialog {
-  .q-layout {
-    > .absolute-full > .scroll {
-      height: 100%;
-      overflow: hidden;
-    }
-
-    &,
-    .q-page-container {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 0;
-      right: 0;
-    }
-  }
-
-  .q-page-container {
-    display: flex;
-    overflow: hidden !important;
-  }
-}
-
-.playtak-game-card {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.playtak-game-table-area {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  // Continue the flex chain so the child table can size via flex
-  // rather than `height: 100%`, which iOS Safari fails to resolve
-  // inside a `min-height: 0` flex child.
-  display: flex;
-  flex-direction: column;
-}
-
 .playtak-type-filter {
   min-width: 10rem;
 }

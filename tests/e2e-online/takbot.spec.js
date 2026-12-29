@@ -122,7 +122,7 @@ const listRow = (page, id) =>
   page.locator(".game-table tbody tr", { hasText: takbotPlayers(id)[0] });
 
 const selectFilter = (page, label) =>
-  page.locator(".game-table .q-btn-group .q-btn", { hasText: label }).click();
+  page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 
 for (const [who, enter] of [
   ["a registered user", signInRegistered],
@@ -871,7 +871,7 @@ test("a takBot game that ends shows its result and moves to Recent", async ({
   await page.evaluate(() => {
     window.app.$router.replace({
       name: "load-online",
-      params: { filter: "recent", fullscreen: "table" },
+      params: { filter: "recent", view: "table" },
     });
   });
   const row = listRow(page, id);

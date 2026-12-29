@@ -4,7 +4,7 @@
     v-bind="$attrs"
     v-on="$listeners"
   >
-    <q-item-section side>
+    <q-item-section v-if="!noThumbnail" side>
       <GameThumbnail
         v-if="option.editingTPS"
         :tps="option.editingTPS"
@@ -40,12 +40,18 @@
             <hint>{{ $t(isRandomPlayer ? "Random" : "Player1") }}</hint>
           </q-icon>
           {{ option.tags.player1 }}
+          <span v-if="showRatings && option.tags.rating1" class="text-bold">
+            {{ option.tags.rating1 }}
+          </span>
         </q-item-label>
         <q-item-label v-if="option.tags.player2" class="fg-inherit">
           <q-icon :name="isRandomPlayer ? 'random' : 'player2'" class="q-mr-xs">
             <hint>{{ $t(isRandomPlayer ? "Random" : "Player2") }}</hint>
           </q-icon>
           {{ option.tags.player2 }}
+          <span v-if="showRatings && option.tags.rating2" class="text-bold">
+            {{ option.tags.rating2 }}
+          </span>
         </q-item-label>
       </template>
       <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
@@ -61,6 +67,7 @@
           }}
         </span>
       </div>
+      <slot name="details" />
       <div v-if="uiOptions.length" class="row justify-end q-gutter-xs q-mt-xs">
         <q-icon v-for="o in uiOptions" :key="o.key" :name="o.icon">
           <hint>{{ $t(o.label) }}</hint>
@@ -103,6 +110,9 @@ export default {
     option: Object,
     showIcon: Boolean,
     showClose: Boolean,
+    showRatings: Boolean,
+    // For lists whose games have no board to show
+    noThumbnail: Boolean,
   },
   data() {
     return {

@@ -1,74 +1,25 @@
 <template>
   <q-table
     ref="table"
-    class="game-table"
-    :class="{ fullscreen }"
+    class="game-table game-list-table"
+    :class="{ cards: !tableView }"
     table-class="dim"
     :columns="columns"
     :data="games"
     :row-key="(row) => row.config.id"
     :visible-columns="visibleColumns"
-    :fullscreen.sync="fullscreen"
     :pagination.sync="pagination"
     :selection="selectionMode || 'multiple'"
     :selected.sync="selected"
     :virtual-scroll="games.length > 50"
-    :virtual-scroll-sticky-size-start="75"
+    :virtual-scroll-sticky-size-start="tableView ? 48 : 0"
     color="primary"
-    no-route-fullscreen-exit
-    :hide-bottom="!fullscreen"
+    hide-bottom
+    flat
+    square
     v-on="$listeners"
     v-bind="$attrs"
   >
-    <template v-slot:top>
-      <div class="column fit overflow-hidden relative-position">
-        <q-toolbar class="q-px-none">
-          <!-- Account -->
-          <AccountBtn :login-text="$t('Guest')" stretch flat />
-
-          <q-space />
-
-          <!-- View Options -->
-          <q-btn
-            @click="fullscreen = !fullscreen"
-            :icon="fullscreen ? 'list' : 'table'"
-            stretch
-            flat
-          >
-            <hint>{{ $t(fullscreen ? "List View" : "Table View") }}</hint>
-          </q-btn>
-
-          <template v-if="fullscreen">
-            <slot name="fullscreen-header" />
-          </template>
-        </q-toolbar>
-
-        <!-- Filter -->
-        <q-btn-toggle
-          v-if="$q.screen.width >= 440"
-          class="highlight no-border-radius justify-center"
-          v-model="filter"
-          :options="filterOptions"
-          :ripple="false"
-          stack
-        />
-        <ListSelect
-          v-else
-          v-model="filter"
-          :options="filterOptions"
-          filled
-          square
-        />
-
-        <q-linear-progress
-          v-show="loading"
-          class="table-progress"
-          track-color="transparent"
-          indeterminate
-        />
-      </div>
-    </template>
-
     <template v-slot:header-cell="props">
       <q-th :props="props">
         <q-icon
@@ -98,7 +49,7 @@
         :key="props.row.id"
       >
         <td><!-- Hidden checkbox --></td>
-        <template v-if="fullscreen">
+        <template v-if="tableView">
           <q-td v-for="col in props.cols" :key="col.name" :props="props">
             <template v-if="col.name === 'thumbnail'">
               <GameThumbnail v-bind="col.value" class="rounded-borders" />
@@ -175,7 +126,7 @@
             <template v-else>{{ col.value }}</template>
           </q-td>
         </template>
-        <td v-else style="max-width: 100vw" :colspan="visibleColumns.length">
+        <td v-else :colspan="visibleColumns.length">
           <GameSelectorOption
             class="q-pa-none"
             :option="props.row"
@@ -185,19 +136,13 @@
         </td>
       </q-tr>
     </template>
-
-    <template v-slot:bottom v-if="fullscreen">
-      <slot name="fullscreen-footer" />
-    </template>
   </q-table>
 </template>
 
 <script>
-import AccountBtn from "../general/AccountBtn.vue";
 import GameRules from "./GameRules.vue";
 import GameSelectorOption from "./GameSelectorOption.vue";
 import GameThumbnail from "./GameThumbnail.vue";
-import ListSelect from "./ListSelect.vue";
 import Result from "../PTN/Result";
 
 import { isMirrored } from "../../Game/online";
@@ -205,7 +150,6 @@ import { uiOptions } from "../../dialogs/GameInfo";
 import { compact, sortBy, uniqBy, without } from "lodash";
 
 const MAX_SELECTED = Infinity;
-const FILTERS = ["mine", "ongoing", "recent"];
 const LIMIT = 50;
 const CREATED = { sortBy: "createdAt", descending: true };
 const UPDATED = { sortBy: "updatedAt", descending: true };
@@ -213,20 +157,26 @@ const UPDATED = { sortBy: "updatedAt", descending: true };
 export default {
   name: "GameTable",
   components: {
-    AccountBtn,
     GameRules,
     GameSelectorOption,
     GameThumbnail,
-    ListSelect,
     Result,
   },
-  props: ["value", "selection-mode"],
+  props: {
+    value: Array,
+    selectionMode: String,
+    // Which games: "mine", "ongoing" or "recent"
+    filter: String,
+    // Say which list to show first (`default-filter`), once it's known
+    pickDefault: Boolean,
+    // A table with a column for each detail, instead of a card for each game
+    tableView: Boolean,
+  },
   data() {
     return {
       error: "",
       loading: false,
       listeners: [],
-      hasMyGames: false,
       pickFilter: false,
       myListeners: [],
       // Rows are ordered by the "games" computed property
@@ -234,23 +184,6 @@ export default {
         rowsPerPage: 0,
         sortBy: null,
       },
-      filterOptions: [
-        {
-          value: "mine",
-          icon: "account",
-          label: this.$t("Mine"),
-        },
-        {
-          value: "ongoing",
-          icon: "ongoing",
-          label: this.$t("Ongoing"),
-        },
-        {
-          value: "recent",
-          icon: "recent",
-          label: this.$t("Recent"),
-        },
-      ],
       uiOptions,
       columns: [
         {
@@ -347,42 +280,8 @@ export default {
     };
   },
   computed: {
-    filter: {
-      get() {
-        const filter = this.$route.params.filter;
-        return FILTERS.includes(filter) ? filter : this.defaultFilter;
-      },
-      set(filter) {
-        this.$router.replace({
-          params: {
-            filter,
-            fullscreen: this.fullscreen ? "fullscreen" : undefined,
-          },
-        });
-      },
-    },
     user() {
       return this.$store.state.online.user;
-    },
-    fullscreen: {
-      get() {
-        return !!this.$route.params.fullscreen;
-      },
-      set(value) {
-        if (value) {
-          if (!this.$route.params.fullscreen) {
-            this.$router.replace({
-              params: { filter: this.filter, fullscreen: "table" },
-            });
-          }
-        } else {
-          if (this.$route.params.fullscreen) {
-            this.$router.replace({
-              params: { filter: this.filter, fullscreen: undefined },
-            });
-          }
-        }
-      },
     },
     maxSelected() {
       return this.selectionMode === "single" ? 1 : MAX_SELECTED;
@@ -473,10 +372,6 @@ export default {
       }
       return sortBy(games, (game) => -time(game, "updatedAt"));
     },
-    // The first list shown: Mine if the user has any games, otherwise Ongoing
-    defaultFilter() {
-      return this.hasMyGames ? "mine" : "ongoing";
-    },
     activeGameIDs() {
       return compact(this.$store.state.game.list.map((game) => game.config.id));
     },
@@ -502,17 +397,13 @@ export default {
       const loaded = new Set();
       let total = 4;
       const settle = () => {
-        if (this.pickFilter && !this.$route.params.filter) {
-          if (this.myGames.length || loaded.size >= total) {
-            this.pickFilter = false;
-            this.hasMyGames = this.myGames.length > 0;
-            this.$router.replace({
-              params: {
-                filter: this.defaultFilter,
-                fullscreen: this.fullscreen ? "fullscreen" : undefined,
-              },
-            });
-          }
+        if (this.pickFilter && (this.myGames.length || loaded.size >= total)) {
+          this.pickFilter = false;
+          // The first list shown: Mine if the user has any games
+          this.$emit(
+            "default-filter",
+            this.myGames.length ? "mine" : "ongoing"
+          );
         }
       };
       this.myListeners = await this.$store.dispatch("online/LISTEN_MY_GAMES", {
@@ -547,12 +438,6 @@ export default {
             }["" + player] || ""
           )
         : "";
-    },
-    focusSearch() {
-      if (this.$q.screen.lt.md) {
-        this.fullscreen = true;
-        this.$nextTick(this.$refs.search.focus);
-      }
     },
     select(game) {
       if (game.isActive) {
@@ -594,7 +479,7 @@ export default {
   },
   async created() {
     this.loading = true;
-    const hasFilter = FILTERS.includes(this.$route.params.filter);
+    const pickFilter = this.pickDefault;
 
     const next = () => {
       this.loading = false;
@@ -637,7 +522,7 @@ export default {
         error,
       })
     );
-    this.pickFilter = !hasFilter;
+    this.pickFilter = pickFilter;
     await this.listenMine();
   },
   beforeDestroy() {
@@ -648,13 +533,18 @@ export default {
     this.unlistenMine();
   },
   watch: {
+    loading: {
+      handler(loading) {
+        this.$emit("update:loading", loading);
+      },
+      immediate: true,
+    },
     "user.uid"(uid) {
       if (!uid) {
         // Signed out: no games of mine
-        this.hasMyGames = false;
         this.unlistenMine();
-        if (this.$route.params.filter === "mine") {
-          this.filter = "ongoing";
+        if (this.filter === "mine") {
+          this.$emit("update:filter", "ongoing");
         }
         return;
       }
@@ -665,51 +555,11 @@ export default {
 </script>
 
 <style lang="scss">
-$header: 64px;
-
 .game-table {
-  thead {
-    display: none;
-  }
-  &.fullscreen thead {
-    display: table-header-group;
-  }
-
+  // The hidden checkbox
   thead tr:first-child > th:first-child,
   tbody tr > td:first-child {
     display: none;
-  }
-
-  tr.active *,
-  tr.selected * {
-    color: var(--q-color-primary);
-  }
-
-  .q-table__top {
-    padding: 0;
-  }
-  &:not(.fullscreen) .q-table__top {
-    box-shadow: $shadow-2;
-  }
-  .q-table__middle {
-    height: 100%;
-  }
-
-  .q-table__top,
-  .q-table__bottom,
-  thead tr:first-child th {
-    background-color: var(--q-color-ui);
-  }
-
-  thead th:first-child {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  .q-linear-progress.table-progress {
-    position: absolute;
-    height: 2px;
-    bottom: 0;
   }
 }
 </style>

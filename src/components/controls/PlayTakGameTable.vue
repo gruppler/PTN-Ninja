@@ -1,16 +1,17 @@
 <template>
   <q-table
     ref="table"
-    class="playtak-games-table"
+    class="playtak-games-table game-list-table"
+    :class="{ cards: !tableView }"
     :columns="columns"
     :visible-columns="visibleColumns"
     :data="tableRows"
     row-key="id"
     :pagination.sync="pagination"
-    :loading="loading"
     hide-bottom
     flat
-    dense
+    square
+    :dense="tableView"
   >
     <template v-slot:header-cell="props">
       <q-th
@@ -49,7 +50,20 @@
         :props="props"
         class="playtak-load-more-row"
       >
+        <td v-if="!tableView" :colspan="props.cols.length">
+          <q-item class="game-selector-option q-pa-none">
+            <q-item-section>
+              <q-skeleton type="text" width="8rem" />
+              <q-skeleton type="text" width="7rem" />
+            </q-item-section>
+            <q-item-section class="items-end" side>
+              <q-skeleton type="text" width="3rem" />
+              <q-skeleton type="text" width="3.6rem" />
+            </q-item-section>
+          </q-item>
+        </td>
         <q-td
+          v-else
           v-for="col in props.cols"
           :key="col.name"
           :props="props"
@@ -114,9 +128,30 @@
         :props="props"
         @click="$emit('select', props.row)"
         class="non-selectable cursor-pointer"
-        :class="{ 'text-primary': isSelected(props.row) }"
+        :class="{ selected: isSelected(props.row) }"
       >
+        <td v-if="!tableView" :colspan="props.cols.length">
+          <GameSelectorOption
+            class="q-pa-none"
+            :option="cardOption(props.row)"
+            no-thumbnail
+            show-ratings
+          >
+            <template v-slot:details>
+              <div class="row justify-end items-center q-gutter-x-xs">
+                <q-icon
+                  v-if="gameTypeIcon(props.row)"
+                  :name="gameTypeIcon(props.row)"
+                >
+                  <hint>{{ formatGameType(props.row) }}</hint>
+                </q-icon>
+                <span>{{ rowTimeControl(props.row) }}</span>
+              </div>
+            </template>
+          </GameSelectorOption>
+        </td>
         <q-td
+          v-else
           v-for="col in props.cols"
           :key="col.name"
           :props="props"
@@ -161,15 +196,7 @@
           </template>
 
           <template v-else-if="col.name === 'time'">
-            {{
-              formatTimeControl(
-                props.row.time,
-                props.row.increment,
-                props.row.extraMove,
-                props.row.extraTime,
-                props.row.scaleIncrement
-              )
-            }}
+            {{ rowTimeControl(props.row) }}
           </template>
 
           <template v-else-if="col.name === 'type'">
@@ -219,6 +246,7 @@
 
 <script>
 import GameRules from "./GameRules";
+import GameSelectorOption from "./GameSelectorOption";
 import PtnResult from "../PTN/Result";
 import { formatPlaytakClockTag } from "../../store/game/playtak";
 
@@ -226,6 +254,7 @@ export default {
   name: "PlayTakGameTable",
   components: {
     GameRules,
+    GameSelectorOption,
     PtnResult,
   },
   props: {
@@ -241,7 +270,8 @@ export default {
       type: [String, Number],
       default: null,
     },
-    loading: Boolean,
+    // A table with a column for each detail, instead of a card for each game
+    tableView: Boolean,
     showDate: Boolean,
     showResult: Boolean,
     showLoadMorePlaceholder: Boolean,
@@ -259,7 +289,6 @@ export default {
       middleScrollEl: null,
       emittedReachEnd: false,
       placeholderCount: 8,
-      placeholderRowHeight: 57,
       resizeObserver: null,
       pagination: {
         rowsPerPage: 0,
@@ -311,14 +340,7 @@ export default {
           title: this.$t("Time"),
           icon: "time",
           align: "center",
-          field: (game) =>
-            this.formatTimeControl(
-              game.time,
-              game.increment,
-              game.extraMove,
-              game.extraTime,
-              game.scaleIncrement
-            ),
+          field: (game) => this.rowTimeControl(game),
           sortable: false,
         },
         {
@@ -376,6 +398,9 @@ export default {
     this.unbindResizeObserver();
   },
   computed: {
+    placeholderRowHeight() {
+      return this.tableView ? 57 : 75;
+    },
     tableRows() {
       if (!this.showLoadMorePlaceholder) {
         return this.games;
@@ -426,6 +451,9 @@ export default {
       this.$nextTick(this.updatePlaceholderCount);
     },
     games() {
+      this.$nextTick(this.updatePlaceholderCount);
+    },
+    tableView() {
       this.$nextTick(this.updatePlaceholderCount);
     },
   },
@@ -675,6 +703,34 @@ export default {
         }) || "-"
       );
     },
+    rowTimeControl(game) {
+      return this.formatTimeControl(
+        game.time,
+        game.increment,
+        game.extraMove,
+        game.extraTime,
+        game.scaleIncrement
+      );
+    },
+    // A game as GameSelectorOption shows it
+    cardOption(game) {
+      return {
+        value: game.id,
+        config: { size: game.size },
+        state: {},
+        tags: {
+          player1: game.player1 || "?",
+          player2: game.player2 || "?",
+          rating1: this.playerRating(game, 1),
+          rating2: this.playerRating(game, 2),
+          size: game.size,
+          komi: this.formatKomi(game.komiHalf),
+          opening: game.opening,
+          result: this.showResult ? game.result : null,
+          date: this.showDate ? this.toDateOrNull(game.date) : null,
+        },
+      };
+    },
     isTruthyFlag(value) {
       if (typeof value === "boolean") {
         return value;
@@ -747,21 +803,6 @@ export default {
 
 <style lang="scss">
 .playtak-games-table {
-  // The Q-Table root already has `column no-wrap` (flex column) from
-  // Quasar. Joining the parent flex chain with `flex: 1 1 auto` +
-  // `min-height: 0` avoids relying on `height: 100%`, which iOS Safari
-  // does not reliably resolve through a `min-height: 0` flex ancestor.
-  flex: 1 1 auto;
-  min-height: 0;
-
-  .q-table__middle {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    background-color: var(--q-color-ui);
-    -webkit-overflow-scrolling: touch;
-  }
-
   td.playtak-id-col,
   th.playtak-id-col {
     position: sticky;
@@ -785,27 +826,6 @@ export default {
     }
   }
 
-  thead tr th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background-color: var(--q-color-ui);
-    // Rules between the column headers, and one line under the row. These
-    // came from a per-cell $shadow-1 before, which casts on all four sides
-    // — so the rules were a shadow rather than a separator, and no theme
-    // made them any lighter.
-    border-color: $separator-color;
-    border-left-width: 1px;
-    box-shadow: 0 1px 0 0 $separator-color;
-    &:first-child {
-      border-left-width: 0;
-    }
-    .body--dark & {
-      border-color: $separator-dark-color;
-      box-shadow: 0 1px 0 0 $separator-dark-color;
-    }
-  }
-
   // Above the header rules so they scroll under it, and carrying both its
   // own right edge and the header's underline — one box-shadow property.
   th.playtak-id-col {
@@ -816,14 +836,15 @@ export default {
     }
   }
 
-  .text-primary .q-icon {
-    color: inherit;
-  }
-
   .playtak-load-more-row td {
     pointer-events: none;
     opacity: 0.7;
     height: 57px;
+  }
+
+  // As tall as a card with a thumbnail
+  &.cards .game-selector-option {
+    min-height: 60px;
   }
 }
 </style>

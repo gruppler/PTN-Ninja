@@ -54,9 +54,7 @@ const rowIDs = (page) =>
   });
 
 async function selectFilter(page, label) {
-  await page
-    .locator(".game-table .q-btn-group .q-btn", { hasText: label })
-    .click();
+  await page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 }
 
 test("Mine lists my games ongoing first, and finished games move to Recent", async ({

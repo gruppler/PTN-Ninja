@@ -131,7 +131,7 @@ const routes = [
       },
       {
         name: "load-online",
-        path: "/online/:filter?/:fullscreen?",
+        path: "/online/:filter?/:view?",
         component: () => import("../dialogs/LoadOnline"),
       },
       {

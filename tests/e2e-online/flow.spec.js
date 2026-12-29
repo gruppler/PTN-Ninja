@@ -106,9 +106,7 @@ async function createThroughDialog(page, { isPrivate, playerName, size }) {
 }
 
 async function selectFilter(page, label) {
-  await page
-    .locator(".game-table .q-btn-group .q-btn", { hasText: label })
-    .click();
+  await page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 }
 
 const rowIDs = (page) =>
