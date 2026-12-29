@@ -1,5 +1,13 @@
 <template>
-  <q-inner-loading showing />
+  <!-- index.template.html reloads a page that has no q-layout 10s after load,
+  which would break off a slow sign-in -->
+  <q-layout>
+    <q-page-container>
+      <q-page>
+        <q-inner-loading showing />
+      </q-page>
+    </q-page-container>
+  </q-layout>
 </template>
 
 <script>
@@ -14,9 +22,12 @@ export default {
     try {
       const { result, name, returnTo } = await this.$store.dispatch(
         "online/DISCORD_FINISH",
-        { code: error ? undefined : code, state }
+        { code, state, error }
       );
-      path = name === null ? "/choose-name" : returnTo;
+      path =
+        name === null
+          ? { path: "/choose-name", query: { returnTo } }
+          : returnTo;
       this.notifySuccess(
         result === "signedIn" ? "discordSignedIn" : "discordConnected"
       );

@@ -130,6 +130,13 @@ const DISCORD_REQUEST = "discordAuth";
 
 const discordRedirectURI = () => `${window.location.origin}/auth/discord`;
 
+// The app's public id at Discord. In development it can be set on the window,
+// for tests.
+const discordClientID = () =>
+  process.env.DEV && window.discordClientID !== undefined
+    ? window.discordClientID
+    : process.env.DISCORD_CLIENT_ID;
+
 // The stored request, which is good for one attempt only
 const takeDiscordRequest = () => {
   const stored = sessionStorage.getItem(DISCORD_REQUEST);
@@ -139,14 +146,21 @@ const takeDiscordRequest = () => {
 
 // Leave for Discord, to sign in with it or connect it to this account.
 // `returnTo` is the route to come back to.
-export const DISCORD_START = (context, { returnTo = "/account" } = {}) => {
+export const DISCORD_START = async (
+  context,
+  { returnTo = "/account" } = {}
+) => {
+  const clientID = discordClientID();
+  if (!clientID) {
+    throw new Error("Discord unavailable");
+  }
   const state = Array.from(
     window.crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, "0")
   ).join("");
   sessionStorage.setItem(DISCORD_REQUEST, JSON.stringify({ state, returnTo }));
   const query = new URLSearchParams({
-    client_id: process.env.DISCORD_CLIENT_ID || "",
+    client_id: clientID,
     response_type: "code",
     scope: "identify",
     redirect_uri: discordRedirectURI(),
@@ -157,7 +171,10 @@ export const DISCORD_START = (context, { returnTo = "/account" } = {}) => {
 
 // Finish what DISCORD_START began, with what Discord sent back. Errors carry
 // the request's `returnTo`, if there was one.
-export const DISCORD_FINISH = async ({ dispatch }, { code, state } = {}) => {
+export const DISCORD_FINISH = async (
+  { dispatch },
+  { code, state, error: discordError } = {}
+) => {
   const request = takeDiscordRequest();
   const returnTo = request && request.returnTo;
   try {
@@ -167,8 +184,11 @@ export const DISCORD_FINISH = async ({ dispatch }, { code, state } = {}) => {
     if (!request || !request.state || request.state !== state) {
       throw new Error("Discord sign-in expired");
     }
-    if (!code) {
+    if (discordError === "access_denied") {
       throw new Error("Discord sign-in cancelled");
+    }
+    if (discordError || !code) {
+      throw new Error("Discord unavailable");
     }
     await dispatch("INIT");
     const { result, token, name } = await call("discordAuth", {
@@ -179,7 +199,15 @@ export const DISCORD_FINISH = async ({ dispatch }, { code, state } = {}) => {
       await auth.signInWithCustomToken(token);
     }
     // The account may be the one already signed in, which raises no auth event
-    await dispatch("REFRESH_USER");
+    try {
+      await dispatch("REFRESH_USER");
+    } catch (error) {
+      if (result !== "signedIn") {
+        throw error;
+      }
+      // Signed in all the same
+      console.error("Failed to refresh the user:", error.code);
+    }
     return { result, name, returnTo };
   } catch (error) {
     error.returnTo = returnTo;

@@ -22,6 +22,12 @@ const {
 test.describe.configure({ timeout: 60000 });
 
 const TIMEOUT = 15000;
+const CLIENT_ID = "test-client-id";
+
+// Whatever the dev server was built with. Only a dev build reads this.
+test.beforeEach(({ page }) =>
+  page.addInitScript((id) => (window.discordClientID = id), CLIENT_ID)
+);
 
 let counter = 0;
 const unique = () => `${Date.now()}${counter++}`;
@@ -243,16 +249,16 @@ const EXPIRED = "Discord sign-in expired. Please try again.";
 
 /**
  * Answer Discord's authorize page with its redirect back, and record what it
- * was asked. With `deny`, the person cancelled there.
+ * was asked. With `error`, Discord sends that back instead of a code.
  */
-async function interceptDiscord(page, { deny = false } = {}) {
+async function interceptDiscord(page, { error } = {}) {
   const discord = { asked: [], returned: [], code: `code${unique()}` };
   await page.route("https://discord.com/oauth2/authorize**", (route) => {
     const url = new URL(route.request().url());
     discord.asked.push(url);
     const back = new URL(url.searchParams.get("redirect_uri"));
-    if (deny) {
-      back.searchParams.set("error", "access_denied");
+    if (error) {
+      back.searchParams.set("error", error);
     } else {
       back.searchParams.set("code", discord.code);
     }
@@ -351,11 +357,11 @@ test("a guest signs in with Discord and returns to where they were going", async
 
   const [asked] = discord.asked;
   expect(Object.fromEntries(asked.searchParams)).toMatchObject({
+    client_id: CLIENT_ID,
     response_type: "code",
     scope: "identify",
     redirect_uri: `${origin}/auth/discord`,
   });
-  expect(asked.searchParams.has("client_id")).toBe(true);
   expect(asked.searchParams.get("state")).toMatch(/^[0-9a-f]{32}$/);
   expect(calls).toEqual([
     { code: discord.code, redirectUri: `${origin}/auth/discord` },
@@ -427,7 +433,7 @@ test("a return address works only once", async ({ page }) => {
 });
 
 test("cancelling at Discord calls nothing", async ({ page }) => {
-  await interceptDiscord(page, { deny: true });
+  await interceptDiscord(page, { error: "access_denied" });
   const calls = await interceptCallable(page, "discordAuth");
   const uid = await signInAsGuest(page);
   await startDiscord(page, { returnTo: "/login" });
@@ -486,4 +492,93 @@ test("disconnecting Discord forgets the account's Discord id", async ({
     discordId: null,
     discordName: null,
   });
+});
+
+test("an error from Discord other than a cancellation isn't called one", async ({
+  page,
+}) => {
+  await interceptDiscord(page, { error: "server_error" });
+  const calls = await interceptCallable(page, "discordAuth");
+  await signInAsGuest(page);
+  await startDiscord(page, { returnTo: "/login" });
+  await waitForReturn(page, "/login");
+
+  await expect(
+    notice(page, "Couldn't reach Discord. Try again later.")
+  ).toBeVisible();
+  await expect(notice(page, "cancelled")).toHaveCount(0);
+  expect(calls).toEqual([]);
+});
+
+// The page reloads one that hasn't shown the app 10s after loading
+test("a slow sign-in isn't cut off by a reload", async ({ page }) => {
+  const { uid } = await signInRegistered(page);
+  await interceptDiscord(page);
+  const calls = await interceptCallable(page, "discordAuth", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 13000));
+    return { result: { result: "connected", discordName: "Slow" } };
+  });
+  await startDiscord(page);
+  await waitForReturn(page, "/account");
+
+  await expect(notice(page, "Discord connected")).toBeVisible();
+  await expect(notice(page, EXPIRED)).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+  expect(await getUser(page)).toMatchObject({ uid });
+});
+
+test("a new Discord account goes to choose a name, even if the refresh fails", async ({
+  page,
+}) => {
+  const uid = await signInAsGuest(page);
+  const linked = discordAccount();
+  await setDiscord(uid, linked);
+  // Where the app sends the router, which may move on from there
+  await page.addInitScript(() => {
+    const replaceState = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (state, title, url) => {
+      if (String(url).includes("choose-name")) {
+        sessionStorage.setItem("sentTo", url);
+      }
+      return replaceState(state, title, url);
+    };
+  });
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", async () => {
+    // Renewing the token, as the refresh does, fails from here on
+    await page.route(`${AUTH}/securetoken.googleapis.com/**`, (route) =>
+      route.abort()
+    );
+    return {
+      result: { result: "signedIn", token: customToken(uid), name: null },
+    };
+  });
+  await openApp(page);
+  await startDiscord(page, { returnTo: "/settings" });
+
+  await expect(notice(page, "Signed in with Discord")).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+  const sentTo = new URL(
+    await page.evaluate(() => sessionStorage.getItem("sentTo")),
+    page.url()
+  );
+  expect(sentTo.pathname).toBe("/choose-name");
+  expect(sentTo.searchParams.get("returnTo")).toBe("/settings");
+});
+
+test("without a client id, nobody is sent to Discord", async ({ page }) => {
+  await page.addInitScript(() => (window.discordClientID = ""));
+  const discord = await interceptDiscord(page);
+  await openApp(page);
+  const message = await page.evaluate(() =>
+    window.app.$store.dispatch("online/DISCORD_START").then(
+      () => null,
+      (error) => error.message
+    )
+  );
+  expect(message).toBe("Discord unavailable");
+  expect(discord.asked).toEqual([]);
+  expect(await storedRequest(page)).toBe(null);
 });
