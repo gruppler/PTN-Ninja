@@ -294,9 +294,15 @@ export default {
         this.$emit("input", value);
       },
     },
-    // Every game the user is seated in or invited to, from both collections
+    // Whose games Mine lists
+    myKey() {
+      const { uid, discordId } = this.user || {};
+      return uid ? `${uid}:${discordId || ""}` : "";
+    },
+    // Every game the user is seated in or invited to, from both collections,
+    // and those their Discord account plays in
     myGames() {
-      const uid = this.user && this.user.uid;
+      const { uid, discordId } = this.user || {};
       if (!uid) {
         return [];
       }
@@ -305,6 +311,7 @@ export default {
         gamesMinePrivate,
         gamesInvitedPublic,
         gamesInvitedPrivate,
+        gamesMineDiscord,
       } = this.$store.state.online;
       // A game being joined can be in both its seated and invited lists
       return uniqBy(
@@ -313,10 +320,12 @@ export default {
           ...Object.values(gamesMinePrivate),
           ...Object.values(gamesInvitedPublic),
           ...Object.values(gamesInvitedPrivate),
+          ...Object.values(gamesMineDiscord),
         ].filter(
           (game) =>
             (game.config.players || []).includes(uid) ||
-            game.config.reservedFor === uid
+            game.config.reservedFor === uid ||
+            (!!discordId && (game.config.discordIds || []).includes(discordId))
         ),
         (game) => game.config.id
       );
@@ -407,6 +416,7 @@ export default {
         }
       };
       this.myListeners = await this.$store.dispatch("online/LISTEN_MY_GAMES", {
+        limit: LIMIT,
         next: (query, queries) => {
           total = queries;
           loaded.add(query);
@@ -539,8 +549,8 @@ export default {
       },
       immediate: true,
     },
-    "user.uid"(uid) {
-      if (!uid) {
+    myKey(key) {
+      if (!key) {
         // Signed out: no games of mine
         this.unlistenMine();
         if (this.filter === "mine") {

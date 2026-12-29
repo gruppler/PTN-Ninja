@@ -1255,16 +1255,17 @@ export const LISTEN_PRIVATE_GAMES = async function (
   });
 };
 
-// Every game the user is seated in or invited to, across both collections.
-// The seated queries are served by the (config.players CONTAINS, updatedAt
-// DESC) index of their collection; the invitations are unordered, so they
-// need no composite index (an invitation is cleared when its game is joined,
-// so there are only ever a few). `next` is called with the key of the query
-// that loaded and the number of queries. Returns the listener paths for
-// UNLISTEN.
+// Every game the user is seated in or invited to, across both collections,
+// and the latest `limit` games their Discord account plays in. The seated
+// queries are served by the (config.players CONTAINS, updatedAt DESC) index
+// of their collection, and the Discord one by the (config.discordIds
+// CONTAINS, updatedAt DESC) index. The invitations are unordered, so they need
+// no composite index (an invitation is cleared when its game is joined, so
+// there are only ever a few). `next` is called with the key of the query that
+// loaded and the number of queries. Returns the listener paths for UNLISTEN.
 export const LISTEN_MY_GAMES = async function (
-  { dispatch, state },
-  { next, error } = {}
+  { commit, dispatch, state },
+  { limit, next, error } = {}
 ) {
   const user = state.user;
   if (!user) {
@@ -1289,6 +1290,22 @@ export const LISTEN_MY_GAMES = async function (
     ["invitedPublic", false, "gamesInvitedPublic", invited],
     ["invitedPrivate", true, "gamesInvitedPrivate", invited],
   ];
+  if (user.discordId) {
+    queries.push([
+      "discord",
+      false,
+      "gamesMineDiscord",
+      {
+        where: ["config.discordIds", "array-contains", user.discordId],
+        pagination: { sortBy: "updatedAt", descending: true },
+        limit,
+      },
+    ]);
+  } else {
+    // Disconnected: stop following the games of the account that was linked
+    dispatch("UNLISTEN", "myGames/discord");
+    commit("CLEAR_LIST", "gamesMineDiscord");
+  }
   return Promise.all(queries.map((query) => listen(...query)));
 };
 

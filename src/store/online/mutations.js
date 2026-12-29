@@ -51,7 +51,12 @@ export const SET_SEND_STATUS = (state, { plyIndex, plyID, text, status }) => {
 
 export const SET_USER = (state, user) => {
   const previousUid = state.user?.uid;
+  const previousDiscordId = state.user?.discordId;
   state.user = !user || isEmpty(user) ? null : Object.freeze({ ...user });
+  // These belong to the Discord account, which the same user can change
+  if (state.user?.discordId !== previousDiscordId) {
+    state.gamesMineDiscord = {};
+  }
   // The same account read again keeps what was loaded for it
   if (state.user?.uid === previousUid) {
     return;

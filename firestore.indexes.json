@@ -43,6 +43,20 @@
       ]
     },
     {
+      "collectionGroup": "gamesPublic",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "config.discordIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "staging_gamesPublic",
       "queryScope": "COLLECTION",
       "fields": [
@@ -76,6 +90,20 @@
       "fields": [
         {
           "fieldPath": "config.players",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "staging_gamesPublic",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "config.discordIds",
           "arrayConfig": "CONTAINS"
         },
         {

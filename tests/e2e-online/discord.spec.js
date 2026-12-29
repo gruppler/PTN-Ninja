@@ -10,13 +10,16 @@ const {
   PROJECT,
   createAccount,
   customToken,
+  deleteTakbotGame,
   openApp,
   seedTakbotGame,
   setDiscord,
+  setTakbotPlies,
   signIn,
   signInAsGuest,
   signInWithToken,
   takbotGameID,
+  takbotPlayers,
 } = require("./helpers");
 
 test.describe.configure({ timeout: 60000 });
@@ -241,6 +244,139 @@ test("a guest has no Discord seat", async ({ page }) => {
     discordSeat: 0,
     mySeat: 0,
   });
+});
+
+/* My Discord games in the game lists */
+
+/** Seed takBot games between these Discord accounts, deleted after the test */
+const seeded = [];
+async function seedGameOf(discordIds, options = {}) {
+  const id = takbotGameID();
+  seeded.push(id);
+  await seedTakbotGame(id, { ...options, config: { discordIds } });
+  return id;
+}
+
+test.afterEach(async () => {
+  await Promise.all(seeded.splice(0).map(deleteTakbotGame));
+});
+
+/** Open the online games dialog, on the tab `filter` if given */
+async function openList(page, filter) {
+  await page.evaluate((filter) => {
+    window.app.$router.push({ name: "load-online", params: { filter } });
+  }, filter);
+  await expect(page.locator(".game-table")).toBeVisible();
+}
+
+const selectTab = (page, label) =>
+  page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
+
+/** The games in the table, in order */
+const rows = (page) =>
+  page.evaluate(() =>
+    document.querySelector(".game-table").__vue__.data.map((game) => ({
+      id: game.config.id,
+      tps: game.state.tps,
+    }))
+  );
+
+const expectRows = (page, ids) =>
+  expect
+    .poll(async () => (await rows(page)).map(({ id }) => id), {
+      timeout: TIMEOUT,
+    })
+    .toEqual(ids);
+
+test("Mine lists the Discord games you play in, ongoing first", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const me = discordAccount().id;
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+
+  // The ended game is the newer of the two
+  const ongoing = await seedGameOf([me, "1"], { plies: ["a1"] });
+  const ended = await seedGameOf(["1", me], {
+    plies: ["a1"],
+    hasEnded: true,
+    result: "R-0",
+  });
+  await seedGameOf(["1", "2"]);
+
+  // Having games there makes Mine the first tab shown
+  await openList(page);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.params.filter), {
+      timeout: TIMEOUT,
+    })
+    .toBe("mine");
+  await expectRows(page, [ongoing, ended]);
+
+  // A move made in Discord shows without reopening the list
+  const tps = "x5/x5/x5/x5/1,x4 2 1";
+  await setTakbotPlies(ongoing, ["a1", "e5"], { tps });
+  await expect
+    .poll(async () => (await rows(page))[0].tps, { timeout: TIMEOUT })
+    .toBe(tps);
+  await expectRows(page, [ongoing, ended]);
+
+  await page
+    .locator(".game-table tbody tr", { hasText: takbotPlayers(ongoing)[0] })
+    .click();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await page.waitForFunction(
+    (id) => window.app.$store.state.game.config.id === id,
+    ongoing,
+    { timeout: 30000 }
+  );
+  await expect(page.locator(".game-table")).toBeHidden();
+});
+
+for (const [who, enter] of [
+  ["a guest", signInAsGuest],
+  ["an account without Discord", signInRegistered],
+]) {
+  test(`${who} has no Discord games under Mine`, async ({ page }) => {
+    await enter(page);
+    const id = await seedGameOf([discordAccount().id, "1"]);
+    await openList(page, "ongoing");
+    await expect
+      .poll(async () => (await rows(page)).map((row) => row.id), {
+        timeout: TIMEOUT,
+      })
+      .toContain(id);
+    await selectTab(page, "Mine");
+    await expectRows(page, []);
+  });
+}
+
+test("connecting Discord lists its games, and disconnecting removes them", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const me = discordAccount().id;
+  const id = await seedGameOf([me, "1"]);
+  const listed = () =>
+    page.evaluate(() =>
+      Object.keys(window.app.$store.state.online.gamesMineDiscord)
+    );
+  await openList(page, "mine");
+  await expectRows(page, []);
+
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  await expectRows(page, [id]);
+
+  await clearDiscord(uid);
+  await refreshUser(page);
+  await expectRows(page, []);
+  expect(await listed()).toEqual([]);
+  // Nothing is listening any more
+  await setTakbotPlies(id, ["a1"]);
+  await page.waitForTimeout(1500);
+  expect(await listed()).toEqual([]);
 });
 
 /* The trip to Discord and back. Discord and the callables are stood in for. */

@@ -416,3 +416,18 @@ test("mirrored games: an open game cannot be deleted by its creator", async () =
     await assertFails(as("alice").doc(`${table}/m`).delete());
   }
 });
+
+test("mirrored games: signed-in users can list those of a Discord id", async () => {
+  for (const table of mirrorTables) {
+    await seedGame(table, "m", mirroredGame());
+    const query = (db) =>
+      db
+        .collection(table)
+        .where("config.discordIds", "array-contains", "2")
+        .orderBy("updatedAt", "desc")
+        .limit(50);
+    await assertSucceeds(query(as("zed")).get());
+    await assertSucceeds(query(registeredAs("carol", "Carol")).get());
+    await assertFails(query(noAuth()).get());
+  }
+});
