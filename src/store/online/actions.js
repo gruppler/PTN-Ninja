@@ -70,23 +70,28 @@ export const INIT = function ({ commit, dispatch, rootState }) {
   const promise = new Promise((resolve, reject) => {
     unsubscribe = auth.onAuthStateChanged(async (user) => {
       if (user) {
-        if (!(await commitUser(commit))) {
-          return;
+        try {
+          if (!(await commitUser(commit))) {
+            return;
+          }
+          // Update player status for all online games
+          commit("game/UPDATE_ONLINE_PLAYERS", user.uid, { root: true });
+          const config = rootState.game && rootState.game.config;
+          if (config && config.isOnline && config.id) {
+            dispatch("LISTEN_GAME", {
+              id: config.id,
+              isPrivate:
+                "isPrivate" in config
+                  ? config.isPrivate
+                  : config.collection === "gamesPrivate",
+            });
+          }
+          commit("INIT");
+          resolve();
+        } catch (error) {
+          console.error(error);
+          reject(error);
         }
-        // Update player status for all online games
-        commit("game/UPDATE_ONLINE_PLAYERS", user.uid, { root: true });
-        const config = rootState.game && rootState.game.config;
-        if (config && config.isOnline && config.id) {
-          dispatch("LISTEN_GAME", {
-            id: config.id,
-            isPrivate:
-              "isPrivate" in config
-                ? config.isPrivate
-                : config.collection === "gamesPrivate",
-          });
-        }
-        commit("INIT");
-        resolve();
       } else {
         // Update player status for all online games (no user = spectator)
         commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
@@ -170,12 +175,16 @@ export const LOG_OUT = async ({ dispatch }) => {
 };
 
 export const UPDATE_ACCOUNT = async ({ commit }, { email, password }) => {
-  if (email) {
-    await auth.currentUser.updateEmail(email);
+  try {
+    if (email) {
+      await auth.currentUser.updateEmail(email);
+    }
+    if (password) {
+      await auth.currentUser.updatePassword(password);
+    }
+  } finally {
+    // The email may have changed even if the password was refused
     await commitUser(commit);
-  }
-  if (password) {
-    await auth.currentUser.updatePassword(password);
   }
 };
 

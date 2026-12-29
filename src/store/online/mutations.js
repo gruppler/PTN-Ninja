@@ -50,15 +50,12 @@ export const SET_SEND_STATUS = (state, { plyIndex, plyID, text, status }) => {
 };
 
 export const SET_USER = (state, user) => {
-  if (!user || isEmpty(user)) {
-    state.user = null;
-    state.gamesMinePublic = {};
-    state.gamesMinePrivate = {};
-    state.gamesInvitedPublic = {};
-    state.gamesInvitedPrivate = {};
+  const previousUid = state.user?.uid;
+  state.user = !user || isEmpty(user) ? null : Object.freeze({ ...user });
+  // The same account read again keeps what was loaded for it
+  if (state.user?.uid === previousUid) {
     return;
   }
-  state.user = Object.freeze({ ...user });
   state.playerGames = {};
   state.gamesPrivate = {};
   state.gamesMinePublic = {};

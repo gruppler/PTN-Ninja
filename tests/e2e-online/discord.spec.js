@@ -107,6 +107,39 @@ test("a guest who signs in with Discord is no longer anonymous, after a reload t
   expect(await getUser(page)).toMatchObject(expected);
 });
 
+test("an account that gains a password is known to have one", async ({
+  page,
+}) => {
+  await signInWithDiscord(page, discordAccount());
+  await page.evaluate(
+    (email) =>
+      window.app.$store.dispatch("online/UPDATE_ACCOUNT", {
+        email,
+        password: "password123",
+      }),
+    `discord-${unique()}@example.com`
+  );
+  expect(await getUser(page)).toMatchObject({ hasPassword: true });
+});
+
+test("the game lists last until someone else signs in", async ({ page }) => {
+  await signInRegistered(page);
+  const loaded = () =>
+    page.evaluate(() =>
+      Object.keys(window.app.$store.state.online.gamesPrivate)
+    );
+  await page.evaluate(() =>
+    window.app.$store.commit("online/SET_PLAYER_GAME", {
+      config: { id: "loaded", isPrivate: true },
+    })
+  );
+  await refreshUser(page);
+  expect(await loaded()).toEqual(["loaded"]);
+
+  await signInRegistered(page);
+  expect(await loaded()).toEqual([]);
+});
+
 // Offline, a token more than an hour old can't be renewed
 test("the user is known from a stored token that can't be renewed", async ({
   page,
