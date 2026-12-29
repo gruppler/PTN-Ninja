@@ -684,10 +684,7 @@ export const REMOVE_GAME = async function (
         dispatch("SET_GAME", state.list[0]);
       }
       const icon = game.config.isOnline
-        ? this.getters["ui/playerIcon"](
-            game.config.player,
-            game.config.isPrivate
-          )
+        ? this.getters["ui/onlineGameIcon"](game)
         : "file";
       notifyUndo({
         icon,

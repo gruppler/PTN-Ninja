@@ -10,6 +10,7 @@ import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
 import { spotlightAmount, surroundings } from "../../utils/lighting";
 import { embedUIDefaults } from "./state";
+import { isMirrored } from "../../Game/online";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -72,6 +73,15 @@ export const playerIcon =
         return isPrivate ? "players_private" : "players";
     }
   };
+
+// The icon of an online game: Discord's for a game mirrored from there that
+// the viewer holds no seat in, else the seat's
+export const onlineGameIcon = (state, getters) => (game) => {
+  const config = (game && game.config) || {};
+  return (isMirrored(game) || isMirrored(config)) && !config.player
+    ? "discord"
+    : getters.playerIcon(config.player, config.isPrivate);
+};
 
 export const gif_filename =
   () =>

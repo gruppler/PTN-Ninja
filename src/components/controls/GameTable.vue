@@ -271,10 +271,9 @@ export default {
             let isRandom = game.config.playerSeat === "random";
             return {
               label: isRandom ? "?" : this.roleText(game.config.player),
-              icon: this.playerIcon(
-                isRandom ? "random" : game.config.player,
-                game.config.isPrivate
-              ),
+              icon: isRandom
+                ? this.playerIcon("random")
+                : this.$store.getters["ui/onlineGameIcon"](game),
             };
           },
           align: "center",

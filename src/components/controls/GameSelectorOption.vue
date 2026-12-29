@@ -140,10 +140,7 @@ export default {
         return "playtak";
       }
       if (game.config.isOnline) {
-        return this.$store.getters["ui/playerIcon"](
-          game.config.player,
-          game.config.isPrivate
-        );
+        return this.$store.getters["ui/onlineGameIcon"](game);
       } else {
         return null;
       }
