@@ -14,6 +14,7 @@ const {
   signIn,
   signInAsGuest,
   takbotGameID,
+  AUTH,
   PROJECT,
 } = require("./helpers");
 
@@ -922,8 +923,7 @@ for (const [viewer, scratchboard, isLocked, hidden, offered] of [
 ]) {
   const board = scratchboard ? "with" : "without";
   test(`${viewer}, in a game ${board} a scratchboard`, async ({ page }) => {
-    await openAs(page, viewer, scratchboard);
-    const id = await page.evaluate(() => window.app.$game.config.id);
+    const id = await openAs(page, viewer, scratchboard);
     expect(await getter(page, "online/isLocked")).toBe(isLocked);
     expect(await getter(page, "game/hidesAnalysis")).toBe(hidden);
     await (hidden ? expectNoAnalysis(page) : expectAnalysis(page));
@@ -1036,6 +1036,51 @@ for (const scratchboard of [true, false]) {
     );
     expect(await getter(page, "game/hidesAnalysis")).toBe(true);
     expect(await getter(page, "online/isLocked")).toBe(!scratchboard);
+  });
+}
+
+// Until the account is read, the viewer may be a player
+for (const [viewer, scratchboard] of [
+  ["a Discord account that's playing", true],
+  ["a Discord account that's playing", false],
+  ["a guest", false],
+]) {
+  const board = scratchboard ? "with" : "without";
+  test(`before ${viewer} is known, a game ${board} a scratchboard shows no analysis and offers no sign-in`, async ({
+    page,
+  }) => {
+    const id = await openAs(page, viewer, scratchboard);
+    await page.waitForTimeout(500);
+    // The stored account is looked up before the app is told of it
+    let release;
+    const released = new Promise((resolve) => (release = resolve));
+    await page.route(`${AUTH}/**/getAccountInfo**`, async (route) => {
+      await released;
+      await route.continue();
+    });
+    await page.goto("/");
+    await waitForGame(page, id, { document: false });
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => window.app.$store.state.online.user)).toBe(
+      null
+    );
+    expect(await getter(page, "game/hidesAnalysis")).toBe(true);
+    expect(await getter(page, "online/isLocked")).toBe(!scratchboard);
+    await expect(page.locator("#right-drawer .q-tab").first()).toBeVisible();
+    await expect(
+      page.locator('#right-drawer .q-tab[data-test="engines"]')
+    ).toHaveCount(0);
+    await expect(signInLine(page)).toHaveCount(0);
+    await expect(signInButton(page)).toHaveCount(0);
+
+    // Then it's as for anyone who's known
+    release();
+    await waitForGame(page, id);
+    const playing = viewer !== "a guest";
+    expect(await getter(page, "game/hidesAnalysis")).toBe(
+      playing || !scratchboard
+    );
+    await expect(signInLine(page)).toHaveCount(playing ? 0 : 1);
   });
 }
 

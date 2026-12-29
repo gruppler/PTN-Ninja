@@ -90,12 +90,13 @@ export const discordSeat = (state, getters) => {
   return id && ids ? ids.indexOf(id) + 1 : 0;
 };
 
-// Whether the user's Discord account may be one of the current game's players:
-// it is, or the game's document, which says who plays, isn't here
+// Whether the user may be one of the current game's players by their Discord
+// account: it isn't yet known who the user is, or they have a Discord account
+// and it has a seat, or the game's document, which says who plays, isn't here
 export const mayBeDiscordPlayer = (state, getters) =>
+  !state.user ||
   Boolean(
-    state.user &&
-      state.user.discordId &&
+    state.user.discordId &&
       (getters.discordSeat ||
         !(getters.isCurrentGame && state.currentGame.game))
   );

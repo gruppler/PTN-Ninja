@@ -530,9 +530,10 @@ export default {
     isLocked() {
       return this.$store.getters["online/isLocked"];
     },
-    // A locked game may open to someone watching who shows who they are
+    // A locked game may open to someone watching who shows who they are. Not
+    // offered before it's known whether they already have
     offersDiscordSignIn() {
-      return this.isLocked && !(this.user && this.user.discordId);
+      return Boolean(this.isLocked && this.user && !this.user.discordId);
     },
     backgroundGames() {
       return this.$store.getters["online/backgroundGames"];
