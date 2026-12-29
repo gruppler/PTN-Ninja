@@ -237,11 +237,20 @@ export const CLAIM_NAME = async ({ commit, dispatch, state }, name) => {
 };
 
 // Give an account that signs in only with Discord an email and password too
-export const ADD_PASSWORD = async ({ dispatch }, { email, password }) => {
+export const ADD_PASSWORD = async (
+  { commit, dispatch },
+  { email, password }
+) => {
   await auth.currentUser.linkWithCredential(
     firebase.auth.EmailAuthProvider.credential(email, password)
   );
-  await dispatch("REFRESH_USER");
+  try {
+    await dispatch("REFRESH_USER");
+  } catch (error) {
+    // The password is added all the same
+    console.error("Failed to refresh the user:", error.code);
+    await commitUser(commit);
+  }
 };
 
 export const USER_EXISTS = async (context, name) => {

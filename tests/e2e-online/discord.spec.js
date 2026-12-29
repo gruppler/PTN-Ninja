@@ -792,12 +792,20 @@ test("Choose a name goes where it was asked to, within the app only", async ({
   const calls = await interceptCallable(page, "claimName", () => ({
     result: { name: "Stand In" },
   }));
-  for (const [returnTo, expected] of [
+  for (const [returnTo, expected, inAddress] of [
     ["/settings", "/settings"],
     ["//example.com/x", "/account"],
     ["https://example.com/x", "/account"],
+    // These resolve to another origin too
+    ["/\\example.com/x", "/account"],
+    ["/\t/example.com", "/account"],
+    ["/%5Cexample.com/x", "/account", true],
   ]) {
-    await openNameless(page, returnTo);
+    await openNameless(page, inAddress ? undefined : returnTo);
+    if (inAddress) {
+      await page.goto(`/choose-name?returnTo=${returnTo}`);
+      await waitForUser(page);
+    }
     const origin = new URL(page.url()).origin;
     // The stand-in names nobody, so give the account the name here
     await page.evaluate(() =>
@@ -845,4 +853,40 @@ test("a guest whose Discord sign-in is refused lands on Log In", async ({
   ).toBeVisible();
   await expect(button(page, "Sign in with Discord")).toBeVisible();
   expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
+});
+
+test("a guest with private games is asked before leaving for Discord", async ({
+  page,
+}) => {
+  const discord = await interceptDiscord(page);
+  const calls = await interceptCallable(page, "discordAuth", () => ({
+    error: { status: "UNAVAILABLE", message: "Discord unavailable" },
+  }));
+  await openApp(page);
+  await page.evaluate(() =>
+    window.app.$store.commit("online/SET_PLAYER_GAME", {
+      config: { id: "private", isPrivate: true },
+    })
+  );
+  await goTo(page, "/login");
+  const prompt = dialog(page).filter({
+    hasText: "Are you sure you want to proceed?",
+  });
+
+  await button(page, "Sign in with Discord").click();
+  await prompt.getByRole("button", { name: "Cancel" }).click();
+  await expect(prompt).toHaveCount(0);
+  expect(path(page)).toBe("/login");
+  expect(await storedRequest(page)).toBe(null);
+  expect(discord.asked).toEqual([]);
+  expect(calls).toEqual([]);
+
+  await button(page, "Sign in with Discord").click();
+  await prompt
+    .getByRole("button", { name: "Proceed and Abandon Games" })
+    .click();
+  await expect(
+    notice(page, "Couldn't reach Discord. Try again later.")
+  ).toBeVisible({ timeout: 30000 });
+  expect(discord.asked).toHaveLength(1);
 });

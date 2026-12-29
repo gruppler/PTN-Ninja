@@ -68,6 +68,7 @@
 import PlayerAvatar from "../components/general/PlayerAvatar";
 
 import { formats } from "../Game/PTN/Tag";
+import inAppPath from "../utils/inAppPath";
 
 const MIN_NAME_LENGTH = 3;
 const MAX_NAME_LENGTH = 100;
@@ -87,12 +88,9 @@ export default {
     user() {
       return this.$store.state.online.user;
     },
-    // Where to go once named: a path within the app
+    // Where to go once named
     returnTo() {
-      const { returnTo } = this.$route.query;
-      return typeof returnTo === "string" && /^\/(?!\/)/.test(returnTo)
-        ? returnTo
-        : "/account";
+      return inAppPath(this.$route.query.returnTo, "/account");
     },
   },
   methods: {

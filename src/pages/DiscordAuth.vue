@@ -12,6 +12,7 @@
 
 <script>
 import onlineStore from "../store/online";
+import inAppPath from "../utils/inAppPath";
 
 export default {
   name: "PageDiscordAuth",
@@ -27,12 +28,12 @@ export default {
       path =
         name === null
           ? { path: "/choose-name", query: { returnTo } }
-          : returnTo;
+          : inAppPath(returnTo, path);
       this.notifySuccess(
         result === "signedIn" ? "discordSignedIn" : "discordConnected"
       );
     } catch (error) {
-      path = error.returnTo || path;
+      path = inAppPath(error.returnTo, path);
       if (error.message === "Discord sign-in cancelled") {
         this.notify(this.$t(`error["${error.message}"]`), { timeout: 5e3 });
       } else {

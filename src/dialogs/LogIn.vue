@@ -266,16 +266,20 @@ export default {
         this.submitting = false;
       };
 
+      this.confirmLeavingGames(logIn);
+    },
+    // Signing in to another account leaves a guest's private games behind
+    confirmLeavingGames(proceed) {
       if (Object.values(this.$store.state.online.gamesPrivate).length) {
         this.prompt({
           title: this.$t("confirm.logInTitle"),
           message: this.$t("confirm.logInMessage"),
           ok: this.$t("confirm.logInOK"),
           cancel: this.$t("Cancel"),
-          success: logIn,
+          success: proceed,
         });
       } else {
-        logIn();
+        proceed();
       }
     },
     logOut() {
@@ -303,9 +307,11 @@ export default {
       }
     },
     signInWithDiscord() {
-      this.$store
-        .dispatch("online/DISCORD_START", { returnTo: "/account" })
-        .catch(this.notifyError);
+      this.confirmLeavingGames(() =>
+        this.$store
+          .dispatch("online/DISCORD_START", { returnTo: "/account" })
+          .catch(this.notifyError)
+      );
     },
     submit() {
       if (this.tab === "register") {
