@@ -150,7 +150,7 @@ export const HOTKEY_NAMES = {
     help: "Help",
     hotkeys: "Hotkeys",
     loadGame: "Load Game",
-    loadOnlineGame: "Load Online Game",
+    loadOnlineGame: "Load Discord Game",
     materials: "Materials",
     newGame: "New Game",
     preferences: "Settings",

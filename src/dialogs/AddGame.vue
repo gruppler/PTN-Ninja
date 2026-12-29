@@ -47,7 +47,7 @@
                 <q-item-section avatar>
                   <q-icon name="discord" />
                 </q-item-section>
-                <q-item-section>{{ $t("Discord") }}</q-item-section>
+                <q-item-section>{{ $tc("Discord Game", 1) }}</q-item-section>
               </q-item>
 
               <!-- PlayTak Game -->

@@ -443,6 +443,8 @@ export default {
         ? "info"
         : this.isPlaytakGame
         ? "playtak"
+        : this.$store.getters["online/isMirrored"]
+        ? "discord"
         : this.game.config.isOnline
         ? "online"
         : "local";
@@ -453,8 +455,12 @@ export default {
           ? "Game Info"
           : this.isPlaytakGame
           ? "PlayTak Game"
+          : this.$store.getters["online/isMirrored"]
+          ? "Discord Game"
           : this.game.config.isOnline
-          ? "Online Game"
+          ? this.game.config.isPrivate
+            ? "Private Game"
+            : "Online Game"
           : "Offline Game"
       );
     },
