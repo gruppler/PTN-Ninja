@@ -89,6 +89,11 @@ const routes = [
     component: () => import("pages/Auth"),
   },
   {
+    name: "discordAuth",
+    path: "/auth/discord",
+    component: () => import("pages/DiscordAuth"),
+  },
+  {
     name: "shortened",
     path: "/s/:id",
     redirect: (to) => ({ name: "localGame", params: to.params }),

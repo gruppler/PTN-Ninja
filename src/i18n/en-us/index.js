@@ -680,12 +680,22 @@ export default {
   },
 
   error: {
+    "Add a password first":
+      "Add an email and password first, or you won't be able to sign in again.",
     "Already joined": "You have already joined the game",
     "Bot unavailable": "The selected bot is currently unavailable",
     "Branch already exists": "That branch already exists.",
     "Database not supported": "This browser doesn't support IndexedDB.",
     "Database outdated":
       "The local database is outdated. Please reload the page.",
+    "Discord already connected":
+      "This account already has another Discord account connected. Disconnect it first.",
+    "Discord linked elsewhere":
+      "That Discord account is connected to another PTN Ninja account. Disconnect it there first.",
+    "Discord not connected": "No Discord account is connected to this account.",
+    "Discord sign-in cancelled": "Discord sign-in was cancelled",
+    "Discord sign-in expired": "Discord sign-in expired. Please try again.",
+    "Discord unavailable": "Couldn't reach Discord. Try again later.",
     "Engine unavailable": "The selected engine is currently unavailable",
     "Game does not exist": "That game does not exist.",
     "Game unavailable": "That game is unavailable.",
@@ -709,6 +719,7 @@ export default {
     "Invalid line number": "Invalid line number",
     "Invalid materials": "That isn't valid materials code",
     "Invalid move": "Invalid move",
+    "Invalid name": "That name can't be used. Try another.",
     "Invalid opponent name": "Invalid opponent name",
     "Invalid player1": "Invalid player 1",
     "Invalid player2": "Invalid player 2",
@@ -717,6 +728,7 @@ export default {
     "Invalid PTN format": "Invalid PTN format",
     "Invalid rating1": "Invalid rating 1",
     "Invalid rating2": "Invalid rating 2",
+    "Invalid request": "Discord sign-in failed. Please try again.",
     "Invalid result": "Invalid result",
     "Invalid round": "Invalid round",
     "Invalid settings file": "That isn't a PTN Ninja settings file",
@@ -727,7 +739,9 @@ export default {
     "Invalid time": "Invalid time",
     "Invalid tps": "Invalid TPS",
     "Missing board size": "Missing board size",
+    "Name already set": "This account already has a player name.",
     "No open seats": "The game has no open seats",
+    "Not signed in": "You're not signed in. Reload the page and try again.",
     Offline: "Offline",
     "Player exists": "That name is already taken",
     "Unable to download": "Unable to download files",
@@ -768,6 +782,9 @@ export default {
     closedMultipleGames: "Closed 1 game | Closed {count} games",
     copied: "Copied!",
     copiedItem: "Copied {item}",
+    discordConnected: "Discord connected",
+    discordDisconnected: "Discord disconnected",
+    discordSignedIn: "Signed in with Discord",
     emailRecovered: "Email address restored",
     emailVerified: "Email address verified",
     passwordChanged: "Password changed",

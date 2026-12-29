@@ -1329,11 +1329,13 @@ export default {
     },
   },
   beforeCreate() {
-    // Load online functionality
-    if (process.env.DEV && this.$store.state.online) {
-      this.$store.unregisterModule("online");
+    // Load online functionality, which pages/DiscordAuth may have done already.
+    // Adding it again would reset its state and run every action twice.
+    if (!this.$store.state.online) {
+      this.$store.registerModule("online", onlineStore);
+    } else if (process.env.DEV) {
+      this.$store.hotUpdate({ modules: { online: onlineStore } });
     }
-    this.$store.registerModule("online", onlineStore);
 
     // Load analysis functionality
     if (process.env.DEV && this.$store.state.analysis) {

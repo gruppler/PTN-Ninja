@@ -24,9 +24,10 @@ module.exports = function (ctx) {
   ).version;
 
   // .env's values. dotenv also puts those that the shell doesn't set in
-  // process.env, so there GAMES_PREFIX is the shell's if it has one.
+  // process.env, so there GAMES_PREFIX and DISCORD_CLIENT_ID are the shell's if
+  // it has them.
   const dotenv = require("dotenv").config().parsed;
-  const { GAMES_PREFIX } = process.env;
+  const { GAMES_PREFIX, DISCORD_CLIENT_ID } = process.env;
 
   return {
     // app boot file (/src/boot)
@@ -76,6 +77,7 @@ module.exports = function (ctx) {
       env: {
         ...dotenv,
         ...(GAMES_PREFIX === undefined ? {} : { GAMES_PREFIX }),
+        ...(DISCORD_CLIENT_ID === undefined ? {} : { DISCORD_CLIENT_ID }),
         PLAYTAK_BETA: ctx.dev || ctx.debug,
         PLAYTAK_USE_PROXY: ctx.dev,
         APP_VERSION: appVersion,

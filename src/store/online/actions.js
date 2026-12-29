@@ -125,6 +125,73 @@ export const REFRESH_USER = async ({ commit }) => {
   await commitUser(commit);
 };
 
+// The sign-in under way at Discord: { state, returnTo }, in sessionStorage
+const DISCORD_REQUEST = "discordAuth";
+
+const discordRedirectURI = () => `${window.location.origin}/auth/discord`;
+
+// The stored request, which is good for one attempt only
+const takeDiscordRequest = () => {
+  const stored = sessionStorage.getItem(DISCORD_REQUEST);
+  sessionStorage.removeItem(DISCORD_REQUEST);
+  return JSON.parse(stored);
+};
+
+// Leave for Discord, to sign in with it or connect it to this account.
+// `returnTo` is the route to come back to.
+export const DISCORD_START = (context, { returnTo = "/account" } = {}) => {
+  const state = Array.from(
+    window.crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  sessionStorage.setItem(DISCORD_REQUEST, JSON.stringify({ state, returnTo }));
+  const query = new URLSearchParams({
+    client_id: process.env.DISCORD_CLIENT_ID || "",
+    response_type: "code",
+    scope: "identify",
+    redirect_uri: discordRedirectURI(),
+    state,
+  });
+  window.location.assign(`https://discord.com/oauth2/authorize?${query}`);
+};
+
+// Finish what DISCORD_START began, with what Discord sent back. Errors carry
+// the request's `returnTo`, if there was one.
+export const DISCORD_FINISH = async ({ dispatch }, { code, state } = {}) => {
+  const request = takeDiscordRequest();
+  const returnTo = request && request.returnTo;
+  try {
+    // Only the answer to a request made here is used: anyone can send someone
+    // to the return address with a code of their own, to sign them in to the
+    // sender's account or connect the sender's Discord to theirs
+    if (!request || !request.state || request.state !== state) {
+      throw new Error("Discord sign-in expired");
+    }
+    if (!code) {
+      throw new Error("Discord sign-in cancelled");
+    }
+    await dispatch("INIT");
+    const { result, token, name } = await call("discordAuth", {
+      code,
+      redirectUri: discordRedirectURI(),
+    });
+    if (result === "signedIn") {
+      await auth.signInWithCustomToken(token);
+    }
+    // The account may be the one already signed in, which raises no auth event
+    await dispatch("REFRESH_USER");
+    return { result, name, returnTo };
+  } catch (error) {
+    error.returnTo = returnTo;
+    throw error;
+  }
+};
+
+export const DISCORD_DISCONNECT = async ({ dispatch }) => {
+  await call("discordDisconnect");
+  await dispatch("REFRESH_USER");
+};
+
 export const USER_EXISTS = async (context, name) => {
   let nameSnapshot = await db
     .collection("names")
