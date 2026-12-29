@@ -2,7 +2,7 @@
   <div class="play-controls absolute-fit justify-center">
     <div
       class="row no-wrap items-center full-height"
-      :class="compact ? 'full-width' : 'justify-center'"
+      :class="compact ? 'full-width' : 'justify-around'"
     >
       <q-btn
         @touchstart="vibrate"
