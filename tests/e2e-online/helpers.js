@@ -157,6 +157,69 @@ async function deleteTakbotGame(id) {
   }
 }
 
+/**
+ * Link a Discord account to an account as the server does: the claims on the
+ * account and the discordLinks document. The claims reach a signed-in page
+ * with its next token.
+ */
+async function setDiscord(uid, { id, name }) {
+  const response = await fetch(
+    `${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+      body: JSON.stringify({
+        localId: uid,
+        customAttributes: JSON.stringify({ discordId: id, discordName: name }),
+      }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`claims write failed: ${await response.text()}`);
+  }
+  await setDocument(`discordLinks/${id}`, {
+    uid,
+    username: name,
+    displayName: name,
+    avatar: null,
+    linkedAt: new Date(),
+  });
+}
+
+/** A custom token for `uid`, unsigned, which the Auth emulator accepts */
+function customToken(uid) {
+  const encode = (data) =>
+    Buffer.from(JSON.stringify(data)).toString("base64url");
+  const iat = Math.floor(Date.now() / 1000);
+  const issuer = `firebase-adminsdk@${PROJECT}.iam.gserviceaccount.com`;
+  return [
+    encode({ alg: "none", typ: "JWT" }),
+    encode({
+      iss: issuer,
+      sub: issuer,
+      aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+      iat,
+      exp: iat + 3600,
+      uid,
+    }),
+    "",
+  ].join(".");
+}
+
+/**
+ * Sign the page in with a custom token. Signing in to the account it already
+ * has raises no auth event, so the store is told to read the user again.
+ */
+async function signInWithToken(page, token) {
+  await page.evaluate(async (token) => {
+    await window.auth.signInWithCustomToken(token);
+    await window.app.$store.dispatch("online/REFRESH_USER");
+  }, token);
+}
+
 /** A game id as takBot makes them: 13 digits of Date.now(), and more */
 const takbotGameID = () => `${Date.now()}${100 + (counter++ % 900)}`;
 
@@ -242,14 +305,17 @@ const setTakbotPlies = (id, plies, options = {}) =>
 
 module.exports = {
   createAccount,
+  customToken,
   deleteTakbotGame,
   seedTakbotGame,
+  setDiscord,
   setTakbotPlies,
   takbotGameID,
   takbotPlayers,
   openApp,
   signIn,
   signInAsGuest,
+  signInWithToken,
   AUTH,
   FIRESTORE,
   PROJECT,

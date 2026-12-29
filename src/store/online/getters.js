@@ -76,6 +76,15 @@ export const mySeat = (state, getters) => {
 
 export const player = (state, getters) => getters.mySeat;
 
+// The seat of the user's Discord account in the current game, or 0. It seats
+// nobody: the game is still only theirs to watch
+export const discordSeat = (state, getters) => {
+  const id = state.user && state.user.discordId;
+  const ids =
+    getters.isCurrentGame && state.currentGame.game?.config?.discordIds;
+  return id && ids ? ids.indexOf(id) + 1 : 0;
+};
+
 export const syncedPlyCount = (state) => {
   const root = state.currentGame && state.currentGame.root;
   return root && root.plies ? root.plies.length : 0;

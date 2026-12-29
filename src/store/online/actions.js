@@ -24,15 +24,55 @@ if (process.env.GAMES_PREFIX) {
 // One init promise per store instance (`this` in an action is the store)
 const initPromises = new WeakMap();
 
+// The claims of the token the SDK has stored, for when it can't be renewed
+const storedClaims = (user) => {
+  const payload = user.toJSON().stsTokenManager.accessToken.split(".")[1];
+  const binary = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+};
+
+// Commit the signed-in account with what its token says: how it signed in (a
+// guest who linked Discord is "custom", whatever user.isAnonymous says) and
+// its Discord account
+const commitUser = async (commit) => {
+  const user = auth.currentUser;
+  let signInProvider;
+  let claims;
+  try {
+    ({ signInProvider, claims } = await user.getIdTokenResult());
+  } catch (error) {
+    // Offline with an expired token
+    claims = storedClaims(user);
+    signInProvider = claims.firebase.sign_in_provider;
+  }
+  // Someone else signed in meanwhile, and is committed in their turn
+  if (auth.currentUser !== user) {
+    return false;
+  }
+  commit("SET_USER", {
+    ...pick(user, ["uid", "email", "emailVerified", "displayName"]),
+    isAnonymous: signInProvider === "anonymous",
+    discordId: claims.discordId || null,
+    discordName: claims.discordName || null,
+    hasPassword: user.providerData.some(
+      ({ providerId }) => providerId === "password"
+    ),
+  });
+  return true;
+};
+
 export const INIT = function ({ commit, dispatch, rootState }) {
   if (initPromises.has(this)) {
     return initPromises.get(this);
   }
   let unsubscribe = null;
   const promise = new Promise((resolve, reject) => {
-    unsubscribe = auth.onAuthStateChanged((user) => {
+    unsubscribe = auth.onAuthStateChanged(async (user) => {
       if (user) {
-        commit("SET_USER", user);
+        if (!(await commitUser(commit))) {
+          return;
+        }
         // Update player status for all online games
         commit("game/UPDATE_ONLINE_PLAYERS", user.uid, { root: true });
         const config = rootState.game && rootState.game.config;
@@ -70,7 +110,14 @@ export const INIT = function ({ commit, dispatch, rootState }) {
 
 export const ANONYMOUS = async ({ commit }) => {
   await auth.signInAnonymously();
-  return commit("SET_USER", auth.currentUser);
+  await commitUser(commit);
+};
+
+// Read the account again with a new token, after anything that changes its
+// claims, name or providers
+export const REFRESH_USER = async ({ commit }) => {
+  await auth.currentUser.getIdToken(true);
+  await commitUser(commit);
 };
 
 export const USER_EXISTS = async (context, name) => {
@@ -106,12 +153,14 @@ export const REGISTER = async ({ commit }, { email, password, name }) => {
     await user.getIdToken(true);
     // Claim the name
     await nameDoc.set({ uid: user.uid });
-    commit("SET_USER", auth.currentUser);
+    await commitUser(commit);
   }
 };
 
-export const LOG_IN = async (context, { email, password }) => {
+export const LOG_IN = async ({ commit }, { email, password }) => {
   let { user } = await auth.signInWithEmailAndPassword(email, password);
+  // The account is in the store by the time this resolves
+  await commitUser(commit);
   return user;
 };
 
@@ -123,7 +172,7 @@ export const LOG_OUT = async ({ dispatch }) => {
 export const UPDATE_ACCOUNT = async ({ commit }, { email, password }) => {
   if (email) {
     await auth.currentUser.updateEmail(email);
-    commit("SET_USER", auth.currentUser);
+    await commitUser(commit);
   }
   if (password) {
     await auth.currentUser.updatePassword(password);
@@ -151,7 +200,7 @@ export const RECOVER_EMAIL = async ({ commit }, oobCode) => {
   const email = (await auth.checkActionCode(oobCode)).data.email;
   if (email !== oldEmail) {
     await auth.currentUser.updateEmail(email);
-    commit("SET_USER", auth.currentUser);
+    await commitUser(commit);
   }
   return email;
 };

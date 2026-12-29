@@ -1,5 +1,5 @@
 import Vue from "vue";
-import { isEmpty, pick } from "lodash";
+import { isEmpty } from "lodash";
 import { deepFreeze } from "../../utilities";
 export { SET, REMOVE, LISTEN, UNLISTEN } from "../../utilities";
 
@@ -58,9 +58,7 @@ export const SET_USER = (state, user) => {
     state.gamesInvitedPrivate = {};
     return;
   }
-  state.user = Object.freeze(
-    pick(user, ["uid", "email", "emailVerified", "displayName", "isAnonymous"])
-  );
+  state.user = Object.freeze({ ...user });
   state.playerGames = {};
   state.gamesPrivate = {};
   state.gamesMinePublic = {};
