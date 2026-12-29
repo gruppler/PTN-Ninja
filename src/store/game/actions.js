@@ -15,12 +15,7 @@ import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
-import {
-  getLocalConfig,
-  isLockedConfig,
-  isMirrored,
-  withUnseen,
-} from "../../Game/online";
+import { getLocalConfig, isMirrored, withUnseen } from "../../Game/online";
 import TPS from "../../Game/PTN/TPS";
 import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
@@ -511,7 +506,7 @@ export const IMPORT_FROM_CLIPBOARD = async function ({ dispatch, getters }) {
 };
 
 export const REPLACE_GAME = function (
-  { commit, dispatch, getters, state },
+  { commit, dispatch, getters, rootGetters, state },
   { index, ptn, gameState }
 ) {
   if (index < 0) {
@@ -529,10 +524,7 @@ export const REPLACE_GAME = function (
   });
 
   if (game.ptn !== ptn) {
-    if (
-      isLockedConfig(state.list[0].config) ||
-      !game.preservesProtectedMainline(ptn)
-    ) {
+    if (isLocked(rootGetters) || !game.preservesProtectedMainline(ptn)) {
       notifyWarning("editSyncedMainline");
       return game;
     }

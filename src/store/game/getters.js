@@ -86,15 +86,17 @@ const isOngoingOnline = (state, rootGetters) => {
 };
 
 // Whether analysis is unavailable in the current game. A Discord game hides it
-// only while it's locked (its scratch board is off and it hasn't ended): the
-// people watching one that allows the scratch board may analyze it. Any other
-// online game hides it until it ends. Everything that analyzes, or shows what
+// until it ends from its players, and from anyone it's locked to
+// (online/isLocked); others watching may analyze it. Any other online game
+// hides it from everyone until it ends. Everything that analyzes, or shows what
 // engines or openings say about a position (wherever that was found out), goes
 // by this. Annotations, notes and the marks on moves don't
 export const hidesAnalysis = (state, getters, rootState, rootGetters) =>
-  rootGetters["online/isMirrored"]
-    ? Boolean(rootGetters["online/isLocked"])
-    : isOngoingOnline(state, rootGetters);
+  isOngoingOnline(state, rootGetters) &&
+  (!rootGetters["online/isMirrored"] ||
+    Boolean(
+      rootGetters["online/isLocked"] || rootGetters["online/mayBeDiscordPlayer"]
+    ));
 
 // Whether the current game can be duplicated: any local game, and an online one
 // once it has ended

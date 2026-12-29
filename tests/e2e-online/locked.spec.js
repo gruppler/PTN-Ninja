@@ -1,16 +1,20 @@
 // @ts-check
 // What an ongoing online game lets the people in it or watching it do: a
-// mirrored game that forbids help is locked until it ends, and no online game
-// can be analyzed or duplicated before then.
+// mirrored game that forbids help is locked until it ends to everyone but a
+// Discord account that isn't playing it, a mirrored game shows its players no
+// analysis, and no other online game can be analyzed or duplicated before it
+// ends.
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
   createAccount,
   seedTakbotGame,
+  setDiscord,
   setTakbotPlies,
   signIn,
   signInAsGuest,
   takbotGameID,
+  PROJECT,
 } = require("./helpers");
 
 test.describe.configure({ timeout: 90000 });
@@ -837,4 +841,258 @@ test("duplicating a replaced game that has ended makes a local one", async ({
   await dispatch(page, "game/SELECT_GAME", { index: 1 });
   await waitForGame(page, id);
   expect(await plies(page)).toEqual(PLIES);
+});
+
+/* Who may analyze a Discord game, by who's looking */
+
+const SIGN_IN_LINE = "Sign in with Discord to analyze this game.";
+
+const discordID = () => `${Date.now()}${counter++}`;
+
+const signInLine = (page) =>
+  page.locator("#right-drawer").getByText(SIGN_IN_LINE);
+
+const signInButton = (page) =>
+  page.locator("#right-drawer").getByRole("button", {
+    name: "Sign in with Discord",
+  });
+
+/** Link a Discord account to the signed-in page's account */
+async function connectDiscord(page, id) {
+  const uid = await page.evaluate(
+    () => window.app.$store.state.online.user.uid
+  );
+  await setDiscord(uid, { id, name: `Discord ${id}` });
+  await dispatch(page, "online/REFRESH_USER");
+}
+
+const signInAccount = async (page) =>
+  signIn(page, await createAccount(uniqueName("Viewer")));
+
+// Who's looking. `discordId` is their Discord account's, and `plays` whether
+// that's one of the game's players
+const VIEWERS = {
+  "a guest": { enter: signInAsGuest },
+  "an account without Discord": { enter: signInAccount },
+  "a Discord account that isn't playing": {
+    enter: signInAccount,
+    connects: true,
+  },
+  "a Discord account that's playing": {
+    enter: signInAccount,
+    connects: true,
+    plays: true,
+  },
+};
+
+/**
+ * Sign in as `viewer`, know an evaluation of every position of the game, and
+ * open it
+ */
+async function openAs(page, viewer, scratchboard) {
+  const { enter, connects, plays } = VIEWERS[viewer];
+  const me = discordID();
+  await enter(page);
+  if (connects) {
+    await connectDiscord(page, me);
+  }
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    discord: DISCORD,
+    config: { scratchboard, discordIds: [plays ? me : "1", "2"] },
+  });
+  await evaluateElsewhere(page);
+  await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+  await waitForGame(page, id);
+  await expect.poll(() => plies(page), { timeout: TIMEOUT }).toEqual(PLIES);
+  return id;
+}
+
+// [viewer, scratchboard, isLocked, hidesAnalysis, offered to sign in]
+for (const [viewer, scratchboard, isLocked, hidden, offered] of [
+  ["a guest", true, false, false, false],
+  ["a guest", false, true, true, true],
+  ["an account without Discord", true, false, false, false],
+  ["an account without Discord", false, true, true, true],
+  ["a Discord account that isn't playing", true, false, false, false],
+  ["a Discord account that isn't playing", false, false, false, false],
+  ["a Discord account that's playing", true, false, true, false],
+  ["a Discord account that's playing", false, true, true, false],
+]) {
+  const board = scratchboard ? "with" : "without";
+  test(`${viewer}, in a game ${board} a scratchboard`, async ({ page }) => {
+    await openAs(page, viewer, scratchboard);
+    const id = await page.evaluate(() => window.app.$game.config.id);
+    expect(await getter(page, "online/isLocked")).toBe(isLocked);
+    expect(await getter(page, "game/hidesAnalysis")).toBe(hidden);
+    await (hidden ? expectNoAnalysis(page) : expectAnalysis(page));
+    await showPanel(page);
+    await expect(signInLine(page)).toHaveCount(offered ? 1 : 0);
+    await expect(signInButton(page)).toHaveCount(offered ? 1 : 0);
+
+    // Once it ends, everyone may analyze it
+    await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+    await expect
+      .poll(() => getter(page, "online/hasEnded"), { timeout: TIMEOUT })
+      .toBe(true);
+    expect(await getter(page, "online/isLocked")).toBe(false);
+    expect(await getter(page, "game/hidesAnalysis")).toBe(false);
+    await expectAnalysis(page);
+    await expect(signInLine(page)).toHaveCount(0);
+  });
+}
+
+/** The moves the server has of a takBot game */
+const serverPlies = async (id) => {
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/gamesPublic/${id}/branches/root`,
+    { headers: { Authorization: "Bearer owner" } }
+  );
+  const { fields } = await response.json();
+  return fields.plies.arrayValue.values.map(
+    (ply) => ply.mapValue.fields.ply.stringValue
+  );
+};
+
+for (const [viewer, scratchboard, hidden] of [
+  ["a Discord account that isn't playing", false, false],
+  ["a Discord account that's playing", true, true],
+]) {
+  const board = scratchboard ? "with" : "without";
+  test(`${viewer} moves pieces in a game ${board} a scratchboard`, async ({
+    page,
+  }) => {
+    const id = await openAs(page, viewer, scratchboard);
+    await dispatch(page, "game/LAST");
+    expect(await getter(page, "online/blocksInput")).toBe(false);
+    // Black's piece in a1 moves up, and then a flat is placed
+    await clickSquare(page, "a1");
+    await clickSquare(page, "a2");
+    await expect.poll(() => plies(page)).toEqual([...PLIES, "a1+"]);
+    await clickSquare(page, "d4");
+    await expect.poll(() => plies(page)).toEqual([...PLIES, "a1+", "d4"]);
+    expect(await getter(page, "game/hidesAnalysis")).toBe(hidden);
+    if (hidden) {
+      expect(await startEngines(page)).toEqual([]);
+    }
+    await page.waitForTimeout(1000);
+    expect(await serverPlies(id)).toEqual(PLIES);
+  });
+}
+
+test("a Discord account that isn't playing may edit a game without a scratchboard", async ({
+  page,
+}) => {
+  await openAs(page, "a Discord account that isn't playing", false);
+  const ptn = await page.evaluate(() => window.app.$game.ptn);
+  await replaceGame(page, `${ptn} b2`);
+  await expect.poll(() => plies(page)).toEqual([...PLIES, "b2"]);
+});
+
+for (const [who, plays] of [
+  ["a player", true],
+  ["someone else", false],
+]) {
+  test(`connecting Discord as ${who} in a locked game`, async ({ page }) => {
+    const me = discordID();
+    await signInAccount(page);
+    const id = takbotGameID();
+    await seedTakbotGame(id, {
+      plies: PLIES,
+      discord: DISCORD,
+      config: { ...LOCKED, discordIds: [plays ? me : "1", "2"] },
+    });
+    await evaluateElsewhere(page);
+    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await waitForGame(page, id);
+    expect(await getter(page, "online/isLocked")).toBe(true);
+    await expect(signInLine(page)).toHaveCount(1);
+
+    await connectDiscord(page, me);
+    await expect(signInLine(page)).toHaveCount(0);
+    expect(await getter(page, "online/isLocked")).toBe(plays);
+    expect(await getter(page, "game/hidesAnalysis")).toBe(plays);
+    await (plays ? expectNoAnalysis(page) : expectAnalysis(page));
+  });
+}
+
+for (const scratchboard of [true, false]) {
+  const board = scratchboard ? "with" : "without";
+  test(`a Discord account isn't shown analysis of a game ${board} a scratchboard until its document says who plays`, async ({
+    page,
+  }) => {
+    const id = await openAs(
+      page,
+      "a Discord account that's playing",
+      scratchboard
+    );
+    await page.waitForTimeout(500);
+    await page.route(`${FIRESTORE}/**`, (route) => route.abort());
+    await page.goto("/");
+    await waitForGame(page, id, { document: false });
+    await page.waitForFunction(
+      () => window.app.$store.state.online.user?.discordId
+    );
+    expect(await getter(page, "game/hidesAnalysis")).toBe(true);
+    expect(await getter(page, "online/isLocked")).toBe(!scratchboard);
+  });
+}
+
+test.describe("the sign-in line of a locked game", () => {
+  const open = async (page, clientID) => {
+    await page.addInitScript((id) => (window.discordClientID = id), clientID);
+    await openTakbotGame(page, LOCKED);
+    await showPanel(page);
+  };
+
+  test("leaves for Discord, to come back to this game", async ({ page }) => {
+    const asked = [];
+    // No content, so the page stays to be looked at
+    await page.route("https://discord.com/oauth2/authorize**", (route) => {
+      asked.push(new URL(route.request().url()));
+      return route.fulfill({ status: 204 });
+    });
+    await open(page, "test-client-id");
+    const route = await page.evaluate(() => window.app.$route.fullPath);
+    await signInButton(page).click();
+    await expect.poll(() => asked.length, { timeout: TIMEOUT }).toBe(1);
+    expect(asked[0].searchParams.get("client_id")).toBe("test-client-id");
+    expect(
+      await page.evaluate(
+        () => JSON.parse(sessionStorage.getItem("discordAuth")).returnTo
+      )
+    ).toBe(route);
+  });
+
+  test("warns a guest with private games before leaving", async ({ page }) => {
+    let asked = 0;
+    await page.route("https://discord.com/oauth2/authorize**", (route) => {
+      asked++;
+      return route.fulfill({ status: 204 });
+    });
+    await open(page, "test-client-id");
+    await page.evaluate(() =>
+      window.app.$store.commit("online/SET_PLAYER_GAME", {
+        config: { id: "private", isPrivate: true },
+      })
+    );
+    await signInButton(page).click();
+    const dialog = page.locator(".q-dialog");
+    await expect(dialog.locator(".q-btn").first()).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(asked).toBe(0);
+    await dialog
+      .locator(".q-btn", { hasText: "Proceed and Abandon Games" })
+      .click();
+    await expect.poll(() => asked, { timeout: TIMEOUT }).toBe(1);
+  });
+
+  test("says when Discord can't be reached", async ({ page }) => {
+    await open(page, "");
+    await signInButton(page).click();
+    await expect(page.locator(".q-notification.bg-negative")).toContainText(
+      "Couldn't reach Discord"
+    );
+  });
 });

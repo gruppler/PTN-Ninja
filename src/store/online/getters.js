@@ -37,10 +37,12 @@ export const isMirrored = (state, getters, rootState) =>
     (state.currentGame && state.currentGame.game) || rootState.game.config
   );
 
-// Whether the current game is a mirrored one that forbids help and hasn't
-// ended: no moves or edits, no analysis, and nothing that takes it elsewhere.
-// Its document decides once it's here; until then, or without it, the local
-// game's config does
+// Whether the current game is a mirrored one that forbids help, hasn't ended
+// and locks this user out: no moves or edits, no analysis, and nothing that
+// takes it elsewhere. Someone who has shown, by their Discord account, that
+// they aren't playing is let in. Its document decides once it's here; until
+// then, or without it, the local game's config does, and nobody is let in, as
+// it doesn't say who plays
 export const isLocked = (state, getters, rootState) => {
   const config = rootState.game.config;
   if (!config || !config.isOnline) {
@@ -49,6 +51,9 @@ export const isLocked = (state, getters, rootState) => {
   const game = getters.isCurrentGame ? state.currentGame.game : null;
   if (!game) {
     return isLockedConfig(config);
+  }
+  if (state.user && state.user.discordId && !getters.discordSeat) {
+    return false;
   }
   return isLockedConfig({
     isOnline: true,
@@ -84,6 +89,16 @@ export const discordSeat = (state, getters) => {
     getters.isCurrentGame && state.currentGame.game?.config?.discordIds;
   return id && ids ? ids.indexOf(id) + 1 : 0;
 };
+
+// Whether the user's Discord account may be one of the current game's players:
+// it is, or the game's document, which says who plays, isn't here
+export const mayBeDiscordPlayer = (state, getters) =>
+  Boolean(
+    state.user &&
+      state.user.discordId &&
+      (getters.discordSeat ||
+        !(getters.isCurrentGame && state.currentGame.game))
+  );
 
 export const syncedPlyCount = (state) => {
   const root = state.currentGame && state.currentGame.root;

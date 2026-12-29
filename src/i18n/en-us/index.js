@@ -853,6 +853,7 @@ export default {
     followsColor: "Same as {color}",
     gameEndedInDiscord: "This game was ended in Discord",
     gameLocked: "This game doesn't allow analysis until it ends.",
+    gameLockedSignIn: "Sign in with Discord to analyze this game.",
     glassEverything: "Glass on Everything is for the pieces",
     importSettings: "Load settings from a file",
     materialNeedsTexture: "Needs a texture",

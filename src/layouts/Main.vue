@@ -292,6 +292,22 @@
             />
           </div>
         </div>
+        <div
+          v-if="offersDiscordSignIn"
+          class="column items-center q-gutter-y-sm bg-ui q-pa-sm text-center"
+          :class="
+            $store.state.ui.theme.isDark ? 'text-textLight' : 'text-textDark'
+          "
+        >
+          <div>{{ $t("hint.gameLockedSignIn") }}</div>
+          <q-btn
+            @click="signInWithDiscord"
+            :label="$t('Sign in with Discord')"
+            icon="discord"
+            color="primary"
+            class="text-textDark"
+          />
+        </div>
         <div style="max-height: 50vh; overflow-y: auto">
           <smooth-reflow class="bg-ui" height-only>
             <q-separator v-if="showTabSettings && hasTabSettings" />
@@ -513,6 +529,10 @@ export default {
     },
     isLocked() {
       return this.$store.getters["online/isLocked"];
+    },
+    // A locked game may open to someone watching who shows who they are
+    offersDiscordSignIn() {
+      return this.isLocked && !(this.user && this.user.discordId);
     },
     backgroundGames() {
       return this.$store.getters["online/backgroundGames"];
@@ -1271,6 +1291,26 @@ export default {
     switchGame() {
       if (this.$store.state.game.list.length > 1) {
         this.$refs.gameSelector.select(1);
+      }
+    },
+    signInWithDiscord() {
+      const start = () =>
+        this.$store
+          .dispatch("online/DISCORD_START", {
+            returnTo: this.$route.fullPath,
+          })
+          .catch(this.notifyError);
+      // Signing in to another account leaves a guest's private games behind
+      if (Object.values(this.$store.state.online.gamesPrivate).length) {
+        this.prompt({
+          title: this.$t("confirm.logInTitle"),
+          message: this.$t("confirm.logInMessage"),
+          ok: this.$t("confirm.logInOK"),
+          cancel: this.$t("Cancel"),
+          success: start,
+        });
+      } else {
+        start();
       }
     },
     showTextTab(value) {
