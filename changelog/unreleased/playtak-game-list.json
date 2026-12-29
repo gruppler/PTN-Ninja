@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "The PlayTak games list shows cards by default, and switching to the table no longer moves the header."
+    }
+  ]
+}
