@@ -234,6 +234,29 @@ test("an empty seat isn't taken for a user who isn't signed in yet", async ({
   ).toBe(false);
 });
 
+test("a move's marks from Discord are kept", async ({ page }) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: ["a1", "e5?", "c3"] });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  const ptn = () => page.evaluate(() => window.app.$game.toString());
+  expect(await ptn()).toContain("e5?");
+
+  // A marked move that arrives while the game is open
+  await setTakbotPlies(id, ["a1", "e5?", "c3", "d4!"]);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  expect(await ptn()).toContain("d4!");
+  expect(await ptn()).toContain("e5?");
+
+  // And after a reload
+  await page.reload();
+  await waitForGame(page, id);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  expect(await ptn()).toContain("e5?");
+  expect(await ptn()).toContain("d4!");
+});
+
 test("move comments are that move's notes", async ({ page }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, {

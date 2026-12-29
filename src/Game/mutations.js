@@ -1065,7 +1065,10 @@ export default class GameMutations {
         return;
       }
 
+      // The marks written after a move (a1?, c3!) are its evaluation
+      const marks = String(ply).match(/[?!'"]+$/);
       ply = Ply.parse(ply, {
+        evaluation: marks ? Evaluation.parse(marks[0]) : null,
         id:
           replaceCurrent && boardPly && !this.board.nextPly && !keepCurrent
             ? boardPly.id
