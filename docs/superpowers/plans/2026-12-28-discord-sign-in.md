@@ -12,8 +12,8 @@
 
 **Repositories:**
 
-- PTN Ninja, worktree `/home/gruppler/Projects/PTN-Ninja-online`, branch `online`: Tasks 1 to 6.
-- takBot, worktree `/home/gruppler/Projects/takBot-mirror`, branch `mirror`: Task 7.
+- PTN Ninja, worktree `/home/gruppler/Projects/PTN-Ninja-online`, branch `online`: Tasks 1 to 7.
+- takBot, worktree `/home/gruppler/Projects/takBot-mirror`, branch `mirror`: Task 8.
 
 ## Where this plan sits
 
@@ -27,7 +27,7 @@
 Not in this plan, by choice (**my call**, the owner may override):
 
 - Nobody plays a mirrored game from PTN Ninja yet. `online/mySeat` stays 0 for a mirrored game; this plan adds `online/discordSeat` beside it, which plan 4 builds on.
-- The lock on a game with its scratch board off stays as it is (everyone watching). Narrowing it to the two players is a one-line change once `discordSeat` exists, and is the owner's decision.
+- Playtak games. The same rule (no analysis for the logged-in player of a live game, analysis for a spectator) should hold there; this plan doesn't touch them.
 - Nothing reads the public profiles yet. Plan 4's opponent picker and plan 5's chat do.
 - Signing in with Discord in a popup. The app is served with `Cross-Origin-Opener-Policy: same-origin`, which cuts a popup off from its opener, so the whole page goes to Discord and comes back.
 
@@ -62,7 +62,8 @@ Not in this plan, by choice (**my call**, the owner may override):
 2. **A forged or replayed return.** `/auth/discord` with a `state` that this browser didn't issue, or a second use of one `state`, calls nothing and signs nobody in. (Task 4)
 3. **Discord is down, slow, or rejects the code.** The person stays signed in as they were, sees one message, and can try again. No half-made link, claim or name. (Tasks 1, 2, 4)
 4. **The username is taken, too short, or has a character names can't have.** The account is made without a name and the person is asked for one; they can't end up holding two names, and a name lost in a race is reported, not silently dropped. (Tasks 2, 5)
-5. **The daily account cleanup.** A Discord account has no verified email and holds no seat in any game (`config.players` is `[null, null]`), which is exactly what the cleanup deletes after 21 days. It must be left alone. (Task 2)
+5. **A player who hasn't connected Discord.** They are indistinguishable from a spectator, so a scratch-board-off game stays locked for anyone unidentified, and a scratch-board-on game shows them analysis: the players chose to allow exploring. Nothing unlocks on the client's say-so alone that the claim doesn't back. (Task 7)
+6. **The daily account cleanup.** A Discord account has no verified email and holds no seat in any game (`config.players` is `[null, null]`), which is exactly what the cleanup deletes after 21 days. It must be left alone. (Task 2)
 
 ---
 
@@ -100,6 +101,7 @@ PTN Ninja:
 - `src/pages/DiscordAuth.vue` (new), `src/router/routes.js` (modify): the return page.
 - `src/dialogs/LogIn.vue`, `src/dialogs/Account.vue` (modify), `src/dialogs/ChooseName.vue` (new).
 - `src/components/controls/GameTable.vue` (modify): Mine.
+- `src/Game/online.js`, `src/store/game/getters.js`, `src/layouts/Main.vue` (modify): who is locked out, who sees analysis.
 - `quasar.conf.js` (modify): pass `DISCORD_CLIENT_ID` to the build.
 - `tests/e2e-online/discord.spec.js` (new), `tests/e2e-online/helpers.js` (modify).
 - `changelog/unreleased/takbot-games.json` (modify).
@@ -305,7 +307,38 @@ What the person sees:
 - [ ] **Step 4: Run** the spec plus `lists.spec.js` and `takbot.spec.js`.
 - [ ] **Step 5: Commit** `List the Discord games you play in under Mine`.
 
-### Task 7: takBot writes a profile for each player
+### Task 7: Who may analyze a Discord game
+
+The owner's rule: a player never sees analysis until their game is over; people watching may, unless the game's scratch board is off and they haven't shown who they are.
+
+| Viewer                                             | Scratch board on                                   | Scratch board off                                    |
+| -------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| Connected to Discord, a player (`discordSeat` > 0) | no analysis until it ends; the scratch board works | locked                                               |
+| Connected to Discord, not a player                 | analysis                                           | analysis, not locked                                 |
+| Guest, or no Discord connected                     | analysis                                           | locked, with a line offering to sign in with Discord |
+
+"Locked" is what `online/isLocked` means today (no moves on the board, no edits, no analysis, nothing that takes the game elsewhere). Before this task the rule is: locked for everyone when the scratch board is off, analysis for everyone otherwise (commit before this plan).
+
+**Files:**
+
+- Modify: `src/store/online/getters.js`, `src/store/game/getters.js`, `src/layouts/Main.vue`, `src/i18n/en-us/index.js`, `tests/e2e-online/locked.spec.js`, `tests/e2e-online/helpers.js`
+
+**Interfaces:**
+
+- Consumes: `online/discordSeat`, `user.discordId` (Task 3); `DISCORD_START` (Task 4).
+- Produces:
+
+  - `online/isLocked`: for an ongoing mirrored game with `scratchboard === false`, true unless the user has a `discordId` and `discordSeat` is 0. Unchanged otherwise. `isLockedConfig(config)` keeps its meaning for a game that isn't the current one (downloads, the stored list): it can't know the viewer, so it stays locked there for everyone.
+  - `game/hidesAnalysis`: for an ongoing mirrored game, `isLocked || discordSeat > 0`.
+  - In the right drawer, where analysis would be, a locked game shows a guest or an account without Discord one line, `hint.gameLockedSignIn` ("Sign in with Discord to analyze this game."), with a button that dispatches `DISCORD_START({ returnTo: <the current route> })`. A locked player sees nothing there, as today.
+
+- [ ] **Step 1: Write the failing tests** in `locked.spec.js`, one per cell of the table, each asserting `online/isLocked`, `game/hidesAnalysis` and what the page shows (the existing `expectAnalysis` / `expectNoAnalysis`); plus: a spectator connected to Discord can move pieces on the scratch board of a scratch-board-off game and nothing is sent; a player in a scratch-board-on game can use the scratch board and sees no analysis; the sign-in line is shown to a guest and not to a locked player, and its button starts the Discord flow with this route as `returnTo`; connecting as a non-player (claim set, then `REFRESH_USER`) unlocks without a reload, and connecting as a player keeps it locked; every cell shows analysis once the game ends.
+- [ ] **Step 2: Run** and see them fail.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `locked.spec.js`, `takbot.spec.js`, `trim.spec.js` and `ended-in-discord.spec.js`.
+- [ ] **Step 5: Commit** `Hide analysis from a Discord game's players, not from those watching`.
+
+### Task 8: takBot writes a profile for each player
 
 **Files (takBot):**
 
