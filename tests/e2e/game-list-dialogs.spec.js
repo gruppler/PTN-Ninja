@@ -124,14 +124,12 @@ for (const { name, route, tabs } of DIALOGS) {
       const [header, , tabBar] = before;
       expect(tabBar.width).toBeCloseTo(header.width, 0);
       const buttons = dialog.locator(".game-list-tabs .q-btn");
-      if (viewport.width >= 440) {
-        await expect(buttons).toHaveCount(tabs);
-        const widths = await buttons.evaluateAll((all) =>
-          all.map((button) => button.getBoundingClientRect().width)
-        );
-        for (const width of widths) {
-          expect(Math.abs(width - header.width / tabs)).toBeLessThan(2);
-        }
+      await expect(buttons).toHaveCount(tabs);
+      const widths = await buttons.evaluateAll((all) =>
+        all.map((button) => button.getBoundingClientRect().width)
+      );
+      for (const width of widths) {
+        expect(Math.abs(width - header.width / tabs)).toBeLessThan(2);
       }
 
       await dialog.locator(".game-list-view").click();

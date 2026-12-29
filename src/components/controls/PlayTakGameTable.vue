@@ -8,7 +8,7 @@
     :data="tableRows"
     row-key="id"
     :pagination.sync="pagination"
-    hide-bottom
+    hide-pagination
     flat
     square
     :dense="tableView"

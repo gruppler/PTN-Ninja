@@ -14,7 +14,6 @@
       </dialog-header>
 
       <q-btn-toggle
-        v-if="$q.screen.width >= 440"
         class="game-list-tabs highlight no-border-radius"
         :value="tab"
         @input="$emit('update:tab', $event)"
@@ -23,16 +22,6 @@
         :stack="isTall"
         spread
         flat
-      />
-      <ListSelect
-        v-else
-        class="game-list-tabs"
-        :value="tab"
-        @input="$emit('update:tab', $event)"
-        :options="tabs"
-        :dark="$store.state.ui.theme.accentDark"
-        filled
-        square
       />
 
       <q-toolbar class="q-px-none">
@@ -88,7 +77,6 @@
 </template>
 
 <script>
-import ListSelect from "../controls/ListSelect.vue";
 import resting from "../../utils/restingHeight";
 
 /**
@@ -101,7 +89,6 @@ import resting from "../../utils/restingHeight";
  */
 export default {
   name: "GameListDialog",
-  components: { ListSelect },
   props: {
     icon: String,
     title: String,
