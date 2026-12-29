@@ -1,9 +1,13 @@
 // Asks Discord who is signing in (OAuth2 code grant). `fetch` is passed in.
 // Nothing here may put the client secret or the code in a log or an error, so
-// failures are reported by reason alone, without Discord's or fetch's message.
+// failures are reported by reason and HTTP status alone, without Discord's or
+// fetch's message.
 
 const TOKEN_URL = "https://discord.com/api/oauth2/token";
 const USER_URL = "https://discord.com/api/users/@me";
+
+// How long each call to Discord may take
+const TIMEOUT_MS = 10000;
 
 const REDIRECTS = [
   "https://ptn.ninja/auth/discord",
@@ -15,35 +19,40 @@ const REDIRECTS = [
 ];
 
 class DiscordError extends Error {
-  constructor(reason) {
+  // `status` is Discord's HTTP status, undefined if no answer came
+  constructor(reason, status) {
     super(`Discord sign-in: ${reason}`);
     this.name = "DiscordError";
     this.reason = reason;
+    this.status = status;
   }
 }
 
 const isAllowedRedirect = (uri) => REDIRECTS.includes(uri);
 
-// The JSON answer to a request, or a DiscordError
+// The status and JSON answer of a request, or a DiscordError
 const request = async (fetch, url, options, rejectedStatuses = []) => {
+  let status;
   let body;
   try {
-    const response = await fetch(url, options);
-    if (rejectedStatuses.includes(response.status)) {
-      throw new DiscordError("rejected");
-    }
+    const response = await fetch(url, {
+      ...options,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    status = response.status;
     if (response.ok) {
       body = await response.json();
     }
   } catch (error) {
-    if (error instanceof DiscordError) {
-      throw error;
-    }
+    // Dropped: its message could repeat what was sent
+  }
+  if (rejectedStatuses.includes(status)) {
+    throw new DiscordError("rejected", status);
   }
   if (!body) {
-    throw new DiscordError("unavailable");
+    throw new DiscordError("unavailable", status);
   }
-  return body;
+  return { status, body };
 };
 
 const identify = async ({
@@ -53,7 +62,7 @@ const identify = async ({
   clientSecret,
   fetch,
 }) => {
-  const token = await request(
+  const { status: tokenStatus, body: token } = await request(
     fetch,
     TOKEN_URL,
     {
@@ -70,14 +79,14 @@ const identify = async ({
     [400, 401]
   );
   if (!token.access_token) {
-    throw new DiscordError("unavailable");
+    throw new DiscordError("unavailable", tokenStatus);
   }
 
-  const user = await request(fetch, USER_URL, {
+  const { status: userStatus, body: user } = await request(fetch, USER_URL, {
     headers: { Authorization: `Bearer ${token.access_token}` },
   });
   if (!user.id) {
-    throw new DiscordError("unavailable");
+    throw new DiscordError("unavailable", userStatus);
   }
   return {
     id: user.id,

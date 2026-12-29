@@ -52,10 +52,11 @@ const ask = (fetch) =>
     fetch,
   });
 
-const fails = (answers, reason) =>
-  assert.rejects(ask(fakeFetch(...answers).fetch), (error) => {
+const fails = (answers, reason, status, fake = fakeFetch(...answers)) =>
+  assert.rejects(ask(fake.fetch), (error) => {
     assert.ok(error instanceof DiscordError);
     assert.equal(error.reason, reason);
+    assert.equal(error.status, status);
     const shown = `${error.message}\n${error.stack}\n${JSON.stringify(error)}`;
     assert.ok(!shown.includes(SECRET));
     assert.ok(!shown.includes(CODE));
@@ -122,7 +123,8 @@ test("a code Discord refuses is rejected", async () => {
     [400, 401].map((status) =>
       fails(
         [respond(status, { error: "invalid_grant", error_description: CODE })],
-        "rejected"
+        "rejected",
+        status
       )
     )
   );
@@ -132,20 +134,48 @@ test("any other failure means Discord is unavailable", async () => {
   const offline = new Error(`connect failed: ${SECRET} ${CODE}`);
   const garbled = new SyntaxError(`Unexpected token: ${SECRET}`);
   const cases = [
-    [respond(500, {})],
-    [respond(429, {})],
-    [offline],
-    [respond(200, garbled)],
-    [respond(200, {})],
-    [respond(200, null)],
-    [TOKEN, offline],
-    [TOKEN, respond(500, {})],
-    [TOKEN, respond(401, {})],
-    [TOKEN, respond(200, garbled)],
-    [TOKEN, respond(200, { username: "ann" })],
-    [TOKEN, respond(200, null)],
+    [500, respond(500, {})],
+    [429, respond(429, {})],
+    [undefined, offline],
+    [200, respond(200, garbled)],
+    [200, respond(200, null)],
+    [undefined, TOKEN, offline],
+    [500, TOKEN, respond(500, {})],
+    [401, TOKEN, respond(401, {})],
+    [200, TOKEN, respond(200, garbled)],
+    [200, TOKEN, respond(200, { username: "ann" })],
+    [200, TOKEN, respond(200, null)],
   ];
-  await Promise.all(cases.map((answers) => fails(answers, "unavailable")));
+  await Promise.all(
+    cases.map(([status, ...answers]) => fails(answers, "unavailable", status))
+  );
+});
+
+test("asks no further when the token answer has no token", async () => {
+  const fake = fakeFetch(respond(200, {}), respond(200, USER));
+  await fails([], "unavailable", 200, fake);
+  assert.equal(fake.calls.length, 1);
+});
+
+test("gives each call ten seconds", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const { fetch, calls } = fakeFetch(TOKEN, respond(200, USER));
+  await ask(fetch);
+
+  assert.deepEqual(
+    timeout.mock.calls.map((call) => call.arguments),
+    [[10000], [10000]]
+  );
+  assert.deepEqual(
+    calls.map((call) => call.options.signal),
+    timeout.mock.calls.map((call) => call.result)
+  );
+});
+
+test("a call that is given up on means Discord is unavailable", async () => {
+  const aborted = new DOMException("This operation was aborted", "AbortError");
+  await fails([aborted], "unavailable", undefined);
+  await fails([TOKEN, aborted], "unavailable", undefined);
 });
 
 test("only the listed redirects are allowed", () => {
