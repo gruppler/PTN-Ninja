@@ -354,27 +354,41 @@ async function expectAnalysis(page) {
   await closeBoardMenu(page);
 }
 
+test("a locked game shows no analysis until it ends, wherever it's from", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES, config: LOCKED });
+  await signInAsGuest(page);
+  await evaluateElsewhere(page);
+  await expectAnalysis(page);
+
+  await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+  await waitForGame(page, id);
+  await expectNoAnalysis(page);
+
+  await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+  await expect
+    .poll(() => getter(page, "online/hasEnded"), { timeout: TIMEOUT })
+    .toBe(true);
+  await expectAnalysis(page);
+});
+
 for (const [which, config] of [
-  ["a locked game", LOCKED],
-  ["a mirrored game that allows a scratchboard", { scratchboard: true }],
+  ["that allows a scratchboard", { scratchboard: true }],
+  ["that says nothing of a scratchboard", {}],
 ]) {
-  test(`${which} shows no analysis until it ends, wherever it's from`, async ({
+  test(`a mirrored game ${which} shows analysis while it's played`, async ({
     page,
   }) => {
     const id = takbotGameID();
     await seedTakbotGame(id, { plies: PLIES, config });
     await signInAsGuest(page);
     await evaluateElsewhere(page);
-    await expectAnalysis(page);
 
     await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
     await waitForGame(page, id);
-    await expectNoAnalysis(page);
-
-    await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
-    await expect
-      .poll(() => getter(page, "online/hasEnded"), { timeout: TIMEOUT })
-      .toBe(true);
+    expect(await getter(page, "game/hidesAnalysis")).toBe(false);
     await expectAnalysis(page);
   });
 }
@@ -655,8 +669,8 @@ for (const [which, config] of [
     expect(await getter(page, "online/isLocked")).toBe(false);
     await clickSquare(page, "d4");
     await expect.poll(() => plies(page)).toEqual([...PLIES, "d4"]);
-    // It isn't analyzed either, but its moves can be marked
-    expect(await startEngines(page)).toEqual([]);
+    // It's analyzed, and its moves can be marked
+    expect(await startEngines(page)).not.toEqual([]);
     expect(await checksTak(page)).toBe(true);
     await dispatch(page, "ui/SET_UI", ["showPTN", true]);
     await page
