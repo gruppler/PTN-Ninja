@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Embedded boards show whether a forced win sent by the host is by road or on flats."
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import Bot from "./bot";
 import { splitEngineVersion } from "../utils/engineVersion";
 import hashObject from "object-hash";
 import { forEach, isEmpty, isNumber, throttle } from "lodash";
-import { lineWinKind } from "./winKind";
+import { isWinKindReady, lineWinKind } from "./winKind";
 
 const normalizeCheckOptionValue = (value) => {
   if (typeof value === "boolean") {
@@ -84,6 +84,9 @@ const simulateTerminalType = (rootTps, pv, halfKomi = 0) => {
     return simulationCache.get(key);
   }
   const result = lineWinKind(rootTps, pv, { komi });
+  if (!isWinKindReady()) {
+    return result;
+  }
   if (simulationCache.size >= SIM_CACHE_MAX) {
     // FIFO: drop the oldest entry. Map iteration order is insertion order.
     const firstKey = simulationCache.keys().next().value;

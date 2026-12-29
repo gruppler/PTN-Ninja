@@ -27,7 +27,7 @@ const workerUrl = new URL(
 export const TAK_SIZES = Object.freeze([3, 4, 5, 6, 7, 8]);
 
 // Each player's starting flats and capstones, for a game that sets its own
-function pieceCounts() {
+export function pieceCounts() {
   const config = store.state.game && store.state.game.config;
   const counts = config && config.pieceCounts;
   if (!counts || !counts[1] || !counts[2]) return undefined;

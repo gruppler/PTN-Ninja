@@ -5,6 +5,34 @@ let wasm_bindgen = (function(exports) {
     }
 
     /**
+     * [`check_gaelet`] for JavaScript, with the counts as in [`is_tak`].
+     * @param {string} tps
+     * @param {number} size
+     * @param {number} komi
+     * @param {number | null} [flats1]
+     * @param {number | null} [caps1]
+     * @param {number | null} [flats2]
+     * @param {number | null} [caps2]
+     * @returns {boolean}
+     */
+    function is_gaelet(tps, size, komi, flats1, caps1, flats2, caps2) {
+        const val2 = +size;
+        const val3 = +komi;
+        const val4 = +(isLikeNone(flats1) ? Number.MAX_SAFE_INTEGER : (flats1) >>> 0);
+        const val5 = +(isLikeNone(caps1) ? Number.MAX_SAFE_INTEGER : (caps1) >>> 0);
+        const val6 = +(isLikeNone(flats2) ? Number.MAX_SAFE_INTEGER : (flats2) >>> 0);
+        const val7 = +(isLikeNone(caps2) ? Number.MAX_SAFE_INTEGER : (caps2) >>> 0);
+        const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.is_gaelet(ptr0, len0, val2, val3, val4, val5, val6, val7);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] !== 0;
+    }
+    exports.is_gaelet = is_gaelet;
+
+    /**
      * [`check`] for JavaScript. The four counts are each player's starting
      * flats and capstones; leave them out for the standard ones.
      * @param {string} tps
