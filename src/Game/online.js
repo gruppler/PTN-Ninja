@@ -8,6 +8,7 @@ import Result from "./PTN/Result";
 import Tag from "./PTN/Tag";
 
 import { each, map, omit, pick, zipObject } from "lodash";
+import { parseTPS } from "tps-ninja/src/Board.js";
 
 export const getPlayer = (game, uid) => {
   return game && game.config && game.config.players
@@ -40,6 +41,19 @@ export const getDiscordSeat = (config, discordId) =>
   config && Array.isArray(config.discordIds)
     ? config.discordIds.indexOf(discordId) + 1
     : null;
+
+// Whose move it is in a position: 1 or 2, or 0 if there's none to read
+export const turnOf = (tps) => (tps ? parseTPS(tps).player : 0);
+
+// The user's seat in a mirrored game, by their Discord account: 1 or 2, or 0.
+// Playing against oneself, it's the side to move (`turn`)
+export const seatFor = (config, user, turn) => {
+  const id = user && user.discordId;
+  const seat = (id && getDiscordSeat(config, id)) || 0;
+  return seat && config.discordIds[0] === config.discordIds[1]
+    ? turn || seat
+    : seat;
+};
 
 // Whether such a game is locked to this user: to everyone but a Discord account
 // known not to be playing it. The one rule for the current game and any other

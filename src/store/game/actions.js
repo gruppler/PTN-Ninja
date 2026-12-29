@@ -2024,11 +2024,16 @@ const wouldCyclePly = (square, plyID) => {
   return Boolean(piece && piece.ply === board.ply);
 };
 
+// Whether the current game's lock keeps this user from moving: a locked mirrored
+// game still takes its players' own moves (online/blocksInput says which)
+const isLockedToMoves = (rootGetters) =>
+  isLocked(rootGetters) && !rootGetters["online/canAct"];
+
 // An online player's board accepts only what can still be sent: changing the
 // stone type of the move waiting to be sent (a square that would cycle it) is
 // allowed, unless it's on its way
 const isOnlineInputBlocked = (rootState, rootGetters, square = null) => {
-  if (isLocked(rootGetters)) {
+  if (isLockedToMoves(rootGetters)) {
     return true;
   }
   const config = rootState.game.config;
@@ -2108,7 +2113,8 @@ export const DELETE_PLY = function (
   payload
 ) {
   const fromServer = Boolean(payload && payload.fromServer);
-  if (!fromServer && isLocked(rootGetters)) {
+  // (the server's moves stay protected below)
+  if (!fromServer && isLockedToMoves(rootGetters)) {
     return;
   }
   const playtakLive =

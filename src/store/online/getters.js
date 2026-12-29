@@ -1,11 +1,12 @@
 import { LocalStorage } from "quasar";
 import Vue from "vue";
-import { parseTPS } from "tps-ninja/src/Board.js";
 import {
   getDiscordSeat,
   getPlayer,
   isLockedFor,
   isMirrored as isMirroredGame,
+  seatFor,
+  turnOf,
 } from "../../Game/online";
 
 export const playerName =
@@ -31,7 +32,7 @@ export const hasEnded = (state, getters) =>
 export const result = (state, getters) =>
   (getters.hasEnded && getters.currentState.result) || "";
 
-// Whether the current game is mirrored from takBot, so it can only be watched.
+// Whether the current game is mirrored from takBot: only the bot writes it.
 // Until its document arrives, or if it never does, the local game's config says
 export const isMirrored = (state, getters, rootState) =>
   isMirroredGame(
@@ -72,17 +73,26 @@ export const discordUrl = (state, getters) => {
     : null;
 };
 
+// In a mirrored game, the seat of the user's Discord account (seatFor), known
+// once the game's document is here
 export const mySeat = (state, getters) => {
   const game = state.currentGame && state.currentGame.game;
-  return state.user && !getters.isMirrored
-    ? getPlayer(game, state.user.uid)
-    : 0;
+  if (getters.isMirrored) {
+    return getters.isCurrentGame && game
+      ? seatFor(
+          game.config,
+          state.user,
+          turnOf(getters.currentState && getters.currentState.tps)
+        )
+      : 0;
+  }
+  return state.user ? getPlayer(game, state.user.uid) : 0;
 };
 
 export const player = (state, getters) => getters.mySeat;
 
-// The seat of the user's Discord account in the current game, or 0. It seats
-// nobody: the game is still only theirs to watch
+// The seat of the user's Discord account in the current game, or 0, whatever
+// kind of game it is
 export const discordSeat = (state, getters) => {
   const id = state.user && state.user.discordId;
   const ids =
@@ -121,8 +131,11 @@ export const canEdit = (state) => (game) => {
 export const isPlayer = (state, getters, rootState, rootGetters) => {
   const config = rootState.game.config;
   const userUid = state.user && state.user.uid;
+  if (getters.isMirrored) {
+    return Boolean(getters.mySeat);
+  }
   // Without a user, an empty seat (null) mustn't count as theirs
-  if (!config || !config.players || !userUid || getters.isMirrored) {
+  if (!config || !config.players || !userUid) {
     return false;
   }
   return config.players.includes(userUid);
@@ -133,15 +146,23 @@ export const isMyTurn = (state, getters) => {
     return false;
   }
   const tps = getters.currentState.tps;
-  return !!tps && parseTPS(tps).player === getters.mySeat;
+  return turnOf(tps) === getters.mySeat;
 };
 
-// Whether both seats of the current game are taken
-export const hasOpponent = (state) => {
+// Whether both seats of the current game are taken, as those of a mirrored
+// game always are
+export const hasOpponent = (state, getters) => {
+  if (getters.isMirrored) {
+    return true;
+  }
   const game = state.currentGame && state.currentGame.game;
   const players = (game && game.config && game.config.players) || [];
   return players.length === 2 && players.every(Boolean);
 };
+
+// Whether the user is playing the current mirrored game, and can act in it
+export const canAct = (state, getters) =>
+  Boolean(getters.isMirrored && getters.mySeat && !getters.hasEnded);
 
 //#region Draw offers and takeback requests
 
@@ -291,11 +312,11 @@ export const isAtSyncedFrontier = (state, getters, rootState) => {
 };
 
 // Whether the board refuses input: everywhere in a locked game, with or without
-// its document; at the end of an ended game's main line; otherwise, without a
-// scratchboard, a player may only play their next move, and nothing further
-// until it's sent
+// its document, unless the user is playing it (canAct); at the end of an ended
+// game's main line; otherwise, without a scratchboard, a player may only play
+// their next move, and nothing further until it's sent
 export const blocksInput = (state, getters, rootState) => {
-  if (getters.isLocked) {
+  if (getters.isLocked && !getters.canAct) {
     return true;
   }
   if (!isCurrentOnlineGame(state, rootState)) {

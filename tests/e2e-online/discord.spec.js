@@ -221,17 +221,15 @@ async function seats(page, discordIds) {
   });
 }
 
-test("a Discord account is seated in its takBot games, only to watch", async ({
-  page,
-}) => {
+test("a Discord account is seated in its takBot games", async ({ page }) => {
   const { uid } = await signInRegistered(page);
   await setDiscord(uid, { id: "42", name: "Answer" });
   await refreshUser(page);
-  expect(await seats(page, ["1", "42"])).toEqual({ discordSeat: 2, mySeat: 0 });
-  // A game against oneself
+  expect(await seats(page, ["1", "42"])).toEqual({ discordSeat: 2, mySeat: 2 });
+  // A game against oneself: White is to move
   expect(await seats(page, ["42", "42"])).toEqual({
     discordSeat: 1,
-    mySeat: 0,
+    mySeat: 1,
   });
   expect(await seats(page, ["1", "2"])).toEqual({ discordSeat: 0, mySeat: 0 });
 });

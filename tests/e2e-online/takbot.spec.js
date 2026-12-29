@@ -1,11 +1,13 @@
 // @ts-check
-// Games mirrored from takBot (a Discord bot): nobody is seated in them, and
-// only the bot writes them, so everyone here only watches.
+// Games mirrored from takBot (a Discord bot): only the bot writes them. A
+// signed-in account whose Discord account is one of the players has a seat, and
+// everyone else only watches.
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
   createAccount,
   seedTakbotGame,
+  setDiscord,
   setTakbotPlies,
   signIn,
   signInAsGuest,
@@ -124,9 +126,26 @@ const listRow = (page, id) =>
 const selectFilter = (page, label) =>
   page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 
+const discordID = () => `${Date.now()}${counter++}`;
+
+/** Link a Discord account to the signed-in page's account */
+async function connectDiscord(page, id) {
+  const uid = await page.evaluate(
+    () => window.app.$store.state.online.user.uid
+  );
+  await setDiscord(uid, { id, name: `Discord ${id}` });
+  await page.evaluate(() => window.app.$store.dispatch("online/REFRESH_USER"));
+}
+
+const signInElsewhere = async (page) => {
+  await signInRegistered(page);
+  await connectDiscord(page, discordID());
+};
+
 for (const [who, enter] of [
   ["a registered user", signInRegistered],
   ["a guest", signInAsGuest],
+  ["a Discord account that isn't playing", signInElsewhere],
 ]) {
   test(`${who} opens a takBot game from the Ongoing list and follows it`, async ({
     page,
@@ -161,7 +180,10 @@ for (const [who, enter] of [
 
   test(`${who} is only offered to watch a takBot game`, async ({ page }) => {
     const id = takbotGameID();
-    await seedTakbotGame(id, { plies: PLIES });
+    await seedTakbotGame(id, {
+      plies: PLIES,
+      config: { discordIds: ["1", "2"] },
+    });
     await enter(page);
 
     expect(
@@ -204,6 +226,7 @@ for (const [who, enter] of [
           isPlayer: getters["online/isPlayer"],
           isMyTurn: getters["online/isMyTurn"],
           canRequest: getters["online/canRequest"],
+          canAct: getters["online/canAct"],
           openPlayer: getters["game/openPlayer"],
         };
       })
@@ -213,6 +236,7 @@ for (const [who, enter] of [
       isPlayer: false,
       isMyTurn: false,
       canRequest: false,
+      canAct: false,
       openPlayer: 0,
     });
   });
@@ -222,16 +246,213 @@ test("an empty seat isn't taken for a user who isn't signed in yet", async ({
   page,
 }) => {
   const id = takbotGameID();
-  await seedTakbotGame(id, { plies: PLIES });
+  const me = discordID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    config: { discordIds: [me, "2"] },
+  });
   await signInAsGuest(page);
+  await connectDiscord(page, me);
   await openLink(page, id);
+  await expectSeat(page, 1);
   expect(
     await page.evaluate(() => {
       const { commit, getters } = window.app.$store;
       commit("online/SET_USER", null);
-      return getters["online/isPlayer"];
+      return [getters["online/isPlayer"], getters["online/mySeat"]];
     })
-  ).toBe(false);
+  ).toEqual([false, 0]);
+});
+
+/* A Discord player's seat in their own game */
+
+// After PLIES, with Black to move
+const BLACK_TO_MOVE = "x4,1/x5/x2,1,x2/x5/2,x4 2 2";
+const WHITE_TO_MOVE = "x4,1/x5/x2,1,x2/x5/2,x4 1 2";
+
+const controls = (page) => page.locator(".gameplay-controls");
+
+const seatOf = (page) =>
+  page.evaluate(() => {
+    const { getters, state } = window.app.$store;
+    return {
+      mySeat: getters["online/mySeat"],
+      isPlayer: getters["online/isPlayer"],
+      canAct: getters["online/canAct"],
+      player: state.game.config.player,
+      boardSeat: window.app.$game.board.seat,
+    };
+  });
+
+/** Wait until the user holds `seat`, on a board that takes both sides */
+const expectSeat = (page, seat) =>
+  expect
+    .poll(() => seatOf(page), { timeout: TIMEOUT })
+    .toMatchObject({
+      mySeat: seat,
+      isPlayer: true,
+      canAct: true,
+      player: seat,
+    });
+
+/** Every ply of the local game, as written */
+const localPlies = (page) =>
+  page.evaluate(() =>
+    window.app.$game.plies.filter(Boolean).map((ply) => ply.text)
+  );
+
+const expectLocalPlies = (page, plies) =>
+  expect.poll(() => localPlies(page), { timeout: TIMEOUT }).toEqual(plies);
+
+async function clickSquare(page, coord) {
+  await page.waitForTimeout(500);
+  await page.mouse.move(5, 300);
+  await page
+    .locator(`.board-container .square[data-coord="${coord}"]`)
+    .click({ force: true, timeout: 5000 });
+}
+
+/**
+ * Seed a game in which the viewer's Discord account holds `seats`, and open it
+ * as that account
+ */
+async function openAsPlayer(page, { seats = [2], ...game } = {}) {
+  const me = discordID();
+  await signInRegistered(page);
+  await connectDiscord(page, me);
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    tps: BLACK_TO_MOVE,
+    ...game,
+    config: {
+      discordIds: [1, 2].map((seat) =>
+        seats.includes(seat) ? me : String(seat)
+      ),
+      ...game.config,
+    },
+  });
+  await openLink(page, id);
+  await expectLocalPlies(page, PLIES);
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  return id;
+}
+
+test("a player has the game controls until the game ends", async ({ page }) => {
+  const id = await openAsPlayer(page);
+  await expectSeat(page, 2);
+  expect(
+    await page.evaluate(() => window.app.$store.getters["online/hasOpponent"])
+  ).toBe(true);
+  await expect(controls(page)).toBeVisible();
+
+  await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+  await expect(controls(page)).toHaveCount(0, { timeout: TIMEOUT });
+  expect(await seatOf(page)).toMatchObject({ canAct: false, mySeat: 2 });
+});
+
+test("in a game without a scratchboard, a player makes one move on their turn and can take it back", async ({
+  page,
+}) => {
+  const calls = [];
+  page.on("request", (request) => {
+    if (/insertPly/.test(request.url())) {
+      calls.push(request.url());
+    }
+  });
+  await openAsPlayer(page, { config: { scratchboard: false } });
+  await expectSeat(page, 2);
+  expect((await seatOf(page)).boardSeat).toBe(2);
+
+  // Nowhere but at the end of the main line
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+  );
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, PLIES);
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  // And nothing further, though its stone type can be changed
+  await clickSquare(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "Sd4"]);
+  // It waits here: nothing sends it
+  await page.waitForTimeout(1000);
+  await expectLocalPlies(page, [...PLIES, "Sd4"]);
+  expect(calls).toEqual([]);
+
+  // Taken back with Undo, and another made
+  await controls(page).locator(".undo-button").click();
+  await expectLocalPlies(page, PLIES);
+  await clickSquare(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "b2"]);
+  await page.evaluate(() => window.app.$store.dispatch("game/DELETE_PLY", 3));
+  await expectLocalPlies(page, PLIES);
+
+  // The server's moves can't be
+  await page.evaluate(() => window.app.$store.dispatch("game/DELETE_PLY", 2));
+  await expectLocalPlies(page, PLIES);
+});
+
+test("in a game without a scratchboard, a player places nothing off their turn", async ({
+  page,
+}) => {
+  await openAsPlayer(page, {
+    seats: [1],
+    config: { scratchboard: false },
+  });
+  await expectSeat(page, 1);
+  await clickSquare(page, "d4");
+  await clickSquare(page, "a1");
+  await clickSquare(page, "e5");
+  await page.waitForTimeout(500);
+  await expectLocalPlies(page, PLIES);
+  expect(
+    await page.evaluate(
+      () => window.app.$store.state.game.selected.pieces.length
+    )
+  ).toBe(0);
+});
+
+test("an account playing itself holds whichever side is to move", async ({
+  page,
+}) => {
+  const id = await openAsPlayer(page, {
+    seats: [1, 2],
+    config: { scratchboard: false },
+  });
+  await expectSeat(page, 2);
+  await setTakbotPlies(id, PLIES, { tps: WHITE_TO_MOVE });
+  await expectSeat(page, 1);
+});
+
+test("connecting Discord in an open game seats the player without a reload", async ({
+  page,
+}) => {
+  const me = discordID();
+  await signInRegistered(page);
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    tps: BLACK_TO_MOVE,
+    config: { discordIds: ["1", me], scratchboard: false },
+  });
+  await openLink(page, id);
+  await expectLocalPlies(page, PLIES);
+  await expect(controls(page)).toHaveCount(0);
+  expect(await seatOf(page)).toMatchObject({ mySeat: 0, player: 0 });
+
+  await connectDiscord(page, me);
+  await expectSeat(page, 2);
+  await expect(controls(page)).toBeVisible();
+
+  // And another Discord account takes the seat away
+  await connectDiscord(page, discordID());
+  await expect(controls(page)).toHaveCount(0);
+  expect(await seatOf(page)).toMatchObject({ mySeat: 0, player: 0 });
 });
 
 test("a move's marks from Discord are kept", async ({ page }) => {

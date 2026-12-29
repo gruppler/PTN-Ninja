@@ -890,7 +890,13 @@ const VIEWERS = {
  * Sign in as `viewer`, know an evaluation of every position of the game, and
  * open it
  */
-async function openAs(page, viewer, scratchboard, moves = PLIES) {
+async function openAs(
+  page,
+  viewer,
+  scratchboard,
+  moves = PLIES,
+  { seat = 1, tps } = {}
+) {
   const { enter, connects, plays } = VIEWERS[viewer];
   const me = discordID();
   await enter(page);
@@ -901,7 +907,11 @@ async function openAs(page, viewer, scratchboard, moves = PLIES) {
   await seedTakbotGame(id, {
     plies: moves,
     discord: DISCORD,
-    config: { scratchboard, discordIds: [plays ? me : "1", "2"] },
+    config: {
+      scratchboard,
+      discordIds: !plays ? ["1", "2"] : seat === 1 ? [me, "2"] : ["1", me],
+    },
+    tps,
   });
   await evaluateElsewhere(page);
   await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
@@ -932,6 +942,10 @@ for (const [viewer, scratchboard, isLocked, hidden, offered] of [
     await showPanel(page);
     await expect(signInLine(page)).toHaveCount(offered ? 1 : 0);
     await expect(signInButton(page)).toHaveCount(offered ? 1 : 0);
+    // Only a player has a seat, and the game's controls
+    const { plays = false } = VIEWERS[viewer];
+    expect(await getter(page, "online/canAct")).toBe(plays);
+    await expect(page.locator(".gameplay-controls")).toHaveCount(plays ? 1 : 0);
 
     // Once it ends, everyone may analyze it
     await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
@@ -942,6 +956,8 @@ for (const [viewer, scratchboard, isLocked, hidden, offered] of [
     expect(await getter(page, "game/hidesAnalysis")).toBe(false);
     await expectAnalysis(page);
     await expect(signInLine(page)).toHaveCount(0);
+    expect(await getter(page, "online/canAct")).toBe(false);
+    await expect(page.locator(".gameplay-controls")).toHaveCount(0);
   });
 }
 
@@ -965,21 +981,37 @@ for (const [viewer, scratchboard, hidden] of [
   test(`${viewer} moves pieces in a game ${board} a scratchboard`, async ({
     page,
   }) => {
-    const id = await openAs(page, viewer, scratchboard);
+    // The player is Black, who is to move
+    const id = await openAs(page, viewer, scratchboard, PLIES, {
+      seat: 2,
+      tps: "x4,1/x5/x2,1,x2/x5/2,x4 2 2",
+    });
     await dispatch(page, "game/LAST");
     expect(await getter(page, "online/blocksInput")).toBe(false);
     // Black's piece in a1 moves up, and then a flat is placed
     await clickSquare(page, "a1");
     await clickSquare(page, "a2");
     await expect.poll(() => plies(page)).toEqual([...PLIES, "a1+"]);
+    // Only the move at the end of the main line is the player's own
+    const unsent = () =>
+      page.evaluate(
+        () => window.app.$store.getters["online/unsentPly"]?.text || null
+      );
+    expect(await unsent()).toBe(hidden ? "a1+" : null);
     await clickSquare(page, "d4");
     await expect.poll(() => plies(page)).toEqual([...PLIES, "a1+", "d4"]);
     expect(await getter(page, "game/hidesAnalysis")).toBe(hidden);
     if (hidden) {
       expect(await startEngines(page)).toEqual([]);
     }
+    expect(await unsent()).toBe(hidden ? "a1+" : null);
     await page.waitForTimeout(1000);
     expect(await serverPlies(id)).toEqual(PLIES);
+
+    // And lines may be started anywhere
+    await dispatch(page, "game/PREV", { half: false, times: 3 });
+    await clickSquare(page, "b4");
+    await expect.poll(() => plies(page)).toContain("~b4");
   });
 }
 

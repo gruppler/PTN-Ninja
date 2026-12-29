@@ -1,6 +1,6 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { generateName, isDefaultName } from "../../Game/base";
-import { isMirrored } from "../../Game/online";
+import { isMirrored, seatFor, turnOf } from "../../Game/online";
 import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
 import Tag from "../../Game/PTN/Tag";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
@@ -50,7 +50,7 @@ const commitUser = async (commit) => {
   if (auth.currentUser !== user) {
     return false;
   }
-  commit("SET_USER", {
+  const account = {
     ...pick(user, ["uid", "email", "emailVerified", "displayName"]),
     isAnonymous: signInProvider === "anonymous",
     discordId: claims.discordId || null,
@@ -58,7 +58,10 @@ const commitUser = async (commit) => {
     hasPassword: user.providerData.some(
       ({ providerId }) => providerId === "password"
     ),
-  });
+  };
+  commit("SET_USER", account);
+  // Their seats in the open games, which a new Discord account changes
+  commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
   return true;
 };
 
@@ -74,8 +77,6 @@ export const INIT = function ({ commit, dispatch, rootState }) {
           if (!(await commitUser(commit))) {
             return;
           }
-          // Update player status for all online games
-          commit("game/UPDATE_ONLINE_PLAYERS", user.uid, { root: true });
           const config = rootState.game && rootState.game.config;
           if (config && config.isOnline && config.id) {
             dispatch("LISTEN_GAME", {
@@ -210,11 +211,13 @@ export const DISCORD_FINISH = async (
         await commitUser(commit);
       } else {
         // The token doesn't say yet, but the server did
-        commit("SET_USER", {
+        const account = {
           ...online.user,
           discordId: discordId || online.user.discordId,
           discordName,
-        });
+        };
+        commit("SET_USER", account);
+        commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
       }
     }
     return { result, name, returnTo };
@@ -447,7 +450,8 @@ const isRefusal = (error) =>
 export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
   const ply = getters.unsentPly;
   const current = state.currentGame;
-  if (!ply || !current) {
+  // A move in a mirrored game isn't one for the server: it waits here
+  if (!ply || !current || getters.isMirrored) {
     return;
   }
   const plyIndex = getters.syncedPlyCount;
@@ -654,14 +658,18 @@ const getLocalTags = (game, root) => {
 };
 
 // Server-owned config, mirrored onto the local game
-const getRemoteConfig = (game, uid) => {
+const getRemoteConfig = (game, user) => {
   const config = game.config || {};
   const players = config.players || [null, null];
   return {
     // Copied: the local game's config becomes reactive, and the snapshot gets
     // frozen as online/currentGame, so they mustn't share objects
     players: [...players],
-    player: uid ? players.indexOf(uid) + 1 : 0,
+    player: isMirrored(game)
+      ? seatFor(config, user, turnOf(game.state && game.state.tps))
+      : user
+      ? players.indexOf(user.uid) + 1
+      : 0,
     isOpen: !!config.isOpen,
     reservedFor: config.reservedFor || null,
     // Kept with the local game, to know it's mirrored without its document
@@ -786,7 +794,6 @@ export const OPEN_GAME = async function (
   );
   if (index < 0) {
     const tags = getLocalTags(game, root);
-    const uid = state.user && state.user.uid;
     await dispatch(
       "game/ADD_GAME",
       {
@@ -794,7 +801,7 @@ export const OPEN_GAME = async function (
         tags,
         config: {
           ...cloneDeep(game.config),
-          ...getRemoteConfig(game, uid),
+          ...getRemoteConfig(game, state.user),
           isOnline: true,
           id,
           isPrivate,
@@ -1007,8 +1014,7 @@ export const APPLY_REMOTE = function (
 
   let mirrored = false;
   if (game) {
-    const uid = state.user && state.user.uid;
-    const remoteConfig = getRemoteConfig(game, uid);
+    const remoteConfig = getRemoteConfig(game, state.user);
     if (!isEqual(remoteConfig, pick(config, Object.keys(remoteConfig)))) {
       commit("game/SET_CONFIG", { ...config, ...remoteConfig }, { root: true });
       mirrored = true;

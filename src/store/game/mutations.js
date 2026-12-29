@@ -2,7 +2,13 @@ import Vue from "vue";
 import { cloneDeep, every, isEmpty, omit } from "lodash";
 import { postMessage, withEcho } from "../../utilities";
 import Game from "../../Game";
-import { getLocalConfig, withUnseen } from "../../Game/online";
+import {
+  getLocalConfig,
+  isMirrored,
+  seatFor,
+  turnOf,
+  withUnseen,
+} from "../../Game/online";
 import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
 import Linenum from "../../Game/PTN/Linenum";
@@ -363,25 +369,25 @@ export const SET_ERROR = (state, error) => {
   state.error = error;
 };
 
-export const UPDATE_ONLINE_PLAYERS = (state, uid) => {
-  // Update the player for all online games based on the current user
-  state.list.forEach((game) => {
-    if (game.config && game.config.isOnline && game.config.players) {
-      game.config.player = uid ? game.config.players.indexOf(uid) + 1 : 0;
+export const UPDATE_ONLINE_PLAYERS = (state, user) => {
+  // Seat the current user (or nobody) in an online game's local config
+  const seat = (config) => {
+    if (!config || !config.isOnline || !config.players) {
+      return;
     }
-  });
-  // Also update the current game if it's online
-  const currentGame = Vue.prototype.$game;
-  if (
-    currentGame &&
-    currentGame.config &&
-    currentGame.config.isOnline &&
-    currentGame.config.players
-  ) {
-    currentGame.config.player = uid
-      ? currentGame.config.players.indexOf(uid) + 1
-      : 0;
-  }
+    let player = 0;
+    if (isMirrored(config)) {
+      // (the position is the server's, as last seen)
+      player = seatFor(config, user, turnOf(config.seen && config.seen.tps));
+    } else if (user) {
+      player = config.players.indexOf(user.uid) + 1;
+    }
+    Vue.set(config, "player", player);
+  };
+  state.list.forEach((game) => seat(game.config));
+  // Also the current game, of which the store and the Game hold their own
+  seat(state.config);
+  seat(Vue.prototype.$game && Vue.prototype.$game.config);
 };
 
 export const INIT = (state, games) => {
