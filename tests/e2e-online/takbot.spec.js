@@ -17,6 +17,7 @@ test.describe.configure({ timeout: 60000 });
 
 const TIMEOUT = 15000;
 const PLIES = ["a1", "e5", "c3"];
+const OFF_ON_BOARD = { showRoads: false, flatCounts: false };
 
 let counter = 0;
 const uniqueName = (prefix) =>
@@ -551,6 +552,39 @@ for (const [which, config, flatCounts] of [
         on: true,
         disabled: false,
       });
+    }
+  });
+}
+
+// What the board itself shows, whatever the toggles say
+for (const [which, config, shown] of [
+  ["with roads and flat counts off shows neither", OFF_ON_BOARD, false],
+  ["shows roads and flat counts by default", {}, true],
+]) {
+  test(`the board of an ongoing takBot game ${which}`, async ({ page }) => {
+    const id = takbotGameID();
+    const plies = ["a1", "e5", "e4", "a2"];
+    await seedTakbotGame(id, { plies, config });
+    await signInAsGuest(page);
+    await openLink(page, id);
+    await expectPanelPlies(page, plies);
+    // The viewer's own choice is to show them all
+    await page.evaluate(async () => {
+      const { $store } = window.app;
+      await $store.dispatch("ui/SET_UI", ["board3D", false]);
+      for (const key of ["flatCounts", "showRoads", "turnIndicator"]) {
+        await $store.dispatch("ui/SET_UI", [key, true]);
+      }
+    });
+    const roads = page.locator(".board-container .square.connected");
+    const flats = page.locator(".turn-indicator .player1 .flats");
+    if (shown) {
+      await expect.poll(() => roads.count()).toBeGreaterThan(0);
+      await expect(flats).toHaveText(/\d/);
+    } else {
+      await page.waitForTimeout(1000);
+      expect(await roads.count()).toBe(0);
+      await expect(flats).toHaveText("");
     }
   });
 }

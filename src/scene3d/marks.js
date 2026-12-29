@@ -203,14 +203,18 @@ export function squareMarks({ ui, game, hover, highlights }) {
 // piece's player. `connections` is whether the square shows its connections
 // (2D's .connected classes, Road Connections on), whose rules fade a segment
 // in on the road-in curve; a completed road shown with them off fades in on
-// road-out. `ui` and `game` are the store's state.ui and state.game.
+// road-out. `ui` and `game` are the store's state.ui and state.game;
+// `forcedOff` is getters["game/forcedOff"].
 // Returns { [coord]: { color, center, n, e, s, w, edges: { n, e },
 // connections } }, a square that shows nothing left out.
-export function roadMarks({ ui, game }) {
+export function roadMarks({ ui, game, forcedOff }) {
   const colors = (ui.theme && ui.theme.colors) || {};
   const { board, position, config } = game;
   const showRoads = Boolean(
-    !(config && config.disableRoads) && ui.showRoads && !position.isGameEndFlats
+    !(config && config.disableRoads) &&
+      !(forcedOff && forcedOff.includes("showRoads")) &&
+      ui.showRoads &&
+      !position.isGameEndFlats
   );
   const eog = Boolean(position.isGameEnd);
   const result = {};

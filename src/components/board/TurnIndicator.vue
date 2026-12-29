@@ -97,7 +97,10 @@ export default {
       return this.$store.state.game.ptn.tags.player2;
     },
     showFlatCounts() {
-      return this.$store.state.ui.flatCounts;
+      return (
+        this.$store.state.ui.flatCounts &&
+        !this.$store.getters["game/forcedOff"].includes("flatCounts")
+      );
     },
     hasClockData() {
       return (

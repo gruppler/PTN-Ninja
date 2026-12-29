@@ -587,7 +587,11 @@ export default {
         return null;
       }
       const { ui, game } = this.$store.state;
-      return roadMarks({ ui, game });
+      return roadMarks({
+        ui,
+        game,
+        forcedOff: this.$store.getters["game/forcedOff"],
+      });
     },
     // The marks printed on the board: the coordinates when they're in the
     // board, and the stack counts in the corner. Light or dark text against

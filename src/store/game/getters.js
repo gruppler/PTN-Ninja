@@ -39,6 +39,19 @@ export const uniqueName =
     return name;
   };
 
+// The display options an online game turns off for everyone until it ends:
+// their toggles are disabled, and the board shows none of them whatever the
+// viewer's own setting is
+export const forcedOff = (state, getters, rootState, rootGetters) => {
+  const config = state.config || {};
+  if (!config.isOnline || config.hasEnded || rootGetters["online/hasEnded"]) {
+    return [];
+  }
+  return ["flatCounts", "stackCounts", "showRoads", "scratchboard"].filter(
+    (key) => !config[key]
+  );
+};
+
 export const disabledOptions = (state, getters, rootState, rootGetters) => {
   const game = Vue.prototype.$game;
   const disabled = [
@@ -54,22 +67,7 @@ export const disabledOptions = (state, getters, rootState, rootGetters) => {
   if (Platform.within.iframe) {
     disabled.push("highlighterEnabled");
   }
-  // An online game's settings are forced on its players until it ends
-  const config = state.config || {};
-  if (config.isOnline && !config.hasEnded && !rootGetters["online/hasEnded"]) {
-    if (!config.flatCounts) {
-      disabled.push("flatCounts");
-    }
-    if (!config.stackCounts) {
-      disabled.push("stackCounts");
-    }
-    if (!config.showRoads) {
-      disabled.push("showRoads");
-    }
-    if (!config.scratchboard) {
-      disabled.push("scratchboard");
-    }
-  }
+  disabled.push(...getters.forcedOff);
   if (!navigator.canShare) {
     disabled.push("nativeSharing");
   }

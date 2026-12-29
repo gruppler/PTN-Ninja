@@ -847,7 +847,11 @@ export default {
       if (!this.hasClockData) return false;
       if (!this.$store.state.ui.gameTimer) return false;
       const inlineInTurnIndicator =
-        this.$store.state.ui.turnIndicator && !this.$store.state.ui.flatCounts;
+        this.$store.state.ui.turnIndicator &&
+        !(
+          this.$store.state.ui.flatCounts &&
+          !this.$store.getters["game/forcedOff"].includes("flatCounts")
+        );
       return !inlineInTurnIndicator;
     },
     turn() {

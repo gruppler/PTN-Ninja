@@ -357,6 +357,7 @@ export default {
     showRoads() {
       return (
         !this.game.config.disableRoads &&
+        !this.$store.getters["game/forcedOff"].includes("showRoads") &&
         this.$store.state.ui.showRoads &&
         !this.game.position.isGameEndFlats
       );
