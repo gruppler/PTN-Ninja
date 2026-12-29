@@ -140,12 +140,14 @@
 import PlayerAvatar from "../components/general/PlayerAvatar";
 
 import { formats } from "../Game/PTN/Tag";
+import account from "../mixins/account";
 
 const MIN_NAME_LENGTH = 3;
 
 export default {
   name: "LogIn",
   components: { PlayerAvatar },
+  mixins: [account],
   data() {
     return {
       error: "",
@@ -267,20 +269,6 @@ export default {
       };
 
       this.confirmLeavingGames(logIn);
-    },
-    // Signing in to another account leaves a guest's private games behind
-    confirmLeavingGames(proceed) {
-      if (Object.values(this.$store.state.online.gamesPrivate).length) {
-        this.prompt({
-          title: this.$t("confirm.logInTitle"),
-          message: this.$t("confirm.logInMessage"),
-          ok: this.$t("confirm.logInOK"),
-          cancel: this.$t("Cancel"),
-          success: proceed,
-        });
-      } else {
-        proceed();
-      }
     },
     logOut() {
       this.$store.dispatch("online/LOG_OUT");

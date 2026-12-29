@@ -1,65 +1,68 @@
 <template>
-  <small-dialog
-    :value="true"
-    content-class="non-selectable"
-    content-style="width: 350px; max-width: 100%"
-    persistent
-  >
-    <template v-slot:header>
-      <dialog-header :icon="icon" :title="title" no-close-btn />
-    </template>
+  <!-- index.template.html reloads a page that has no q-layout 10s after load -->
+  <q-layout>
+    <small-dialog
+      :value="true"
+      content-class="non-selectable"
+      content-style="width: 350px; max-width: 100%"
+      persistent
+    >
+      <template v-slot:header>
+        <dialog-header :icon="icon" :title="title" no-close-btn />
+      </template>
 
-    <q-card style="min-height: 3em" flat>
-      <q-card-section class="q-gutter-y-md">
-        <q-input
-          v-if="email || mode === 'recoverEmail'"
-          v-model="email"
-          :label="$t('Email Address')"
-          @keyup.enter.prevent="submit"
-          autocomplete="email"
-          readonly
-        >
-          <template v-slot:prepend>
-            <q-icon name="email" />
-          </template>
-        </q-input>
-        <q-input
-          v-if="mode === 'resetPassword'"
-          v-model="password"
-          :type="showPassword ? 'text' : 'password'"
-          :label="$t('Password')"
-          @keyup.enter.prevent="submit"
-          autocomplete="new-password"
-        >
-          <template v-slot:prepend>
-            <q-icon name="password" />
-          </template>
-          <template v-slot:append>
-            <q-icon
-              :name="showPassword ? 'visibility' : 'visibility_off'"
-              @click="showPassword = !showPassword"
-              class="q-field__focusable-action"
-            />
-          </template>
-        </q-input>
-        <message-output ref="errors" :error="error" :success="success" />
-      </q-card-section>
-      <q-inner-loading :showing="loading" />
-    </q-card>
+      <q-card style="min-height: 3em" flat>
+        <q-card-section class="q-gutter-y-md">
+          <q-input
+            v-if="email || mode === 'recoverEmail'"
+            v-model="email"
+            :label="$t('Email Address')"
+            @keyup.enter.prevent="submit"
+            autocomplete="email"
+            readonly
+          >
+            <template v-slot:prepend>
+              <q-icon name="email" />
+            </template>
+          </q-input>
+          <q-input
+            v-if="mode === 'resetPassword'"
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            :label="$t('Password')"
+            @keyup.enter.prevent="submit"
+            autocomplete="new-password"
+          >
+            <template v-slot:prepend>
+              <q-icon name="password" />
+            </template>
+            <template v-slot:append>
+              <q-icon
+                :name="showPassword ? 'visibility' : 'visibility_off'"
+                @click="showPassword = !showPassword"
+                class="q-field__focusable-action"
+              />
+            </template>
+          </q-input>
+          <message-output ref="errors" :error="error" :success="success" />
+        </q-card-section>
+        <q-inner-loading :showing="loading" />
+      </q-card>
 
-    <template v-if="mode === 'resetPassword'" v-slot:footer>
-      <q-card-actions align="right">
-        <q-btn
-          @click="submit"
-          :label="$t('OK')"
-          :disable="submitDisabled"
-          :loading="submitting"
-          color="primary"
-          flat
-        />
-      </q-card-actions>
-    </template>
-  </small-dialog>
+      <template v-if="mode === 'resetPassword'" v-slot:footer>
+        <q-card-actions align="right">
+          <q-btn
+            @click="submit"
+            :label="$t('OK')"
+            :disable="submitDisabled"
+            :loading="submitting"
+            color="primary"
+            flat
+          />
+        </q-card-actions>
+      </template>
+    </small-dialog>
+  </q-layout>
 </template>
 
 <script>

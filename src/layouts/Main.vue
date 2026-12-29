@@ -433,6 +433,7 @@ import { openOnlineGame } from "../utilities";
 
 import { Platform } from "quasar";
 import drawersToWidth from "./drawersToWidth";
+import account from "../mixins/account";
 
 // The dialogs that edit a game, or take its moves or its evaluations elsewhere
 const LOCKED_ROUTES = [
@@ -453,7 +454,7 @@ const ANALYSIS_HOTKEYS = [
 
 export default {
   name: "MainLayout",
-  mixins: [drawersToWidth],
+  mixins: [drawersToWidth, account],
   components: {
     Board,
     CurrentMove,
@@ -543,6 +544,11 @@ export default {
         (this.isLocked && LOCKED_ROUTES.includes(this.$route.name)) ||
         (!this.hasAnalysis && this.$route.name === "eval-graph")
       );
+    },
+    // Until the account is known the viewer counts as a player, so a route
+    // that's locked for now is only hidden
+    closesLockedRoute() {
+      return this.isLockedRoute && Boolean(this.user);
     },
     hasAnalysis() {
       return !this.$store.getters["game/hidesAnalysis"];
@@ -1301,18 +1307,7 @@ export default {
             returnTo: this.$route.fullPath,
           })
           .catch(this.notifyError);
-      // Signing in to another account leaves a guest's private games behind
-      if (Object.values(this.$store.state.online.gamesPrivate).length) {
-        this.prompt({
-          title: this.$t("confirm.logInTitle"),
-          message: this.$t("confirm.logInMessage"),
-          ok: this.$t("confirm.logInOK"),
-          cancel: this.$t("Cancel"),
-          success: start,
-        });
-      } else {
-        start();
-      }
+      this.confirmLeavingGames(start);
     },
     showTextTab(value) {
       if (value !== this.textTab) {
@@ -1352,10 +1347,10 @@ export default {
         this.$store.dispatch("online/FOLLOW_BACKGROUND_GAMES", games);
       },
     },
-    isLockedRoute: {
+    closesLockedRoute: {
       immediate: true,
-      handler(isLockedRoute) {
-        if (isLockedRoute) {
+      handler(closesLockedRoute) {
+        if (closesLockedRoute) {
           this.$router.replace("/").catch(() => {});
         }
       },

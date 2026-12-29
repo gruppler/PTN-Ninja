@@ -49,3 +49,11 @@ test("a newly registered player creates a game under their registered name", asy
   });
   expect(tags.player1).toBe(name);
 });
+
+// The boot watchdog reloads a page that has no q-layout 10s after loading
+test("the page an account email links to isn't reloaded", async ({ page }) => {
+  await page.goto("/auth?mode=verifyEmail&oobCode=unknown");
+  await page.evaluate(() => (window.stayed = true));
+  await page.waitForTimeout(12000);
+  expect(await page.evaluate(() => window.stayed)).toBe(true);
+});

@@ -173,7 +173,7 @@ export const DISCORD_START = async (
 // Finish what DISCORD_START began, with what Discord sent back. Errors carry
 // the request's `returnTo`, if there was one.
 export const DISCORD_FINISH = async (
-  { commit, dispatch },
+  { commit, dispatch, state: online },
   { code, state, error: discordError } = {}
 ) => {
   const request = takeDiscordRequest();
@@ -192,10 +192,10 @@ export const DISCORD_FINISH = async (
       throw new Error("Discord unavailable");
     }
     await dispatch("INIT");
-    const { result, token, name } = await call("discordAuth", {
-      code,
-      redirectUri: discordRedirectURI(),
-    });
+    const { result, token, name, discordId, discordName } = await call(
+      "discordAuth",
+      { code, redirectUri: discordRedirectURI() }
+    );
     if (result === "signedIn") {
       await auth.signInWithCustomToken(token);
     }
@@ -203,13 +203,19 @@ export const DISCORD_FINISH = async (
     try {
       await dispatch("REFRESH_USER");
     } catch (error) {
-      if (result !== "signedIn") {
-        throw error;
-      }
-      // Signed in all the same, maybe as the same uid, which leaves the
-      // store saying guest
+      // Signed in or connected all the same
       console.error("Failed to refresh the user:", error.code);
-      await commitUser(commit);
+      if (result === "signedIn") {
+        // Maybe as the same uid, which leaves the store saying guest
+        await commitUser(commit);
+      } else {
+        // The token doesn't say yet, but the server did
+        commit("SET_USER", {
+          ...online.user,
+          discordId: discordId || online.user.discordId,
+          discordName,
+        });
+      }
     }
     return { result, name, returnTo };
   } catch (error) {

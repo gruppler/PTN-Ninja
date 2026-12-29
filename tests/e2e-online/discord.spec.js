@@ -341,7 +341,14 @@ for (const [who, enter] of [
   test(`${who} has no Discord games under Mine`, async ({ page }) => {
     await enter(page);
     const id = await seedGameOf([discordAccount().id, "1"]);
-    await openList(page, "ongoing");
+    // Opened on no tab, the list picks one only once every query of Mine has
+    // answered, if they found nothing
+    await openList(page);
+    await expect
+      .poll(() => page.evaluate(() => window.app.$route.params.filter), {
+        timeout: TIMEOUT,
+      })
+      .toBe("ongoing");
     await expect
       .poll(async () => (await rows(page)).map((row) => row.id), {
         timeout: TIMEOUT,
@@ -519,6 +526,40 @@ test("connecting Discord keeps the registered account signed in", async ({
   await waitForReturn(page, "/account");
 
   await expect(notice(page, "Discord connected")).toBeVisible();
+  expect(await getUser(page)).toMatchObject({
+    uid,
+    discordId: linked.id,
+    discordName: linked.name,
+    hasPassword: true,
+  });
+});
+
+test("a connection that can't be read back is still reported", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const linked = discordAccount();
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", async () => {
+    await setDiscord(uid, linked);
+    // Renewing the token, as the refresh does, fails from here on
+    await page.route(`${AUTH}/securetoken.googleapis.com/**`, (route) =>
+      route.abort()
+    );
+    return {
+      result: {
+        result: "connected",
+        discordId: linked.id,
+        discordName: linked.name,
+      },
+    };
+  });
+  await startDiscord(page);
+  await waitForReturn(page, "/account");
+
+  await expect(notice(page, "Discord connected")).toBeVisible();
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+  await expect(field(page, "Discord")).toHaveValue(linked.name);
   expect(await getUser(page)).toMatchObject({
     uid,
     discordId: linked.id,
@@ -920,6 +961,48 @@ test("Account without a name asks for one, then goes back to Account", async ({
   await goTo(page, "/account");
   await page.waitForURL((url) => url.pathname === "/choose-name");
   await expect(dialog(page)).toContainText("Choose a name");
+});
+
+/** Wait to be sent to choose a name, and return where to go from there */
+async function sentToChooseName(page) {
+  await page.waitForURL((url) => url.pathname === "/choose-name", {
+    timeout: TIMEOUT,
+  });
+  await expect(dialog(page)).toContainText("Choose a name");
+  return new URL(page.url()).searchParams.get("returnTo");
+}
+
+test("creating a game without a name asks for one first", async ({ page }) => {
+  const calls = await interceptCallable(page, "createGame");
+  await signInWithDiscord(page, discordAccount());
+  await goTo(page, "/add/new/online");
+  await button(page, "Create").click();
+  expect(await sentToChooseName(page)).toBe("/add/new/online");
+  expect(calls).toEqual([]);
+});
+
+test("joining a game without a name asks for one first", async ({
+  page,
+  browser,
+}) => {
+  const host = await (await browser.newContext()).newPage();
+  await signInRegistered(host);
+  const id = await host.evaluate(async () => {
+    const { data } = await window.functions.httpsCallable("createGame")({
+      config: { isPrivate: false, playerSeat: 1 },
+      tags: { size: 5, komi: 0, opening: "swap" },
+      tps: "x5/x5/x5/x5/x5 1 1",
+    });
+    return data.id;
+  });
+  await host.context().close();
+
+  const calls = await interceptCallable(page, "joinGame");
+  await signInWithDiscord(page, discordAccount());
+  await page.goto(`/g/${id}`);
+  await button(page, "Play").click();
+  expect(await sentToChooseName(page)).toBe("/join");
+  expect(calls).toEqual([]);
 });
 
 test("Choose a name goes where it was asked to, within the app only", async ({

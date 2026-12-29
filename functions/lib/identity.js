@@ -200,7 +200,11 @@ const discordAuthHandler = async (data, context, deps) => {
   const uid = await linkDiscord(deps, person, callerUid, isGuest);
   await syncClaims(deps, uid);
   if (!isGuest) {
-    return { result: "connected", discordName: person.username };
+    return {
+      result: "connected",
+      discordId: person.id,
+      discordName: person.username,
+    };
   }
   const name = await settleName(deps, uid, person.username);
   const token = await deps.auth.createCustomToken(uid);

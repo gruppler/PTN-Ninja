@@ -251,6 +251,7 @@ import PlayTakGameID from "../dialogs/PlayTakGameID.vue";
 import MoreToggle from "../components/controls/MoreToggle.vue";
 
 import Game from "../Game";
+import account from "../mixins/account";
 import { uiOptions } from "./GameInfo";
 import { cloneDeep, omit, pick } from "lodash";
 
@@ -272,6 +273,7 @@ const ONLINE_TAGS = {
 
 export default {
   name: "AddGame",
+  mixins: [account],
   components: {
     GameInfo,
     PlayerName,
@@ -516,7 +518,7 @@ export default {
       });
     },
     async createOnlineGame({ tags }) {
-      if (!this.isOnlineValid || this.loading) {
+      if (!this.isOnlineValid || this.loading || this.sendToChooseName()) {
         return;
       }
       tags = pick(tags, Object.keys(ONLINE_TAGS));

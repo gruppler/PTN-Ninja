@@ -35,11 +35,13 @@
 
 <script>
 import PlayerName from "../components/controls/PlayerName";
+import account from "../mixins/account";
 import { dismissJoinPrompt } from "../utilities";
 
 export default {
   name: "JoinGame",
   components: { PlayerName },
+  mixins: [account],
   data() {
     return {
       isValid: false,
@@ -90,6 +92,11 @@ export default {
       if (!this.validatePlay()) {
         return;
       }
+      // Coming back from choosing a name, the prompt is still wanted
+      this.isJoining = true;
+      if (this.sendToChooseName()) {
+        return;
+      }
 
       const playerName = this.isGuest ? this.playerName.trim() : undefined;
       if (playerName) {
@@ -97,7 +104,6 @@ export default {
         this.$store.dispatch("ui/SET_UI", ["playerName", playerName]);
       }
 
-      this.isJoining = true;
       this.$store
         .dispatch("online/JOIN_GAME", {
           id: this.gameID,

@@ -262,6 +262,7 @@ test("a registered account connects a new Discord id", async () => {
   await db.doc("names/al").set({ uid: "a" });
   assert.deepEqual(await signIn(ann, registered("a")), {
     result: "connected",
+    discordId: "111",
     discordName: "ann_d",
   });
   const state = await world();
@@ -290,6 +291,7 @@ test("connecting the same Discord id again refreshes it", async () => {
   const renamed = { ...ann, username: "ann_new", displayName: "New" };
   assert.deepEqual(await signIn(renamed, registered("a")), {
     result: "connected",
+    discordId: "111",
     discordName: "ann_new",
   });
   const state = await world();
@@ -462,6 +464,7 @@ test("a Discord account is a registered caller", async () => {
   const caller = discordUser("b", ann);
   assert.deepEqual(await signIn(ann, caller), {
     result: "connected",
+    discordId: "111",
     discordName: "ann_d",
   });
   await refuses(

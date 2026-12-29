@@ -1097,6 +1097,58 @@ for (const [viewer, scratchboard] of [
   });
 }
 
+/* A dialog's address outlives a reload, before the viewer is known again */
+
+/** Keep the app from being told who the stored account is until released */
+async function holdAccount(page) {
+  const url = `${AUTH}/**/getAccountInfo**`;
+  await page.unroute(url);
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    await released;
+    await route.continue();
+  });
+  return release;
+}
+
+// (The eval graph closes itself when a reload has forgotten the evaluations,
+// so it's only tried where it must close anyway)
+for (const [viewer, routes, stays] of [
+  ["a Discord account that isn't playing", ["/edit", "/embed"], true],
+  ["a Discord account that's playing", ["/eval-graph", "/edit"], false],
+]) {
+  test(`reloading on a dialog of a game without a scratchboard ${
+    stays ? "keeps it" : "closes it"
+  } for ${viewer}`, async ({ page }) => {
+    const id = await openAs(page, viewer, false);
+    await page.waitForTimeout(500);
+    const path = () => new URL(page.url()).pathname;
+    for (const route of routes) {
+      const release = await holdAccount(page);
+      await page.goto(route);
+      await waitForGame(page, id, { document: false });
+      await page.waitForTimeout(1000);
+      expect(
+        await page.evaluate(() => window.app.$store.state.online.user)
+      ).toBe(null);
+      // Held back, not closed, and not shown
+      expect(path()).toBe(route);
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+
+      release();
+      await waitForGame(page, id);
+      if (stays) {
+        await expect(page.locator(".q-dialog")).toBeVisible();
+        expect(path()).toBe(route);
+      } else {
+        await expect.poll(path, { timeout: TIMEOUT }).toBe("/");
+        await expect(page.locator(".q-dialog")).toHaveCount(0);
+      }
+    }
+  });
+}
+
 /* Marks the app adds by itself are help too */
 
 // White's flat at e2 leaves a2 to finish the road. Black's c4 was marked in
@@ -1275,6 +1327,27 @@ test.describe("the sign-in line of a locked game", () => {
       .locator(".q-btn", { hasText: "Proceed and Abandon Games" })
       .click();
     await expect.poll(() => asked, { timeout: TIMEOUT }).toBe(1);
+  });
+
+  // Connecting Discord keeps a registered account, and so its games
+  test("doesn't warn a registered account with private games", async ({
+    page,
+  }) => {
+    let asked = 0;
+    await page.route("https://discord.com/oauth2/authorize**", (route) => {
+      asked++;
+      return route.fulfill({ status: 204 });
+    });
+    await signInAccount(page);
+    await open(page, "test-client-id");
+    await page.evaluate(() =>
+      window.app.$store.commit("online/SET_PLAYER_GAME", {
+        config: { id: "private", isPrivate: true },
+      })
+    );
+    await signInButton(page).click();
+    await expect.poll(() => asked, { timeout: TIMEOUT }).toBe(1);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
   });
 
   test("says when Discord can't be reached", async ({ page }) => {
