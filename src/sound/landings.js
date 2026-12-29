@@ -47,13 +47,15 @@ const playedOf = (grid, player) => {
 };
 
 /**
- * The sound a ply makes taken back: a spread's pieces land together again on
- * the square they left, named for the one on top, and on a stack if anything
- * lies under them there. A placement's piece goes back to its player's
- * reserve, lying flat if it was a wall: with `reserve.piled` (the 2.5D and 3D
- * boards, which pile each player's flats, and their capstones, in piles of
- * the board's size, the last to be played lowest) onto the pieces under it
- * in its pile, if any; otherwise onto the panel.
+ * The sounds a ply makes taken back, in the order its pieces land. A spread's
+ * land on the square they left, those of each square it dropped on together:
+ * the nearest's first, which lay lowest, each group named for the one on top,
+ * and on a stack if anything lies under it there. A placement's piece goes
+ * back to its player's reserve, lying flat if it was a wall: with
+ * `reserve.piled` (the 2.5D and 3D boards, which pile each player's flats,
+ * and their capstones, in piles of the board's size, the last to be played
+ * lowest) onto the pieces under it in its pile, if any; otherwise onto the
+ * panel.
  * @param {object} ply A ply as the store exposes it
  * @param {{piled: boolean, size: number, counts: {flat: number, cap: number}}} [reserve]
  *   The player's reserve: whether it's piled, the board's size, and how many
@@ -75,15 +77,18 @@ export const returnOf = (ply, reserve) => {
     return [{ name: slot % reserve.size > 0 ? name + "Stack" : name, player }];
   }
   const origin = cellAt(grid, ply.squares[0]);
-  const count = Array.from(ply.distribution, Number).reduce((a, b) => a + b, 0);
-  const flats = origin.replace(/[SC]$/, "");
-  const name = pieceKind(origin.slice(-1));
-  return [
-    {
-      name: flats.length > count ? name + "Stack" : name,
-      player: Number(flats[flats.length - 1]),
-    },
-  ];
+  const drops = Array.from(ply.distribution, Number);
+  const owners = origin.replace(/[SC]$/, "");
+  let height = owners.length - drops.reduce((a, b) => a + b, 0);
+  return drops.map((count, i) => {
+    const name = i === drops.length - 1 ? pieceKind(origin.slice(-1)) : "flat";
+    const onStack = height > 0;
+    height += count;
+    return {
+      name: onStack ? name + "Stack" : name,
+      player: Number(owners[height - 1]),
+    };
+  });
 };
 
 /**

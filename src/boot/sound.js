@@ -521,7 +521,15 @@ export default ({ store }) => {
         : landingsOf(step.ply);
       const sounds = landings.map((landing) => soundOf(landing, !step.back));
       if (!sounds.length) return;
-      player.play(sounds, { ...timing, gap: DROP_GAP * slowed, volume });
+      // A spread taken back: on the 3D board its pieces fly longer the
+      // further they come (motion.js's arcDuration), a DROP_GAP a square; on
+      // the 2D and 2.5D boards they all land at once, as a jump's do
+      const atOnce = step.back && !sceneShown();
+      player.play(sounds, {
+        ...timing,
+        gap: (atOnce ? JUMP_GAP : DROP_GAP) * slowed,
+        volume: atOnce ? volume * sounds.length ** JUMP_FADE : volume,
+      });
       return;
     }
 
