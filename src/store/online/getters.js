@@ -323,7 +323,8 @@ export const backgroundGames = (state, getters, rootState) =>
             config.isOnline &&
             config.id &&
             !config.hasEnded &&
-            config.id !== rootState.game.config.id
+            // (no game is loaded yet as the app starts)
+            config.id !== (rootState.game.config && rootState.game.config.id)
         )
         .slice(0, MAX_BACKGROUND_GAMES)
         .map(({ id, isPrivate, collection }) => ({

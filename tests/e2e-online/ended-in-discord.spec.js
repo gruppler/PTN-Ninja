@@ -288,6 +288,8 @@ test("a finished game stays as it is", async ({ page }) => {
       page.evaluate(() => window.app.$store.state.game.config.hasEnded)
     )
     .toBe(true);
+  // Its document going away afterwards changes nothing either
+  await deleteTakbotGame(id);
   await page.waitForTimeout(1500);
   expect(await current(page)).toMatchObject({ id, isMirrored: true });
   expect(notices()).toBe(0);

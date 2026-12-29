@@ -737,7 +737,8 @@ export const FOLLOW_BACKGROUND_GAMES = function (
       const listed = rootState.game.list.find(
         ({ config }) => config && config.isOnline && config.id === id
       );
-      if (listed && rootState.game.config.id !== id) {
+      const current = rootState.game.config;
+      if (listed && (!current || current.id !== id)) {
         dispatch(
           "game/SET_UNSEEN",
           { id, unseen: getValue(listed.config) },
