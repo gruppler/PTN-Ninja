@@ -712,12 +712,13 @@ test("a new Discord account goes to choose a name, even if the refresh fails", a
   await setDiscord(uid, linked);
   // Where the app sends the router, which may move on from there
   await page.addInitScript(() => {
-    const replaceState = window.history.replaceState.bind(window.history);
-    window.history.replaceState = (state, title, url) => {
+    // Pushed on top of the board, so that closing it doesn't lead to Discord
+    const pushState = window.history.pushState.bind(window.history);
+    window.history.pushState = (state, title, url) => {
       if (String(url).includes("choose-name")) {
         sessionStorage.setItem("sentTo", url);
       }
-      return replaceState(state, title, url);
+      return pushState(state, title, url);
     };
   });
   await interceptDiscord(page);

@@ -40,7 +40,12 @@ export default {
         this.notifyError(error);
       }
     }
-    this.$router.replace(path);
+    // Dialogs close by going back, and behind this page is Discord's: put
+    // the board there, and open any dialog on top of it
+    await this.$router.replace("/").catch(() => {});
+    if (path !== "/") {
+      this.$router.push(path).catch(() => {});
+    }
   },
   beforeCreate() {
     if (!this.$store.state.online) {
