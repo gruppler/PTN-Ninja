@@ -2,6 +2,9 @@
 .firebase
 .env
 !functions/.env
+# Local secrets and settings of the functions; only functions/.env is committed
+.secret.local
+functions/.env.*
 .DS_Store
 .thumbs.db
 node_modules

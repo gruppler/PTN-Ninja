@@ -37,6 +37,10 @@ yarn dev
 yarn emulate
 ```
 
+#### Discord sign-in in development (optional)
+
+The app needs `DISCORD_CLIENT_ID`, in the shell or the root `.env`; restart the dev server after setting it. The client secret never goes in the root `.env`, as every value there is compiled into the client build (`quasar.conf.js`). The functions emulator reads it from `functions/.secret.local`, as `DISCORD_CLIENT_SECRET`.
+
 #### Lint the files
 
 ```bash
