@@ -91,9 +91,37 @@ const syncClaims = async ({ auth, db }, uid) => {
   return write(await readClaims());
 };
 
+const hasPassword = (account) =>
+  account.providerData.some(({ providerId }) => providerId === "password");
+
+const GAME_COLLECTIONS = ["gamesPublic", "gamesPrivate"];
+// What an account is seated at, and what it is invited to
+const gamesOf = (db, uid) =>
+  GAME_COLLECTIONS.map((collection) =>
+    db
+      .collection(collection)
+      .where("config.players", "array-contains", uid)
+      .select("state.hasEnded")
+  );
+const invitationsOf = (db, uid) =>
+  GAME_COLLECTIONS.map((collection) =>
+    db.collection(collection).where("config.reservedFor", "==", uid).limit(1)
+  );
+
+// Accounts whose Discord link was taken and that are yet to be told, by uid
+const movesOf = (db, discordId) =>
+  db.collection("discordMoves").where("discordId", "==", discordId);
+
 // Link `person` to the caller, or refresh the link they already have.
 // Returns the uid of the account that holds the Discord id, which is another
 // than the caller's only for a guest.
+//
+// A caller with a password takes the link from an account that has none:
+// Discord is the only way into such an account, and the caller has just shown
+// they are that Discord person, so it is theirs. It is the account they made by
+// signing in with Discord before logging in. Nobody can reach it afterwards, so
+// it is left alone while it has a game to finish or an invitation; its name is
+// let go unless it has played. One with a password is kept apart.
 const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
   db.runTransaction(async (transaction) => {
     const linkRef = db.collection("discordLinks").doc(person.id);
@@ -118,12 +146,57 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
     if (holdsAnother && !(isGuest && owner)) {
       fail("failed-precondition", "Discord already connected");
     }
-    if (owner && owner.uid !== callerUid && !isGuest) {
+    const isMove = Boolean(owner && owner.uid !== callerUid && !isGuest);
+    if (
+      isMove &&
+      (hasPassword(owner) || owner.disabled || !hasPassword(caller))
+    ) {
       fail("failed-precondition", "Discord linked elsewhere");
     }
 
-    const uid = owner ? owner.uid : callerUid;
     const { username, displayName, avatar } = person;
+    const profile = {
+      name: displayName,
+      avatar: avatarUrl(person),
+      connected: true,
+    };
+    if (isMove) {
+      const queries = [
+        ...gamesOf(db, owner.uid),
+        ...invitationsOf(db, owner.uid),
+      ];
+      const [ownerNames, ...found] = await Promise.all([
+        transaction.get(namesOf(db, owner.uid)),
+        ...queries.map((query) => transaction.get(query)),
+      ]);
+      const games = found
+        .slice(0, GAME_COLLECTIONS.length)
+        .flatMap(({ docs }) => docs);
+      const invitations = found.slice(GAME_COLLECTIONS.length);
+      if (
+        games.some((game) => !game.get("state.hasEnded")) ||
+        invitations.some(({ empty }) => !empty)
+      ) {
+        fail("failed-precondition", "Discord account has games");
+      }
+      if (!games.length) {
+        ownerNames.docs.forEach(({ ref }) => transaction.delete(ref));
+      }
+      transaction.set(linkRef, {
+        uid: callerUid,
+        username,
+        displayName,
+        avatar,
+        linkedAt: new Date(),
+      });
+      transaction.set(db.collection("discordMoves").doc(owner.uid), {
+        discordId: person.id,
+      });
+      setProfiles(transaction, db, person.id, profile);
+      return callerUid;
+    }
+
+    const uid = owner ? owner.uid : callerUid;
     if (owner) {
       transaction.update(linkRef, { username, displayName, avatar });
     } else {
@@ -143,13 +216,34 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
         transaction.create(nameRef, { uid });
       }
     }
-    setProfiles(transaction, db, person.id, {
-      name: displayName,
-      avatar: avatarUrl(person),
-      connected: true,
-    });
+    setProfiles(transaction, db, person.id, profile);
     return uid;
   });
+
+// Tell the accounts this Discord id was taken from: their claims and sessions
+// go, and the display name of one that no longer holds a name. Each is noted in
+// `discordMoves` until that's done, so a later sign-in finishes what failed.
+const finishMoves = async (deps, discordId) => {
+  const { auth, db } = deps;
+  const moves = (await movesOf(db, discordId).get()).docs;
+  await Promise.all(
+    moves.map(async ({ id: uid, ref }) => {
+      const account = await getAccount(auth, uid);
+      // One that holds a Discord id again has been told since
+      const isLinked = !(await linksOf(db, uid).get()).empty;
+      if (account && !isLinked) {
+        await syncClaims(deps, uid);
+        const held = await namesOf(db, uid).get();
+        // One with an email may be registering, its name about to be claimed
+        if (held.empty && account.displayName && !account.providerData.length) {
+          await auth.updateUser(uid, { displayName: null });
+        }
+        await auth.revokeRefreshTokens(uid);
+      }
+      await ref.delete();
+    })
+  );
+};
 
 // The player name of an account, or null if it has none. Anyone can write their
 // own display name, so it is a name only if the account holds it in `names`. A
@@ -199,6 +293,7 @@ const discordAuthHandler = async (data, context, deps) => {
   const isGuest = !isRegistered(context);
   const uid = await linkDiscord(deps, person, callerUid, isGuest);
   await syncClaims(deps, uid);
+  await finishMoves(deps, person.id);
   if (!isGuest) {
     return {
       result: "connected",
@@ -225,9 +320,7 @@ const discordDisconnectHandler = async (data, context, deps) => {
       }
       fail("failed-precondition", "Discord not connected");
     }
-    if (
-      !account.providerData.some(({ providerId }) => providerId === "password")
-    ) {
+    if (!hasPassword(account)) {
       fail("failed-precondition", "Add a password first");
     }
     links.forEach((link) => {

@@ -157,33 +157,34 @@ takBot:
   - `claimNameHandler({ name })` returns `{ name }`.
   - Errors are `HttpsError`s whose message is an i18n key under `error`:
 
-    | When                                                        | code                  | message                     |
-    | ----------------------------------------------------------- | --------------------- | --------------------------- |
-    | no caller                                                   | `unauthenticated`     | `Not signed in`             |
-    | `redirectUri` not allowed, or `code` not a non-empty string | `invalid-argument`    | `Invalid request`           |
-    | Discord rejects the code                                    | `permission-denied`   | `Discord sign-in expired`   |
-    | Discord can't be reached                                    | `unavailable`         | `Discord unavailable`       |
-    | a registered caller, and the id is another account's        | `failed-precondition` | `Discord linked elsewhere`  |
-    | a registered caller who holds a different id                | `failed-precondition` | `Discord already connected` |
-    | disconnect with no Discord id                               | `failed-precondition` | `Discord not connected`     |
-    | disconnect with no password                                 | `failed-precondition` | `Add a password first`      |
-    | `claimName` by a guest, or by an account that has a name    | `failed-precondition` | `Name already set`          |
-    | `claimName` with an invalid name                            | `invalid-argument`    | `Invalid name`              |
-    | `claimName` with a name that's taken                        | `already-exists`      | `Player exists`             |
+    | When                                                                                                                      | code                  | message                     |
+    | ------------------------------------------------------------------------------------------------------------------------- | --------------------- | --------------------------- |
+    | no caller                                                                                                                 | `unauthenticated`     | `Not signed in`             |
+    | `redirectUri` not allowed, or `code` not a non-empty string                                                               | `invalid-argument`    | `Invalid request`           |
+    | Discord rejects the code                                                                                                  | `permission-denied`   | `Discord sign-in expired`   |
+    | Discord can't be reached                                                                                                  | `unavailable`         | `Discord unavailable`       |
+    | a registered caller, and the id is held by an account with a password (or the caller has none, or the holder is disabled) | `failed-precondition` | `Discord linked elsewhere`  |
+    | a registered caller, and the id's passwordless holder has an unfinished game or an invitation                             | `failed-precondition` | `Discord account has games` |
+    | a registered caller who holds a different id                                                                              | `failed-precondition` | `Discord already connected` |
+    | disconnect with no Discord id                                                                                             | `failed-precondition` | `Discord not connected`     |
+    | disconnect with no password                                                                                               | `failed-precondition` | `Add a password first`      |
+    | `claimName` by a guest, or by an account that has a name                                                                  | `failed-precondition` | `Name already set`          |
+    | `claimName` with an invalid name                                                                                          | `invalid-argument`    | `Invalid name`              |
+    | `claimName` with a name that's taken                                                                                      | `already-exists`      | `Player exists`             |
 
   - `isValidName(name)`: trimmed length 3 or more and `/^[^"{}]+$/`.
   - Exports in `functions/index.js`: `discordAuth` (`functions.runWith({ secrets: ["DISCORD_CLIENT_SECRET"] }).https.onCall`, reading `process.env.DISCORD_CLIENT_ID` and `process.env.DISCORD_CLIENT_SECRET`), `discordDisconnect`, `claimName`.
 
 **Behaviour of `discordAuthHandler`** (the link is read and written in one transaction on `discordLinks/{id}`):
 
-| Caller                          | The id's link | Result                                                                                                                                                                                                                               |
-| ------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| guest                           | none          | The guest's uid becomes the account: link created, claims set, the username claimed as its name if `isValidName` and free (`names/{lower}` created in the same transaction, then `displayName` set). `signedIn`, token for that uid. |
-| guest                           | uid B         | `signedIn`, token for B. Link's `username`, `displayName`, `avatar` and B's `discordName` claim refreshed. The guest account is left for the cleanup.                                                                                |
-| registered A, no id             | none          | Link created for A, claims set. `connected`.                                                                                                                                                                                         |
-| registered A, no id             | uid B ≠ A     | `Discord linked elsewhere`. Nothing changes.                                                                                                                                                                                         |
-| registered A holding this id    | A             | `connected` (refresh only).                                                                                                                                                                                                          |
-| registered A holding another id | any           | `Discord already connected`. Nothing changes.                                                                                                                                                                                        |
+| Caller                          | The id's link | Result                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| guest                           | none          | The guest's uid becomes the account: link created, claims set, the username claimed as its name if `isValidName` and free (`names/{lower}` created in the same transaction, then `displayName` set). `signedIn`, token for that uid.                                                                                                     |
+| guest                           | uid B         | `signedIn`, token for B. Link's `username`, `displayName`, `avatar` and B's `discordName` claim refreshed. The guest account is left for the cleanup.                                                                                                                                                                                    |
+| registered A, no id             | none          | Link created for A, claims set. `connected`.                                                                                                                                                                                                                                                                                             |
+| registered A, no id             | uid B ≠ A     | B has a password: `Discord linked elsewhere`, nothing changes. B has none (the account Discord made): the link moves to A, B is noted in `discordMoves` until its claims and sessions are cleared, and B's name is let go unless B has played; refused with `Discord account has games` while B has an unfinished game or an invitation. |
+| registered A holding this id    | A             | `connected` (refresh only).                                                                                                                                                                                                                                                                                                              |
+| registered A holding another id | any           | `Discord already connected`. Nothing changes.                                                                                                                                                                                                                                                                                            |
 
 "Registered" is `context.auth.token.firebase.sign_in_provider !== "anonymous"`. A link whose account no longer exists (`auth/user-not-found`) is treated as no link and replaced. Each profile collection in `PROFILE_COLLECTIONS` gets `{ name: displayName, avatar: <cdn URL or null>, connected: true, updatedAt }` merged; the avatar URL is `https://cdn.discordapp.com/avatars/<id>/<hash>.png?size=128`.
 

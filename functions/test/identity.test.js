@@ -106,7 +106,12 @@ const docs = async (collection) =>
 // Everything these handlers may change
 const world = async () => {
   const state = {};
-  for (const name of ["discordLinks", "names", ...PROFILE_COLLECTIONS]) {
+  for (const name of [
+    "discordLinks",
+    "discordMoves",
+    "names",
+    ...PROFILE_COLLECTIONS,
+  ]) {
     state[name] = await docs(name);
   }
   state.users = Object.fromEntries(
@@ -274,14 +279,218 @@ test("a registered account connects a new Discord id", async () => {
   await assertProfiles(ann);
 });
 
-test("a registered account can't connect another account's Discord id", async () => {
+test("a registered account can't connect the Discord id of an account with a password", async () => {
   await makeRegistered("a", "Al");
-  await makeGuest("b");
+  await makeRegistered("b", "Bo");
   await link("b", ann, "Ann");
   await refuses(
     () => signIn({ ...ann, username: "changed" }, registered("a")),
     "failed-precondition",
     "Discord linked elsewhere"
+  );
+});
+
+test("a registered account takes its Discord id from the account Discord made", async () => {
+  await makeRegistered("a", "Al");
+  await db.doc("names/al").set({ uid: "a" });
+  await makeGuest("b");
+  await link("b", ann, "ann_d");
+  const { tokensValidAfterTime } = await auth.getUser("b");
+  const renamed = { ...ann, username: "ann_new" };
+  assert.deepEqual(await signIn(renamed, registered("a")), {
+    result: "connected",
+    discordId: "111",
+    discordName: "ann_new",
+  });
+  const state = await world();
+  const { linkedAt, ...saved } = state.discordLinks["111"];
+  assert.ok(linkedAt.toMillis() > 0);
+  assert.deepEqual(state.discordMoves, {});
+  assert.deepEqual(saved, {
+    uid: "a",
+    username: "ann_new",
+    displayName: "Ann D",
+    avatar: "hash1",
+  });
+  // The name the other account held is free again
+  assert.deepEqual(state.names, { al: { uid: "a" } });
+  assert.deepEqual(state.users, {
+    a: { name: "Al", claims: { discordId: "111", discordName: "ann_new" } },
+    b: { name: undefined, claims: {} },
+  });
+  // Whoever is still signed in to the other account is signed out
+  assert.notEqual(
+    (await auth.getUser("b")).tokensValidAfterTime,
+    tokensValidAfterTime
+  );
+  await assertProfiles(renamed);
+  // Signing in with Discord now leads to the registered account
+  await makeGuest("g1");
+  const { name, token } = await signIn(renamed, guest("g1"));
+  assert.equal(tokenUid(token), "a");
+  assert.equal(name, "Al");
+});
+
+test("an account whose Discord id is taken keeps its name if it has played", async () => {
+  await makeRegistered("a", "Al");
+  for (const [collection, uid] of [
+    ["gamesPublic", "b"],
+    ["gamesPrivate", "c"],
+  ]) {
+    await makeGuest(uid);
+    await link(uid, ann, `name_${uid}`);
+    await db.doc(`${collection}/game`).set({
+      config: { players: [uid, "x"] },
+      state: { hasEnded: true },
+    });
+    await signIn(ann, registered("a"));
+    const state = await world();
+    assert.equal(state.discordLinks["111"].uid, "a", collection);
+    assert.deepEqual(state.discordMoves, {}, collection);
+    assert.deepEqual(state.names[`name_${uid}`], { uid }, collection);
+    assert.deepEqual(
+      state.users[uid],
+      { name: `name_${uid}`, claims: {} },
+      collection
+    );
+    await db.doc("discordLinks/111").delete();
+  }
+});
+
+test("a Discord id stays with an account that has a game to finish or an invitation", async () => {
+  await makeRegistered("a", "Al");
+  await makeGuest("b");
+  await link("b", ann, "ann_d");
+  const attempt = () => signIn(ann, registered("a"));
+  const error = ["failed-precondition", "Discord account has games"];
+  for (const collection of ["gamesPublic", "gamesPrivate"]) {
+    const game = db.doc(`${collection}/game`);
+    await game.set({
+      config: { players: ["x", "b"] },
+      state: { hasEnded: false },
+    });
+    await refuses(attempt, ...error);
+    await game.set({ config: { players: ["x", null], reservedFor: "b" } });
+    await refuses(attempt, ...error);
+    await game.delete();
+  }
+  await attempt();
+  assert.equal((await docs("discordLinks"))["111"].uid, "a");
+});
+
+test("only an account with a password takes a Discord id from another", async () => {
+  // One that Discord made, and that lost its own Discord id since
+  await makeGuest("a");
+  await makeGuest("b");
+  await link("b", ann, "ann_d");
+  await refuses(
+    () => signIn(ann, discordUser("a", other)),
+    "failed-precondition",
+    "Discord linked elsewhere"
+  );
+});
+
+test("a Discord id isn't taken from a disabled account", async () => {
+  await makeRegistered("a", "Al");
+  await makeGuest("b", { disabled: true });
+  await link("b", ann, "ann_d");
+  await refuses(
+    () => signIn(ann, registered("a")),
+    "failed-precondition",
+    "Discord linked elsewhere"
+  );
+});
+
+test("a later sign-in finishes a move that a failure of Auth left undone", async () => {
+  const broken = (method, uid) => ({
+    auth: authWith({
+      [method]: (id, ...args) =>
+        id === uid
+          ? Promise.reject(new Error("Auth down"))
+          : auth[method](id, ...args),
+    }),
+  });
+  const methods = ["setCustomUserClaims", "updateUser", "revokeRefreshTokens"];
+  // Finished by connecting again, by signing in as a guest, and by connecting
+  // again after disconnecting
+  for (const finish of ["connect", "guest", "reconnect"]) {
+    await clearFirestore();
+    const { users } = await auth.listUsers();
+    await auth.deleteUsers(users.map(({ uid }) => uid));
+    await makeRegistered("a", "Al");
+    await makeGuest("b");
+    await link("b", ann, "ann_d");
+    const { tokensValidAfterTime } = await auth.getUser("b");
+    for (const method of methods) {
+      await assert.rejects(signIn(ann, registered("a"), broken(method, "b")));
+      assert.deepEqual(
+        await docs("discordMoves"),
+        { b: { discordId: "111" } },
+        method
+      );
+    }
+    // The caller is connected all the same
+    assert.equal((await claimsOf("a")).discordId, "111", finish);
+    if (finish === "guest") {
+      await makeGuest("g1");
+      const { token } = await signIn(ann, guest("g1"));
+      assert.equal(tokenUid(token), "a");
+    } else {
+      if (finish === "reconnect") {
+        await discordDisconnectHandler({}, registered("a"), deps(null));
+      }
+      await signIn(ann, registered("a"));
+    }
+    const state = await world();
+    assert.equal(state.discordLinks["111"].uid, "a", finish);
+    assert.deepEqual(state.discordMoves, {}, finish);
+    assert.deepEqual(state.names, {}, finish);
+    assert.deepEqual(
+      state.users,
+      {
+        a: { name: "Al", claims: { discordId: "111", discordName: "ann_d" } },
+        b: { name: undefined, claims: {} },
+        ...(finish === "guest" && { g1: { name: undefined, claims: {} } }),
+      },
+      finish
+    );
+    assert.notEqual(
+      (await auth.getUser("b")).tokensValidAfterTime,
+      tokensValidAfterTime,
+      finish
+    );
+  }
+});
+
+test("a move is finished though the account it was taken from is gone", async () => {
+  await makeRegistered("a", "Al");
+  await makeGuest("b");
+  await link("b", ann, "ann_d");
+  await assert.rejects(
+    signIn(ann, registered("a"), {
+      auth: authWith({
+        revokeRefreshTokens: () => Promise.reject(new Error("Auth down")),
+      }),
+    })
+  );
+  await auth.deleteUser("b");
+  await signIn(ann, registered("a"));
+  const state = await world();
+  assert.deepEqual(state.discordMoves, {});
+  assert.deepEqual(state.users, {
+    a: { name: "Al", claims: { discordId: "111", discordName: "ann_d" } },
+  });
+});
+
+test("an account that holds a Discord id can't take another's", async () => {
+  await makeRegistered("a", "Al");
+  await link("a", other);
+  await makeGuest("b");
+  await link("b", ann, "ann_d");
+  await refuses(
+    () => signIn(ann, registered("a")),
+    "failed-precondition",
+    "Discord already connected"
   );
 });
 
