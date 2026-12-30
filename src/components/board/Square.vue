@@ -111,7 +111,7 @@ export default {
     highlighterColor() {
       return (
         this.visibleHighlighterSquares[this.coord] ||
-        this.$store.state.ui.highlighterColor
+        this.$store.getters["ui/highlighterColor"]
       );
     },
     highlighterDark() {

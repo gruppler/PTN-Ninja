@@ -11,7 +11,7 @@
     },
     {
       "type": "changed",
-      "description": "Annotate's color swatches are the colors you used last."
+      "description": "Annotate's six color swatches can each be edited, with hotkeys 1–6."
     },
     {
       "type": "changed",

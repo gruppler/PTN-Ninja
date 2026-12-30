@@ -9,6 +9,7 @@ import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
 import { spotlightAmount, surroundings } from "../../utils/lighting";
+import { annotationSwatchColors } from "../../utils/annotations";
 import { embedUIDefaults } from "./state";
 
 THEMES.forEach((theme) => {
@@ -333,3 +334,14 @@ export const labelsBetween = (state) => (vertical) =>
       state.axisLabels &&
       !state.axisLabelsSmall
   );
+
+// The annotation swatches' colors, and the one each mode draws in: its
+// selected swatch's
+export const annotationColors = (state) =>
+  annotationSwatchColors(state.annotationColors, state.theme.colors);
+
+export const highlighterColor = (state, getters) =>
+  getters.annotationColors[state.highlighterSwatch];
+
+export const arrowColor = (state, getters) =>
+  getters.annotationColors[state.arrowSwatch];

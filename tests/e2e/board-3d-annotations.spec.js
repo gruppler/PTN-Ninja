@@ -34,8 +34,7 @@ test.afterEach(async ({ page }) => {
   await page.evaluate(async () => {
     const { dispatch, state } = window.app.$store;
     await dispatch("ui/SET_UI", ["arrowOpacity", 75]);
-    await dispatch("ui/SET_UI", ["highlighterColor", ""]);
-    await dispatch("ui/SET_UI", ["arrowColor", ""]);
+    await dispatch("ui/SET_UI", ["annotationColors", []]);
     if (state.game.highlighterEnabled || state.game.arrowsEnabled) {
       await dispatch("game/SET_ANNOTATION_MODE", null);
     }
@@ -44,6 +43,8 @@ test.afterEach(async ({ page }) => {
 });
 
 const RED = "#ff0000";
+// The swatch both modes start on, in red
+const RED_SWATCH = ["", "", RED, "", "", ""];
 // The scene's id for the drawn arrow from one square to another; its key
 // is that, then what it looks like after a "#"
 const KEY = (from, to) => `annotation:${from}>${to}`;
@@ -378,7 +379,7 @@ test("drawing an arrow again dims it while drawn over, then takes it away at onc
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0]);
   // Drawing in red
-  await setUI(page, "arrowColor", RED);
+  await setUI(page, "annotationColors", RED_SWATCH);
   await annotate(page);
   await setArrows(page, [["b2", "b5", RED]]);
   await arrowShape(page, KEY("b2", "b5"));
@@ -429,7 +430,7 @@ test("an arrow drawn over and left comes back whole at once", async ({
 }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0]);
-  await setUI(page, "arrowColor", RED);
+  await setUI(page, "annotationColors", RED_SWATCH);
   await annotate(page);
   await setArrows(page, [["b2", "b5", RED]]);
   await arrowShape(page, KEY("b2", "b5"));
@@ -534,12 +535,7 @@ test("a click highlights its square in 3D", async ({ page }) => {
   await annotate(page);
   // The colour chosen, as the store keeps it (lower case hex)
   const color = await page.evaluate(() =>
-    (
-      window.app.$store.state.ui.arrowColor ||
-      window.app.$store.state.ui.theme.colors.primary
-    )
-      .slice(0, 7)
-      .toLowerCase()
+    window.app.$store.getters["ui/arrowColor"].slice(0, 7).toLowerCase()
   );
   const b3 = await onPage(page, await squareTop(page, "b3"));
   await page.mouse.move(b3.x, b3.y);
@@ -570,7 +566,7 @@ test("a Highlighter drag paints each square it passes in 3D", async ({
 }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0.65]);
-  await setUI(page, "highlighterColor", RED);
+  await setUI(page, "annotationColors", RED_SWATCH);
   await page.evaluate(() =>
     window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
   );

@@ -1544,16 +1544,10 @@ export default {
       return this.coordFromTarget(document.elementFromPoint(x, y));
     },
     currentHighlighterColor() {
-      return toHexColor(
-        this.$store.state.ui.highlighterColor ||
-          this.$store.state.ui.theme.colors.primary
-      );
+      return toHexColor(this.$store.getters["ui/highlighterColor"]);
     },
     currentArrowColor() {
-      return toHexColor(
-        this.$store.state.ui.arrowColor ||
-          this.$store.state.ui.theme.colors.primary
-      );
+      return toHexColor(this.$store.getters["ui/arrowColor"]);
     },
 
     // The tool of the annotation mode that's on, in its own color, if any.

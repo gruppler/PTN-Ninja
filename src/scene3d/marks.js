@@ -180,7 +180,7 @@ export function squareMarks({ ui, game, hover, highlights }) {
       // .hl.highlighter
       if (highlighted) {
         marks.highlighter = {
-          color: highlighterSquares[coord] || ui.highlighterColor,
+          color: highlighterSquares[coord],
           opacity: 0.75,
         };
       }
