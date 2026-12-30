@@ -1,8 +1,8 @@
 <template>
   <!-- A large dialog's contents: docked beside the page when there's room for
-  both, otherwise over the page. The header's ContentsButton shows and hides
-  them either way. The dialog's `view` needs an "L", so they stay in place as
-  the page scrolls. -->
+  both, otherwise over the page. The ContentsButton, in the row above, shows
+  and hides them either way. The dialog's `view` needs an "L", so they stay
+  in place as the page scrolls. -->
   <q-drawer
     ref="drawer"
     :value="open"

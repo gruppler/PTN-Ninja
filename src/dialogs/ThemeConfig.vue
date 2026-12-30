@@ -25,6 +25,18 @@
     <template v-slot:header>
       <dialog-header icon="color" :title="$t('Theme')" @close="close">
         <template v-slot:buttons>
+          <q-btn
+            icon="visibility_off"
+            @mousedown="hide"
+            @mouseup="unhide"
+            @touchstart="hide"
+            @touchend="unhide"
+            @click.right.prevent.stop
+            v-touch-pan.mouse.preserveCursor.prevent="unhide"
+            v-ripple="false"
+            dense
+            flat
+          />
           <!-- The materials editor: opened beside this one on a wide
                screen, in its place on a narrow one; open, brought to the
                front, or shown if a narrow screen hides it. Never closed
@@ -40,24 +52,6 @@
           >
             <hint>{{ $t("Materials") }}</hint>
           </q-btn>
-          <q-btn
-            icon="visibility_off"
-            @mousedown="hide"
-            @mouseup="unhide"
-            @touchstart="hide"
-            @touchend="unhide"
-            @click.right.prevent.stop
-            v-touch-pan.mouse.preserveCursor.prevent="unhide"
-            v-ripple="false"
-            dense
-            flat
-          />
-          <contents-button
-            ref="contentsBtn"
-            :open="contentsOpen"
-            controls="theme-contents"
-            @click="$refs.contents.toggle()"
-          />
         </template>
       </dialog-header>
     </template>
@@ -66,14 +60,23 @@
          are docked -->
     <q-resize-observer @resize="dialogWidth = $event.width" />
 
-    <!-- The theme edited, always in sight over the sections -->
-    <ThemeSelector
-      class="theme-config-selector"
-      :value="initialThemeID"
-      @input="selectTheme"
-      filled
-      square
-    />
+    <!-- The contents' button, and the theme edited, always in sight over the
+         sections -->
+    <div class="theme-config-selector row no-wrap">
+      <contents-button
+        ref="contentsBtn"
+        :open="contentsOpen"
+        controls="theme-contents"
+        @click="$refs.contents.toggle()"
+      />
+      <ThemeSelector
+        class="col"
+        :value="initialThemeID"
+        @input="selectTheme"
+        filled
+        square
+      />
+    </div>
 
     <!-- A layout of its own, for the contents: as tall as the window lets
          the dialog be, or the sheet is, its sections scrolling inside it -->

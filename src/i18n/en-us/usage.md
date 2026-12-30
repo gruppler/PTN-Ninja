@@ -10,7 +10,7 @@ PTN Ninja is an editor and viewer for [Portable Tak Notation (PTN)](https://usta
 - Press <kbd>P</kbd> or <kbd>Ctrl</kbd><kbd>,</kbd> to open **Settings** from the main menu.
 - Press <kbd>Ctrl</kbd><kbd>/</kbd> to see a searchable list of hotkeys.
 - Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
-- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
+- **Click** the **Contents** button, left of the search field, to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn **UI Hints** on or off in **Settings** under General.
 - With a mouse or pen, move a dialog out of the way by **dragging** its header. It opens in the center again next time.
 - **Click** the maximize button, in most dialogs' headers, to fill the screen's height with it, or to restore it. Restored, it goes back to where you'd moved it. Each dialog remembers whether it's maximized.
@@ -415,10 +415,9 @@ In the 3D view, each part of the board and pieces is made of a material. **Edit 
 
 :::
 
-- The editor lists the parts, each with a swatch of its material, the material's name and where it comes from.
-- Tap a part to edit it.
-  - On a narrow screen it opens on a page of its own: the back arrow, or your device's Back, returns to the list.
-  - On a wide or maximized dialog, the list stays on the left.
+- **Click** the **Contents** button at the top left for the list of parts, each with a swatch of its material, the material's name and where it comes from.
+- Choose a part to edit it. The editor starts on Everything.
+- On a wide screen, the list stays beside the editor, and the button hides it.
 
 :::
 
@@ -515,7 +514,7 @@ The pieces can be glass, but not the board or the frame. A part is glass when it
 
 #### Each Player's Materials
 
-**Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials.
+**Same Materials for Both Players**, in the list of parts under Pieces and on by default, gives both players' pieces the same materials.
 
 - Turn it off to give each player their own.
 - **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.

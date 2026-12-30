@@ -7,7 +7,7 @@
     },
     {
       "type": "added",
-      "description": "On the Usage page of Help, a Contents button in the title bar opens the table of contents in a drawer, marking the section you're reading."
+      "description": "On the Usage page of Help, a Contents button beside the search field opens the table of contents in a drawer, marking the section you're reading."
     },
     {
       "type": "changed",

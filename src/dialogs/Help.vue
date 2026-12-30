@@ -9,20 +9,7 @@
     @show="onShow"
   >
     <template v-slot:header>
-      <dialog-header icon="help" :title="$t('Help')">
-        <template v-slot:buttons>
-          <contents-button
-            v-if="
-              section === 'usage' && toc && tocEntries.length && layoutWidth
-            "
-            ref="contentsBtn"
-            class="help-contents-btn"
-            :open="contentsOpen"
-            controls="help-contents"
-            @click="$refs.drawer.toggle()"
-          />
-        </template>
-      </dialog-header>
+      <dialog-header icon="help" :title="$t('Help')" />
       <q-tabs
         v-model="section"
         active-color="primary"
@@ -35,24 +22,35 @@
         <q-tab name="hotkeys" icon="keyboard" :label="$t('Hotkeys')" />
       </q-tabs>
       <smooth-reflow>
-        <q-input
-          ref="search"
-          v-show="searchable"
-          v-model="query"
-          class="col-grow help-search"
-          :aria-label="$t('Search')"
-          :placeholder="$t('Search')"
-          clearable
-          filled
-          square
-          dense
-          :dark="$store.state.ui.theme.accentDark"
-          @keydown.esc="onSearchEscape"
-        >
-          <template v-slot:prepend>
-            <q-icon name="search" />
-          </template>
-        </q-input>
+        <div v-show="searchable" class="row no-wrap">
+          <contents-button
+            v-if="
+              section === 'usage' && toc && tocEntries.length && layoutWidth
+            "
+            ref="contentsBtn"
+            class="help-contents-btn"
+            :open="contentsOpen"
+            controls="help-contents"
+            @click="$refs.drawer.toggle()"
+          />
+          <q-input
+            ref="search"
+            v-model="query"
+            class="col-grow help-search"
+            :aria-label="$t('Search')"
+            :placeholder="$t('Search')"
+            clearable
+            filled
+            square
+            dense
+            :dark="$store.state.ui.theme.accentDark"
+            @keydown.esc="onSearchEscape"
+          >
+            <template v-slot:prepend>
+              <q-icon name="search" />
+            </template>
+          </q-input>
+        </div>
       </smooth-reflow>
     </template>
 
