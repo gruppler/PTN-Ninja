@@ -484,7 +484,7 @@ export default {
       } else {
         const vm = this.editorVm(editor);
         if (vm && vm.$refs.dialog) {
-          vm.$refs.dialog.raise(true);
+          vm.$refs.dialog.raise();
         }
       }
     },
