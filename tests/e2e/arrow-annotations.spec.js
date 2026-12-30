@@ -882,6 +882,38 @@ test.describe("annotations belong to the position", () => {
     expect((await game(page)).plies).toBe(4);
   });
 
+  // Every control inside the toolbar, and none over the next, once the layout
+  // has settled for a new size
+  const expectFits = (page, what) =>
+    expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const toolbar = document
+              .querySelector(".footer-toolbar .highlighter")
+              .getBoundingClientRect();
+            const buttons = [
+              ...document.querySelectorAll(
+                ".footer-toolbar .highlighter > .q-btn"
+              ),
+            ].map((b) => b.getBoundingClientRect());
+            const problems = [];
+            buttons.forEach((box, i) => {
+              if (!box.width) problems.push(`${i} has no width`);
+              if (box.left < toolbar.left - 0.5)
+                problems.push(`${i} sticks out left`);
+              if (box.right > toolbar.right + 0.5)
+                problems.push(`${i} sticks out right`);
+              if (i && box.left < buttons[i - 1].right - 0.5) {
+                problems.push(`${i} overlaps ${i - 1}`);
+              }
+            });
+            return problems;
+          }),
+        what
+      )
+      .toEqual([]);
+
   test("on a phone, the toolbar keeps its swatches beside every other control", async ({
     page,
   }) => {
@@ -893,38 +925,42 @@ test.describe("annotations belong to the position", () => {
     const controls = page.locator(".footer-toolbar .highlighter > .q-btn");
     // The mode switch, the picker, three swatches, undo, redo, save, clear
     await expect(controls).toHaveCount(9);
-    // Once the layout has settled for the new size: each inside the
-    // toolbar, and none over the next
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const toolbar = document
-            .querySelector(".footer-toolbar .highlighter")
-            .getBoundingClientRect();
-          const buttons = [
-            ...document.querySelectorAll(
-              ".footer-toolbar .highlighter > .q-btn"
-            ),
-          ].map((b) => b.getBoundingClientRect());
-          const problems = [];
-          buttons.forEach((box, i) => {
-            if (!box.width) problems.push(`${i} has no width`);
-            if (box.left < toolbar.left - 0.5)
-              problems.push(`${i} sticks out left`);
-            if (box.right > toolbar.right + 0.5)
-              problems.push(`${i} sticks out right`);
-            if (i && box.left < buttons[i - 1].right - 0.5) {
-              problems.push(`${i} overlaps ${i - 1}`);
-            }
-          });
-          return problems;
-        })
-      )
-      .toEqual([]);
+    await expectFits(page, "360");
     for (const icon of ["undo", "redo", "content-save"]) {
       await expect(
         page.locator(`.highlighter .q-btn:has(.mdi-${icon})`)
       ).toBeVisible();
+    }
+  });
+
+  test("the toolbar fits beside an open drawer, and has every swatch with room", async ({
+    page,
+  }) => {
+    const swatches = page.locator(".highlighter > .q-btn--round");
+    const showText = (show) =>
+      page.evaluate(
+        (show) => window.app.$store.dispatch("ui/SET_UI", ["showText", show]),
+        show
+      );
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["showPTN", false])
+    );
+    await toggleMode(page);
+    for (const width of [620, 700, 800, 1000]) {
+      await showText(false);
+      await page.setViewportSize({ width, height: 740 });
+      await expectFits(page, `${width}`);
+      await expect(swatches).toHaveCount(6);
+      await showText(true);
+      // (the drawer beside the toolbar, not over it)
+      await expect
+        .poll(() =>
+          page
+            .locator(".footer-toolbar .highlighter")
+            .evaluate((el) => el.clientWidth)
+        )
+        .toBeLessThan(width - 200);
+      await expectFits(page, `${width}, drawer open`);
     }
   });
 

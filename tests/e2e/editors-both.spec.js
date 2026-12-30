@@ -2177,9 +2177,8 @@ test.describe("placement", () => {
   });
 });
 
-// (N2) Two cards, one or both maximized: the one pressed last in front,
-// one not maximized always above one maximized, and each header's button
-// for the other brings it forward, never closing it
+// (N2) Two cards, maximized or not: the one pressed last in front, and each
+// header's button for the other brings it forward, never closing it
 test.describe("stacking", () => {
   // The stacking of an editor's dialog, and whether its card's middle is
   // its own (nothing over it)
@@ -2198,26 +2197,44 @@ test.describe("stacking", () => {
     });
   const pressTitle = (card) => card.locator("header .text-h6").click();
   const maximize = (card) => card.locator(".dialog-maximize").click();
-  test("a maximized Materials never buries the Theme card", async ({
+  test("a maximized Materials comes in front of the Theme card, and goes behind it", async ({
     page,
   }) => {
+    // (narrow enough that the two overlap)
+    await page.setViewportSize({ width: 1360, height: 900 });
     await openBoth(page);
+    const inFront = async (a, b) => (await zOf(page, a)) > (await zOf(page, b));
+    const theme = themeCard(page);
+    const materials = materialsCard(page);
     try {
-      await maximize(materialsCard(page));
+      // Maximized last: in front
+      await maximize(materials);
       await settledDialogs(page);
       await expect
-        .poll(async () => (await materialsCard(page).boundingBox()).height)
+        .poll(async () => (await materials.boundingBox()).height)
         .toBeGreaterThan(898);
-      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      await expect.poll(() => inFront(materials, theme)).toBe(true);
+      // The part of the Theme card still in sight, pressed: that one
+      const card = await theme.boundingBox();
+      const covering = await materials.boundingBox();
+      expect(covering.x - card.x).toBeGreaterThan(20);
+      expect(covering.x).toBeLessThan(card.x + card.width);
+      const press = { x: (card.x + covering.x) / 2, y: card.y + 30 };
+      await page.mouse.click(press.x, press.y);
+      await expect.poll(() => inFront(theme, materials)).toBe(true);
       // Its controls take clicks
-      const link = themeCard(page).locator('[data-section-link="board"]');
+      const link = theme.locator('[data-section-link="board"]');
       await link.click();
       await expect(link).toHaveAttribute("aria-current", "location");
-      // Pressing Materials leaves the Theme card above it
-      await pressTitle(materialsCard(page));
-      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      // And Materials pressed: in front again, over the Theme card
+      await page.mouse.click(
+        covering.x + covering.width - 200,
+        covering.y + 30
+      );
+      await expect.poll(() => inFront(materials, theme)).toBe(true);
+      await expect.poll(() => onTop(materials)).toBe(true);
     } finally {
-      await maximize(materialsCard(page));
+      await maximize(materials);
     }
   });
 
@@ -2249,8 +2266,7 @@ test.describe("stacking", () => {
     await expect.poll(off).toBeLessThan(1);
   });
 
-  // (n4) The header button for the other raises it even over a card not
-  // maximized; a press on a maximized card does not
+  // (n4) The header button for the other raises it, whichever is maximized
   test("the button raises a maximized editor over the other, and back", async ({
     page,
   }) => {
@@ -2283,10 +2299,9 @@ test.describe("stacking", () => {
     try {
       await maximize(materialsCard(page));
       await settledDialogs(page);
-      await expect.poll(() => onTop(themeCard(page))).toBe(true);
       const point = await overlap();
-      // A press on Materials leaves Theme on top
-      await pressTitle(materialsCard(page));
+      await expect.poll(() => hitIn(point, ".materials-config")).toBe(true);
+      await otherButton(materialsCard(page)).click();
       await expect.poll(() => hitIn(point, ".theme-config")).toBe(true);
       // Theme's button: Materials in front, where the Theme card was
       await otherButton(themeCard(page)).click();

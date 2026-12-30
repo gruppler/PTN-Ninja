@@ -83,16 +83,11 @@ const sheets = new Set();
 let sheetReset = null;
 
 // Seamless dialogs open at once (the theme and materials editors), the one
-// raised last last: pressed, maximized, or opened last. One not maximized
-// is drawn above one maximized, so a stray press never buries a card under
-// a dialog the height of the window; but the other editor's header button
-// raises it in front of all (raise(true)), maximized or not. Below
-// Quasar's own layer ($z-fullscreen) but for the one in front, so menus and
-// other dialogs stay above them.
+// in front last: pressed, maximized, opened, or raised by the other editor's
+// header button. Below Quasar's own layer ($z-fullscreen) but for the one in
+// front, so menus and other dialogs stay above them.
 const Z_FRONT = 6000;
-// `top`: one raised in front of all (raise(true): the other editor's
-// header button), maximized or not, till another is raised
-const stack = Vue.observable({ order: [], top: null });
+const stack = Vue.observable({ order: [] });
 
 export default {
   name: "small-dialog",
@@ -136,13 +131,8 @@ export default {
       if (!this.seamless || stack.order.length < 2) {
         return null;
       }
-      const ranked = [...stack.order].sort(
-        (a, b) =>
-          Number(a === stack.top) - Number(b === stack.top) ||
-          Number(!a.maximized) - Number(!b.maximized) ||
-          stack.order.indexOf(a) - stack.order.indexOf(b)
-      );
-      return { zIndex: Z_FRONT - (ranked.length - 1 - ranked.indexOf(this)) };
+      const { order } = stack;
+      return { zIndex: Z_FRONT - (order.length - 1 - order.indexOf(this)) };
     },
     // At the foot of the screen (position "bottom"): its header drags its
     // height
@@ -302,9 +292,6 @@ export default {
   },
   beforeDestroy() {
     stack.order = stack.order.filter((dialog) => dialog !== this);
-    if (stack.top === this) {
-      stack.top = null;
-    }
     if (sheets.delete(this)) {
       // (the dragged height forgotten once no editor is open, after one
       // put in another's place has had its turn, in the same change)
@@ -408,18 +395,10 @@ export default {
         );
       }
     },
-    // In front of the other seamless dialogs (stackStyle): `top`, in
-    // front of all, even one not maximized while this one is (the other
-    // editor's header button); else as it ranks (a press, maximized, or
-    // opened), one raised before on top of all then no longer so
-    raise(top) {
+    // In front of the other seamless dialogs (stackStyle)
+    raise() {
       if (!this.seamless) {
         return;
-      }
-      if (top === true) {
-        stack.top = this;
-      } else if (stack.top !== this) {
-        stack.top = null;
       }
       if (stack.order[stack.order.length - 1] !== this) {
         stack.order = [

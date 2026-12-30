@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "The Haptic Navigation Controls setting is hidden on devices that don't support it."
+    }
+  ]
+}

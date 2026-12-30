@@ -1052,7 +1052,7 @@ export default {
     pliesToSave: "Plies to Save per Suggestion",
     pvsToSave: "Suggestions to Save per Engine",
     showContinuation: "Show Continuation",
-    showFullSuggestion: "Show Full Suggestion",
+    showFullContinuation: "Show Full Continuation",
     saveSearchStats: "Save Search Info",
     autoSaveEachPosition: "Auto-save",
     secondsUnit: "sec",
