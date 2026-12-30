@@ -254,7 +254,8 @@ const takbotGames = {};
  * Write a 5x5 game mirrored from takBot: its document and its root branch.
  * A ply is a string, or { ply, comments }. `players` are the raw Discord names,
  * `config` and `tags` are added to those the bot writes for a live game. `tps`
- * is the position the document gives, which isn't worked out from the plies.
+ * is the position the document gives, which isn't worked out from the plies. `drawOffer` is the
+ * seat that has offered a draw, which a later write leaves out, as a move does.
  */
 async function seedTakbotGame(
   id,
@@ -267,6 +268,7 @@ async function seedTakbotGame(
     config = {},
     tags = {},
     tps = "x5/x5/x5/x5/x5 1 1",
+    drawOffer = null,
   } = {}
 ) {
   takbotGames[id] = { discord, players, config, tags, tps };
@@ -299,7 +301,7 @@ async function seedTakbotGame(
       plyIndex: plies.length,
       hasEnded,
       result,
-      drawOffer: null,
+      drawOffer,
     },
     discord,
     createdBy: null,

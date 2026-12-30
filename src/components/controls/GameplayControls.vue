@@ -75,7 +75,8 @@
         <!-- Undo Button: removes the last unsent ply. With none, it asks the
              opponent to take back my last sent move, or withdraws that
              request. It's lit while a request is pending; the opponent's
-             opens Accept and Decline. -->
+             opens Accept and Decline. In a mirrored game takBot takes my
+             last move back, without asking the opponent. -->
         <q-btn
           class="undo-button"
           :class="{
@@ -87,13 +88,13 @@
           @shortkey="undo"
           v-shortkey="hotkeys.undo"
           v-ripple="false"
-          :disable="!canUndo && !canTakeback && !theirTakeback"
-          :loading="busy === 'takeback'"
+          :disable="!canUndo && !canTakeback && !canUndoSent && !theirTakeback"
+          :loading="busy === 'takeback' || busy === 'undo'"
           :color="isTakebackLit ? 'primary' : undefined"
           :icon="isTakebackShown ? 'undo_request' : 'undo'"
         >
           <hint v-if="theirTakeback">{{ requestMessage }}</hint>
-          <hint v-else-if="canUndo">
+          <hint v-else-if="canUndo || canUndoSent">
             {{ $t("Undo") }}
           </hint>
           <hint v-else-if="canTakeback">
@@ -137,19 +138,29 @@
 
         <!-- Draw Button: offers a draw, or withdraws my offer. It's lit
              while an offer is pending; the opponent's opens Accept and
-             Decline. -->
+             Decline. In a mirrored game an offer can't be withdrawn or
+             declined, and the opponent's is accepted by this button. -->
         <q-btn
           class="draw-button"
-          :class="{ 'request-pending': myDraw, 'opponent-request': theirDraw }"
+          :class="{
+            'request-pending': myDraw || drawOffer === 'mine',
+            'opponent-request': theirDraw || drawOffer === 'theirs',
+          }"
           @touchstart="vibrate"
           @click="draw"
           v-ripple="false"
           :disable="!canDraw && !theirDraw"
           :loading="busy === 'draw'"
-          :color="myDraw || theirDraw ? 'primary' : undefined"
+          :color="isDrawLit ? 'primary' : undefined"
           icon="draw"
         >
           <hint v-if="theirDraw">{{ requestMessage }}</hint>
+          <hint v-else-if="drawOffer === 'mine'">
+            {{ $t("request.drawOffered") }}
+          </hint>
+          <hint v-else-if="drawOffer === 'theirs'">
+            {{ $t("Accept Draw") }}
+          </hint>
           <hint v-else-if="canDraw">
             {{ $t(myDraw ? "Withdraw Draw Offer" : "Offer Draw") }}
           </hint>
@@ -196,6 +207,7 @@
           @click="resign"
           v-ripple="false"
           :disable="!canResign"
+          :loading="busy === 'resign'"
           icon="resign"
         >
           <hint v-if="canResign">
@@ -247,8 +259,9 @@ export default {
         undo: HOTKEYS.MISC["game/UNDO"],
       },
       navHotkeys: HOTKEYS.CONTROLS,
-      // The type of the request ("draw" or "takeback") being made, withdrawn
-      // or answered, until the game reflects it
+      // The type of the request ("draw" or "takeback", or for takBot "undo",
+      // "draw" or "resign") being made, withdrawn or answered, until the game
+      // reflects it
       busy: null,
     };
   },
@@ -273,6 +286,10 @@ export default {
       opponentRequest: "online/opponentRequest",
       canRequest: "online/canRequest",
       canRequestTakeback: "online/canRequestTakeback",
+      isMirrored: "online/isMirrored",
+      canAct: "online/canAct",
+      canUndoMove: "online/canUndoMove",
+      drawOffer: "online/drawOffer",
     }),
     game() {
       return this.$store.state.game;
@@ -299,8 +316,12 @@ export default {
     canSubmit() {
       return Boolean(this.heldPly);
     },
-    // Only once both seats are filled, and until the game ends
+    // A player, until the game ends: in a native game, only once both seats
+    // are filled
     canResign() {
+      if (this.isMirrored) {
+        return this.canAct && !this.busy;
+      }
       const current = this.$store.state.online.currentGame;
       const players =
         (current &&
@@ -345,9 +366,26 @@ export default {
         player: tags[key] || this.$t(key === "player1" ? "Player1" : "Player2"),
       });
     },
-    // Offer a draw, or withdraw my offer
+    // Offer a draw, or withdraw my offer; for takBot, offer one or accept
+    // theirs
     canDraw() {
+      if (this.isMirrored) {
+        return this.canAct && !this.busy && this.drawOffer !== "mine";
+      }
       return Boolean(!this.busy && (this.myDraw || this.canRequest));
+    },
+    isDrawLit() {
+      return Boolean(this.myDraw || this.theirDraw || this.drawOffer);
+    },
+    // Whether takBot can be asked to take back my last move: only with no
+    // unsent move left to undo
+    canUndoSent() {
+      return Boolean(
+        !this.busy &&
+          this.canUndoMove &&
+          !this.lastUnsentPly &&
+          !this.plyInProgress
+      );
     },
     // Whether a takeback of mine can be asked for or withdrawn: only with no
     // unsent move left to undo
@@ -432,13 +470,27 @@ export default {
       }
       if (this.canUndo) {
         this.undo();
+      } else if (this.canUndoSent) {
+        this.callRequest("undo", "UNDO_MOVE");
       } else if (this.canTakeback) {
         this.request("takeback", this.myTakeback);
       }
     },
     draw() {
-      if (!this.theirDraw && this.canDraw) {
+      if (this.theirDraw || !this.canDraw) {
+        return;
+      }
+      if (!this.isMirrored) {
         this.request("draw", this.myDraw);
+      } else if (this.drawOffer === "theirs") {
+        this.confirm("Accept Draw", "confirm.acceptDraw", () => {
+          // A move since then has ended the offer
+          if (this.drawOffer === "theirs") {
+            this.callRequest("draw", "OFFER_DRAW");
+          }
+        });
+      } else {
+        this.callRequest("draw", "OFFER_DRAW");
       }
     },
     // Make a request, or withdraw mine
@@ -461,7 +513,7 @@ export default {
       if (this.busy) {
         return;
       }
-      const before = this.pendingRequest;
+      const before = this.outcome();
       this.busy = type;
       try {
         await this.$store.dispatch(`online/${action}`, payload);
@@ -470,7 +522,7 @@ export default {
         this.busy = null;
         return;
       }
-      if (this.pendingRequest !== before) {
+      if (this.outcome() !== before) {
         this.busy = null;
       } else {
         clearTimeout(this.busyTimer);
@@ -479,19 +531,37 @@ export default {
         }, 5000);
       }
     },
+    settle() {
+      clearTimeout(this.busyTimer);
+      this.busy = null;
+    },
+    // What in the game changes once a request has taken effect
+    outcome() {
+      return this.isMirrored
+        ? `${this.syncedPlyCount} ${this.drawOffer} ${this.hasEnded}`
+        : this.pendingRequest;
+    },
+    confirm(title, message, onOk) {
+      this.$q
+        .dialog({
+          title: this.$t(title),
+          message: this.$t(message),
+          color: "primary",
+          cancel: true,
+          persistent: true,
+        })
+        .onOk(onOk);
+    },
     resign() {
       if (this.canResign) {
-        this.$q
-          .dialog({
-            title: this.$t("Resign"),
-            message: this.$t("confirm.resign"),
-            color: "primary",
-            cancel: true,
-            persistent: true,
-          })
-          .onOk(() => {
-            this.$store.dispatch("online/RESIGN");
-          });
+        this.confirm("Resign", "confirm.resign", () => {
+          if (this.isMirrored) {
+            this.callRequest("resign", "RESIGN");
+          } else {
+            // Shown by the action
+            this.$store.dispatch("online/RESIGN").catch(() => {});
+          }
+        });
       }
     },
     // Switch Auto-send on or off, saying which it now is
@@ -541,12 +611,18 @@ export default {
   },
   watch: {
     pendingRequest() {
-      clearTimeout(this.busyTimer);
-      this.busy = null;
+      this.settle();
     },
     hasEnded() {
-      clearTimeout(this.busyTimer);
-      this.busy = null;
+      this.settle();
+    },
+    drawOffer() {
+      this.settle();
+    },
+    syncedPlyCount() {
+      if (this.isMirrored) {
+        this.settle();
+      }
     },
   },
   beforeDestroy() {
@@ -564,6 +640,11 @@ export default {
 .gameplay-controls {
   .q-btn.disabled {
     opacity: 0.3 !important;
+
+    // My draw offer to takBot stays lit, with nothing more to press
+    &.request-pending {
+      opacity: 0.7 !important;
+    }
   }
 
   .row {

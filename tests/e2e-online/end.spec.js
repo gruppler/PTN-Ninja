@@ -172,6 +172,27 @@ test("resigning ends the game and shows the result after the last ply", async ({
   await expectNoMoves([alicePage, bobPage]);
 });
 
+test("a refused resignation says why", async ({ browser }) => {
+  const { alicePage } = await startGame(browser, "x5/x5/x5/x5/x5 1 1");
+  await alicePage.route("**/resign", (route) =>
+    route.fulfill({
+      status: 400,
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { status: "FAILED_PRECONDITION", message: "Game has ended" },
+      }),
+    })
+  );
+  await alicePage.locator(".resign-button").click();
+  await alicePage.locator(".q-dialog .q-btn", { hasText: "OK" }).click();
+
+  await expect(alicePage.locator(".q-notification.bg-negative")).toContainText(
+    "Game has ended",
+    { timeout: SYNC_TIMEOUT }
+  );
+});
+
 test("player 2 resigning gives 1-0", async ({ browser }) => {
   const { alicePage, bobPage } = await startGame(browser, "x5/x5/x5/x5/x5 1 1");
   await place(alicePage, "a1");

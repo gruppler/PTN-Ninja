@@ -532,7 +532,7 @@ test("pasting moves into a locked game changes nothing for its player", async ({
   }
 });
 
-test("a player has no draw offer or takeback request to make yet", async ({
+test("a player has no native request to make, and none is called", async ({
   page,
 }) => {
   const calls = [];
@@ -543,7 +543,8 @@ test("a player has no draw offer or takeback request to make yet", async ({
   });
   await openAsPlayer(page);
   await expectSeat(page, 2);
-  await expect(controls(page).locator(".draw-button")).toBeDisabled();
+  // A draw is offered through takBot; the last move isn't theirs to undo
+  await expect(controls(page).locator(".draw-button")).toBeEnabled();
   await expect(controls(page).locator(".undo-button")).toBeDisabled();
   expect(
     await page.evaluate(async () => {

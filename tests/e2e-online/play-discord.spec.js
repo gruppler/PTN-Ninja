@@ -397,6 +397,8 @@ for (const [who, enter] of [
     });
     await enter(page);
     const id = await openGame(page, ["1", "2"], { scratchboard: true });
+    // Without a seat there are no play controls
+    await expect(page.locator(".gameplay-controls")).toHaveCount(0);
     await clickSquare(page, "d4");
     await clickSquare(page, "b2");
     await expectLocalPlies(page, [...PLIES, "d4", "b2"]);
@@ -406,3 +408,157 @@ for (const [who, enter] of [
     expect(asked).toEqual([]);
   });
 }
+
+// Undo, draw and resign
+
+const AFTER_B2 = "x4,1/x3,2,x/x2,1,x2/x,1,x3/2,x4 2 3";
+
+const control = (page, name) =>
+  page.locator(`.gameplay-controls .${name}-button`);
+const dialog = (page) => page.locator(".q-dialog");
+const answerDialog = (page, label) =>
+  dialog(page).locator(".q-btn", { hasText: label }).click();
+
+const expectHint = async (page, button, text) => {
+  await page.mouse.move(5, 300);
+  await expect(page.locator(".q-tooltip")).toHaveCount(0);
+  await control(page, button).hover({ force: true });
+  await expect(page.locator(".q-tooltip")).toHaveText(text);
+};
+
+const expectRequest = async (gameId, type, plyIndex) => {
+  await expectRequestCount(gameId, 1);
+  expect((await requestsFor(gameId))[0]).toMatchObject({
+    type,
+    gameId,
+    payload: { plyIndex },
+  });
+};
+
+/** Write the game again with a draw offered by `seat`, or with none */
+const setDrawOffer = (id, seat) =>
+  setTakbotPlies(id, PLIES, { tps: BLACK_TO_MOVE, drawOffer: seat });
+
+test("my move can be taken back until the opponent replies", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  // The last move is the opponent's
+  await expect(control(page, "undo")).toBeDisabled();
+
+  const moved = () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 });
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id && request.type === "move"
+      ? { status: "done", apply: moved }
+      : null
+  );
+  await clickSquare(page, "d4");
+  await expect(control(page, "undo")).toBeEnabled({ timeout: TIMEOUT });
+  await expectHint(page, "undo", "Undo");
+
+  await control(page, "undo").click();
+  await expectRequest(id, "undo", 4);
+  await expect(page.locator(".request-menu")).toHaveCount(0);
+  stopTakbot();
+  takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, PLIES, { tps: BLACK_TO_MOVE }),
+  });
+  await expectLocalPlies(page, PLIES);
+  await expect(control(page, "undo")).toBeDisabled();
+  await expect(notification(page)).toHaveCount(0);
+
+  await moved();
+  await expect(control(page, "undo")).toBeEnabled({ timeout: TIMEOUT });
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"], { tps: AFTER_B2 });
+  await expectLocalPlies(page, [...PLIES, "d4", "b2"]);
+  await expect(control(page, "undo")).toBeDisabled();
+});
+
+test("a draw is offered, shown as mine, and not withdrawn", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await expectHint(page, "draw", "Offer Draw");
+  await expect(control(page, "draw")).not.toHaveClass(/request-pending/);
+
+  await control(page, "draw").click();
+  await expectRequest(id, "draw", 3);
+  takbot(id, { status: "done", apply: () => setDrawOffer(id, 2) });
+
+  await expect(control(page, "draw")).toHaveClass(/request-pending/, {
+    timeout: TIMEOUT,
+  });
+  await expect(control(page, "draw")).toBeDisabled();
+  await expect(control(page, "draw")).toHaveClass(/bg-primary/);
+  await expectHint(page, "draw", "You offered a draw");
+  await expect(page.locator(".request-menu")).toHaveCount(0);
+});
+
+test("the opponent's draw offer is accepted once confirmed", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setDrawOffer(id, 1);
+  await expect(control(page, "draw")).toHaveClass(/opponent-request/, {
+    timeout: TIMEOUT,
+  });
+  await expect(control(page, "draw")).toHaveClass(/bg-primary/);
+  await expectHint(page, "draw", "Accept Draw");
+
+  await control(page, "draw").click();
+  await expect(dialog(page)).toContainText("Accept the draw and end the game?");
+  await expect(page.locator(".request-menu")).toHaveCount(0);
+  await answerDialog(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await requestsFor(id)).toEqual([]);
+
+  await control(page, "draw").click();
+  await answerDialog(page, "OK");
+  await expectRequest(id, "draw", 3);
+});
+
+test("an offer that lapses while it's being confirmed asks nothing", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setDrawOffer(id, 1);
+  await expect(control(page, "draw")).toHaveClass(/opponent-request/, {
+    timeout: TIMEOUT,
+  });
+  await control(page, "draw").click();
+  await expect(dialog(page)).toBeVisible();
+  await setDrawOffer(id, null);
+  await expect(control(page, "draw")).not.toHaveClass(/opponent-request/, {
+    timeout: TIMEOUT,
+  });
+  await answerDialog(page, "OK");
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+test("resigning is asked of takBot once confirmed", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  await control(page, "resign").click();
+  await expect(dialog(page)).toContainText("Are you sure you want to resign?");
+  await answerDialog(page, "Cancel");
+  await page.waitForTimeout(1000);
+  expect(await requestsFor(id)).toEqual([]);
+
+  await control(page, "resign").click();
+  await answerDialog(page, "OK");
+  await expectRequest(id, "resign", 3);
+  await expect(page.locator(".request-menu")).toHaveCount(0);
+});
+
+test("a refused resignation shows takBot's reason", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  takbot(id, { status: "rejected", reason: SENTENCE });
+  await control(page, "resign").click();
+  await answerDialog(page, "OK");
+
+  await expect(notification(page)).toContainText(SENTENCE, {
+    timeout: TIMEOUT,
+  });
+  await expect(control(page, "resign")).toBeEnabled();
+});

@@ -661,6 +661,31 @@ export const SEND_COMPLETED_PLY = async (
   await dispatch("SEND_PLY");
 };
 
+// Ask takBot to act on the current mirrored game, as things stand now: it
+// refuses if the main line has changed. A rejection is shown and rethrown.
+const askTakbot = async ({ dispatch, getters, state }, type) => {
+  const current = state.currentGame;
+  if (!current) {
+    throw new Error("No active game");
+  }
+  try {
+    return await dispatch("REQUEST", {
+      type,
+      gameId: current.id,
+      payload: { plyIndex: getters.syncedPlyCount },
+    });
+  } catch (error) {
+    notifyError(error);
+    throw error;
+  }
+};
+
+// Take back my last move in a mirrored game
+export const UNDO_MOVE = (context) => askTakbot(context, "undo");
+
+// Offer a draw in a mirrored game, or accept the opponent's offer
+export const OFFER_DRAW = (context) => askTakbot(context, "draw");
+
 export const RESIGN = async function (context) {
   const game = this.state.game;
 
@@ -672,6 +697,10 @@ export const RESIGN = async function (context) {
     throw new Error("Game has already ended");
   }
 
+  if (context.getters.isMirrored) {
+    return askTakbot(context, "resign");
+  }
+
   try {
     const response = await call("resign", {
       id: game.config.id,
@@ -680,6 +709,7 @@ export const RESIGN = async function (context) {
     return response;
   } catch (error) {
     console.error("Failed to resign:", error);
+    notifyError(error);
     throw error;
   }
 };

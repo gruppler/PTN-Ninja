@@ -4,6 +4,7 @@ export default {
 
   About: "About",
   Accept: "Accept",
+  "Accept Draw": "Accept Draw",
   Account: "Account",
   Action: "Action",
   "Add an email and password": "Add an email and password",
@@ -501,6 +502,7 @@ export default {
   },
 
   request: {
+    drawOffered: "You offered a draw",
     drawRequested: "{player} offers a draw",
     takebackRequested: "{player} asks to undo their move",
   },
@@ -662,6 +664,7 @@ export default {
 
   confirm: {
     abandonChanges: "Abandon unsaved changes?",
+    acceptDraw: "Accept the draw and end the game?",
     automaticColors: "Return the {section} colors you've set to automatic?",
     deleteEngine: "Are you sure you want to delete this engine?",
     discardThemeChanges: "Discard your changes to the theme?",

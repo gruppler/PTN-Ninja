@@ -164,6 +164,27 @@ export const hasOpponent = (state, getters) => {
 export const canAct = (state, getters) =>
   Boolean(getters.isMirrored && getters.mySeat && !getters.hasEnded);
 
+// Whether takBot would take back my last move in a mirrored game: it was mine,
+// so the opponent hasn't answered it, and none of mine is waiting to be sent.
+// Playing both seats, the last move is always mine
+export const canUndoMove = (state, getters) => {
+  if (!getters.canAct || getters.unsentPly || !getters.syncedPlyCount) {
+    return false;
+  }
+  const [id1, id2] = state.currentGame.game.config.discordIds;
+  return id1 === id2 || !getters.isMyTurn;
+};
+
+// Who has a draw offer standing in a mirrored game I'm playing: "mine",
+// "theirs" or null
+export const drawOffer = (state, getters) => {
+  const seat = getters.canAct && getters.currentState?.drawOffer;
+  if (!seat) {
+    return null;
+  }
+  return seat === getters.mySeat ? "mine" : "theirs";
+};
+
 //#region Draw offers and takeback requests
 
 // The pending draw offer or takeback request ({ type, player, plyIndex,
