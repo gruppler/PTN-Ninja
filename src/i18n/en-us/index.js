@@ -712,6 +712,8 @@ export default {
     Expired: "takBot didn't get to that in time. Please try again.",
     "Game does not exist": "That game does not exist.",
     "Game has already ended": "The game has already ended.",
+    "Game not arrived":
+      "The game started, but it hasn't arrived yet. Open it from Discord.",
     "Game unavailable": "That game is unavailable.",
     Interrupted:
       "takBot was interrupted. Check the game, and try again if needed.",

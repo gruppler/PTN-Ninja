@@ -688,8 +688,10 @@ export const UNDO_MOVE = (context) => askTakbot(context, "undo");
 // Offer a draw in a mirrored game, or accept the opponent's offer
 export const OFFER_DRAW = (context) => askTakbot(context, "draw");
 
-// The rematches being asked for, per store (`this` in an action is the store)
+// The rematches being asked for, and what dismisses the notices offering one,
+// each by game id and per store (`this` in an action is the store)
 const rematches = new WeakMap();
+const rematchNotices = new WeakMap();
 
 // Ask takBot for a rematch of a finished mirrored game, by default the current
 // one, and open the new game. Asked again while that's under way, it's the same
@@ -702,6 +704,8 @@ export const REMATCH = function (
     rematches.set(this, new Map());
   }
   const pending = rematches.get(this);
+  // It has been taken up, so there's nothing left to offer
+  rematchNotices.get(this)?.get(gameId)?.();
   if (!pending.has(gameId)) {
     const rematch = async () => {
       try {
@@ -723,11 +727,14 @@ export const REMATCH = function (
   return pending.get(gameId);
 };
 
-// Tell a player that their game has ended, and offer to play it again
+// Tell a player that their game has ended, and offer to play it again. Returns
+// what dismisses the notice
 const offerRematch = (dispatch, id) =>
   notifyHint("gameEndedRematch", {
     icon: "discord",
     timeout: 1e4,
+    // Each is about its own game
+    group: false,
     actions: [
       {
         label: i18n.t("Rematch"),
@@ -1075,28 +1082,37 @@ export const OPEN_GAME = async function (
 };
 
 // How long a game takBot has just started has to arrive, and how often it's
-// looked for
-const MIRROR_TIMEOUT = 10000;
+// looked for. In development the first can be set on the window, for tests.
+const mirrorTimeout = () =>
+  process.env.DEV && window.mirrorTimeout !== undefined
+    ? window.mirrorTimeout
+    : 10000;
 const MIRROR_RETRY = 1000;
 
-// Open a game that takBot says it has started. It answers before the game's
-// document is written, so a game that isn't there yet is waited for
-export const OPEN_DISCORD_GAME = async ({ dispatch }, id) => {
-  const deadline = Date.now() + MIRROR_TIMEOUT;
-  for (;;) {
-    try {
-      return await dispatch("OPEN_GAME", {
-        id,
-        isPrivate: false,
-        force: true,
-      });
-    } catch (error) {
-      if (error.message !== "Game unavailable" || Date.now() >= deadline) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, MIRROR_RETRY));
+// Whether a public game's document can be read yet
+const hasArrived = async (id) => {
+  try {
+    return (await db.doc(gamePath(id, false)).get()).exists;
+  } catch (error) {
+    if (error.code === "permission-denied") {
+      return false;
     }
+    throw error;
   }
+};
+
+// Open a game that takBot says it has started. It answers before the game's
+// document is written, so the document is waited for first: OPEN_GAME supersedes
+// whatever else is loading, which only a game that's there should do
+export const OPEN_DISCORD_GAME = async ({ dispatch }, id) => {
+  const deadline = Date.now() + mirrorTimeout();
+  while (!(await hasArrived(id))) {
+    if (Date.now() >= deadline) {
+      throw new Error("Game not arrived");
+    }
+    await new Promise((resolve) => setTimeout(resolve, MIRROR_RETRY));
+  }
+  return dispatch("OPEN_GAME", { id, isPrivate: false, force: true });
 };
 
 // Follow an online game's doc and its main line (the root branch)
@@ -1283,7 +1299,10 @@ export const APPLY_REMOTE = function (
       commit("game/SET_CONFIG", { ...config, ...remoteConfig }, { root: true });
       mirrored = true;
       if (hasJustEnded && getters.canRematch) {
-        offerRematch(dispatch, id);
+        if (!rematchNotices.has(this)) {
+          rematchNotices.set(this, new Map());
+        }
+        rematchNotices.get(this).set(id, offerRematch(dispatch, id));
       }
     }
 

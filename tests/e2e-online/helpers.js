@@ -198,6 +198,42 @@ async function connectDiscord(page, id) {
   await page.evaluate(async () => {
     await window.app.$store.dispatch("online/REFRESH_USER");
   });
+  // Auth resolves before it has stored the new token, and a page loaded before
+  // then would sign in with the old one, without the claim
+  await page.waitForFunction(hasStoredDiscordId, id);
+}
+
+/** Whether the token Auth has stored claims this Discord account */
+function hasStoredDiscordId(id) {
+  const result = (request) =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  return (async () => {
+    const database = await result(indexedDB.open("firebaseLocalStorageDb"));
+    try {
+      const records = await result(
+        database
+          .transaction("firebaseLocalStorage", "readonly")
+          .objectStore("firebaseLocalStorage")
+          .getAll()
+      );
+      return records.some(({ value }) => {
+        const token = value?.stsTokenManager?.accessToken;
+        if (!token) {
+          return false;
+        }
+        const payload = token.split(".")[1];
+        const claims = JSON.parse(
+          atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
+        );
+        return claims.discordId === id;
+      });
+    } finally {
+      database.close();
+    }
+  })();
 }
 
 /** Click a square of the board, whichever way it's drawn */

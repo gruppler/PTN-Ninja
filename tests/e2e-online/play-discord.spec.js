@@ -807,3 +807,90 @@ test("a game that had already ended when opened offers no notice", async ({
   await expect(rematchItem(page)).toBeVisible({ timeout: TIMEOUT });
   await expect(rematchNotice(page)).toHaveCount(0);
 });
+
+const clickRematchNotice = (page) =>
+  rematchNotice(page).locator(".q-btn", { hasText: "Rematch" }).click();
+
+test("the notice and the menu ask for one rematch between them", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await clickRematchNotice(page);
+  await openShareMenu(page);
+  await rematchItem(page).click();
+
+  await expectRequestCount(id, 1);
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toHaveLength(1);
+});
+
+test("asking for a rematch from the menu dismisses the notice", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await expect(rematchNotice(page)).toBeVisible();
+  await openShareMenu(page);
+  await rematchItem(page).click();
+  // Well before it would go by itself
+  await expect(rematchNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
+test("a rematch whose game never arrives says it has started", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await page.evaluate(() => (window.mirrorTimeout = 2000));
+  takbot(id, {
+    status: "done",
+    result: { gameId: takbotGameID(), channelId: "2" },
+  });
+  await clickRematchNotice(page);
+  await expect(notification(page)).toContainText(
+    "The game started, but it hasn't arrived yet. Open it from Discord.",
+    { timeout: TIMEOUT }
+  );
+});
+
+test("waiting for a new game doesn't stop another from opening", async ({
+  page,
+}) => {
+  await signInAccount(page);
+  const other = takbotGameID();
+  await seedTakbotGame(other, { plies: PLIES, tps: BLACK_TO_MOVE });
+  await page.evaluate(
+    ({ other, missing }) => {
+      // The other game takes a while to load
+      const doc = window.db.doc.bind(window.db);
+      window.db.doc = (path) => {
+        const ref = doc(path);
+        if (path === `gamesPublic/${other}`) {
+          const withConverter = ref.withConverter.bind(ref);
+          ref.withConverter = (converter) => {
+            const converted = withConverter(converter);
+            const get = converted.get.bind(converted);
+            converted.get = async () => {
+              await new Promise((resolve) => setTimeout(resolve, 2500));
+              return get();
+            };
+            return converted;
+          };
+        }
+        return ref;
+      };
+      window.app.$store
+        .dispatch("online/OPEN_DISCORD_GAME", missing)
+        .catch(() => {});
+    },
+    { other, missing: takbotGameID() }
+  );
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  expect(
+    await page.evaluate(() => window.app.$store.state.game.config.id)
+  ).toBe(other);
+});
