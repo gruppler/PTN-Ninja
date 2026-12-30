@@ -328,7 +328,7 @@
           <AnnotationControls
             v-if="isAnnotating"
             class="justify-around items-center"
-            style="width: 100%; max-width: 500px; margin: 0 auto"
+            style="width: 100%; max-width: 660px; margin: 0 auto"
           />
           <PieceSelector
             v-else-if="isEditingTPS"

@@ -4,11 +4,13 @@
     v-shortkey="isDialogOpen ? null : hotkeys"
     @shortkey="hotkey($event.srcKey)"
   >
+    <q-resize-observer :debounce="0" @resize="width = $event.width" />
+
     <q-btn
       class="annotation-mode-switch"
       @click="switchMode"
       :icon="isArrows ? 'arrows' : 'highlighter'"
-      :dense="$q.screen.lt.sm"
+      :dense="compact"
       stretch
       flat
     >
@@ -22,6 +24,7 @@
       v-model="pickerColor"
       :palette="pickerColors"
       icon="edit"
+      :dense="compact"
       stretch
     >
       <hint>{{ $t("Edit") }}</hint>
@@ -47,7 +50,7 @@
         @click="$store.dispatch('game/UNDO_ANNOTATION')"
         icon="undo"
         :disable="!canUndo"
-        :dense="$q.screen.lt.sm"
+        :dense="compact"
         stretch
         flat
       >
@@ -57,7 +60,7 @@
         @click="$store.dispatch('game/REDO_ANNOTATION')"
         icon="redo"
         :disable="!canRedo"
-        :dense="$q.screen.lt.sm"
+        :dense="compact"
         stretch
         flat
       >
@@ -70,7 +73,7 @@
       icon="save"
       :color="canSaveToNotes ? 'primary' : undefined"
       :disable="!canSaveToNotes"
-      :dense="$q.screen.lt.sm"
+      :dense="compact"
       stretch
       flat
     >
@@ -80,7 +83,7 @@
     <q-btn
       @click="clear"
       :icon="isEmpty ? 'close' : 'clear'"
-      :dense="$q.screen.lt.sm"
+      :dense="compact"
       stretch
       flat
     >
@@ -114,9 +117,21 @@ const COLOR_HOTKEYS = [
   "color6",
 ];
 
+// The room each control takes: a swatch, with a little space around it, and
+// the others at full size and compact
+const SWATCH_WIDTH = 48;
+const BUTTON_WIDTH = 56;
+const COMPACT_BUTTON_WIDTH = 32;
+
 export default {
   name: "AnnotationControls",
   components: { ColorPicker },
+  data() {
+    return {
+      // The toolbar's own width: an open drawer narrows it, not the window
+      width: this.$q.screen.width,
+    };
+  },
   computed: {
     mode() {
       return this.$store.getters["game/annotationMode"] || "highlight";
@@ -176,12 +191,26 @@ export default {
     pickerColors() {
       return pickerAnnotationColors(this.$store.state.ui.theme.colors);
     },
-    // As many as there's room for: all of them, or on a phone, three; the
-    // selected one always among them
+    // The controls beside the swatches
+    buttonCount() {
+      return this.$store.state.ui.disableUndo ? 4 : 6;
+    },
+    // Whether they give up their padding, before any swatch goes
+    compact() {
+      return (
+        this.width <
+        this.buttonCount * BUTTON_WIDTH + ANNOTATION_SWATCHES * SWATCH_WIDTH
+      );
+    },
+    // As many as there's room for, the selected one always among them
     shownSwatches() {
+      const room = this.width - this.buttonCount * COMPACT_BUTTON_WIDTH;
       return shownSwatches(
         this.selected,
-        this.$q.screen.gt.xs ? ANNOTATION_SWATCHES : 3
+        Math.max(
+          1,
+          Math.min(ANNOTATION_SWATCHES, Math.floor(room / SWATCH_WIDTH))
+        )
       );
     },
     // The selected color's swatch is ringed in the toolbar's text color
@@ -210,6 +239,10 @@ export default {
     isDialogOpen() {
       return isModalRoute(this.$route);
     },
+  },
+  mounted() {
+    // (measured before it's first drawn)
+    this.width = this.$el.clientWidth || this.width;
   },
   methods: {
     // The switch turns the other mode on
