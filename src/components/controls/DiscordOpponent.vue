@@ -74,10 +74,14 @@ export default {
     };
   },
   computed: {
-    // Everyone but the user
+    // Everyone, the user first: takBot lets a player play against themselves
     opponents() {
       const { user } = this.$store.state.online;
-      return this.profiles.filter(({ id }) => id !== (user && user.discordId));
+      const isMe = ({ id }) => id === (user && user.discordId);
+      return [
+        ...this.profiles.filter(isMe),
+        ...this.profiles.filter((profile) => !isMe(profile)),
+      ];
     },
     options() {
       const search = this.search.trim().toLowerCase();

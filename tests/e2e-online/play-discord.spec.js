@@ -1041,13 +1041,15 @@ for (const [who, signInAs] of [
   });
 }
 
-test("opponents are filtered by name as it's typed, without myself", async ({
+test("opponents are filtered by name as it's typed, myself first", async ({
   page,
 }) => {
   const { me, them, name } = await openForm(page);
   await opponentInput(page).click();
   await expect(option(page, name)).toBeVisible();
-  await expect(option(page, `Me ${me}`)).toHaveCount(0);
+  await expect(page.locator(".q-menu .q-item").first()).toContainText(
+    `Me ${me}`
+  );
   // Its avatar, loaded from Discord
   const img = option(page, name).locator("img");
   await expect(img).toHaveAttribute("src", avatarURL(them));
@@ -1059,6 +1061,8 @@ test("opponents are filtered by name as it's typed, without myself", async ({
   await opponentInput(page).fill(`RIVAL ${them}`);
   await expect(page.locator(".q-menu .q-item")).toHaveText([name]);
   await opponentInput(page).fill(`Me ${me}`);
+  await expect(page.locator(".q-menu .q-item")).toHaveText([`Me ${me}`]);
+  await opponentInput(page).fill("nobody at all");
   await expect(page.locator(".q-menu .q-item")).toHaveText(["No results"]);
 });
 
