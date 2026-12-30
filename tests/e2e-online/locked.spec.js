@@ -7,9 +7,10 @@
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
+  clickSquare,
+  connectDiscord,
   createAccount,
   seedTakbotGame,
-  setDiscord,
   setTakbotPlies,
   signIn,
   signInAsGuest,
@@ -145,17 +146,6 @@ const checksTak = async (page) => {
       return String(error && error.message);
     }
   });
-};
-
-/** Click a square of the board, whichever way it's drawn */
-const clickSquare = async (page, coord) => {
-  // Once a panel that's opening has finished resizing the board
-  await page.waitForTimeout(500);
-  await page.mouse.move(5, 300);
-  const square = page.locator(
-    `.board-container .square[data-coord="${coord}"]`
-  );
-  await square.click({ force: true, timeout: 5000 });
 };
 
 /** Open the Share menu and one of its submenus; return its items */
@@ -857,15 +847,6 @@ const signInButton = (page) =>
   page.locator("#right-drawer").getByRole("button", {
     name: "Sign in with Discord",
   });
-
-/** Link a Discord account to the signed-in page's account */
-async function connectDiscord(page, id) {
-  const uid = await page.evaluate(
-    () => window.app.$store.state.online.user.uid
-  );
-  await setDiscord(uid, { id, name: `Discord ${id}` });
-  await dispatch(page, "online/REFRESH_USER");
-}
 
 const signInAccount = async (page) =>
   signIn(page, await createAccount(uniqueName("Viewer")));

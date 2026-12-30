@@ -745,7 +745,7 @@ test("bad requests never reach Discord", async () => {
     await refuses(
       () => discordAuthHandler(data, guest("g1"), never),
       "invalid-argument",
-      "Invalid request"
+      "Invalid sign-in request"
     );
   }
   await refuses(

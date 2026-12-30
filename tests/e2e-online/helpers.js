@@ -189,6 +189,27 @@ async function setDiscord(uid, { id, name }) {
   });
 }
 
+/** Link a Discord account to the signed-in page's account */
+async function connectDiscord(page, id) {
+  const uid = await page.evaluate(
+    () => window.app.$store.state.online.user.uid
+  );
+  await setDiscord(uid, { id, name: `Discord ${id}` });
+  await page.evaluate(async () => {
+    await window.app.$store.dispatch("online/REFRESH_USER");
+  });
+}
+
+/** Click a square of the board, whichever way it's drawn */
+async function clickSquare(page, coord) {
+  // Once a panel that's opening has finished resizing the board
+  await page.waitForTimeout(500);
+  await page.mouse.move(5, 300);
+  await page
+    .locator(`.board-container .square[data-coord="${coord}"]`)
+    .click({ force: true, timeout: 5000 });
+}
+
 /** A custom token for `uid`, unsigned, which the Auth emulator accepts */
 function customToken(uid) {
   const encode = (data) =>
@@ -303,7 +324,120 @@ async function seedTakbotGame(
 const setTakbotPlies = (id, plies, options = {}) =>
   seedTakbotGame(id, { ...takbotGames[id], plies, ...options });
 
+const fromValue = (value) => {
+  if ("mapValue" in value) {
+    return fromFields(value.mapValue.fields);
+  }
+  if ("arrayValue" in value) {
+    return (value.arrayValue.values || []).map(fromValue);
+  }
+  if ("integerValue" in value) {
+    return Number(value.integerValue);
+  }
+  return "nullValue" in value ? null : Object.values(value)[0];
+};
+
+const fromFields = (fields = {}) =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [key, fromValue(value)])
+  );
+
+/** The requests to takBot still waiting to be taken up, each with its id */
+async function pendingRequests() {
+  const results = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents:runQuery`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: "requests" }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "status" },
+              op: "EQUAL",
+              value: { stringValue: "pending" },
+            },
+          },
+        },
+      }),
+    }
+  );
+  if (!results.ok) {
+    throw new Error(`requests query failed: ${await results.text()}`);
+  }
+  return (await results.json())
+    .filter(({ document }) => document)
+    .map(({ document }) => ({
+      id: document.name.split("/").pop(),
+      ...fromFields(document.fields),
+    }));
+}
+
+/** Change a request's fields as takBot does, if it's still there */
+async function updateRequest(id, data) {
+  const mask = Object.keys(data)
+    .map((key) => `updateMask.fieldPaths=${key}`)
+    .join("&");
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/requests/${id}?${mask}&currentDocument.exists=true`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+      body: JSON.stringify({ fields: toFields(data) }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`request ${id} write failed: ${await response.text()}`);
+  }
+}
+
+/**
+ * Stand in for takBot: take up each pending request the handler answers, run
+ * the answer's `apply`, then write its `status`, `reason` and `result`. A
+ * request the handler returns nothing for is left pending, and one answered
+ * "handling" is never finished. Returns a function that stops it.
+ */
+function answerRequests(handler) {
+  let isStopped = false;
+  const seen = new Set();
+  const run = async () => {
+    while (!isStopped) {
+      for (const request of await pendingRequests()) {
+        if (isStopped || seen.has(request.id)) {
+          continue;
+        }
+        seen.add(request.id);
+        const answer = await handler(request);
+        if (!answer) {
+          continue;
+        }
+        const { apply, ...fields } = answer;
+        await updateRequest(request.id, { status: "handling" });
+        if (apply) {
+          await apply();
+        }
+        await updateRequest(request.id, fields);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  };
+  run().catch((error) => console.error(error));
+  return () => {
+    isStopped = true;
+  };
+}
+
 module.exports = {
+  answerRequests,
+  clickSquare,
+  connectDiscord,
   createAccount,
   customToken,
   deleteTakbotGame,
@@ -313,6 +447,7 @@ module.exports = {
   takbotGameID,
   takbotPlayers,
   openApp,
+  pendingRequests,
   signIn,
   signInAsGuest,
   signInWithToken,

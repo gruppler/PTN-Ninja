@@ -13,10 +13,12 @@ import {
 } from "../../utilities";
 export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 
-// The Firestore collection of public games. Staging reads its own copy of the
-// games mirrored from takBot, under a prefix set in the environment or .env.
-// Only the path changes: the Vuex state keys are the same.
+// The Firestore collections of public games and of requests to takBot. Staging
+// reads its own copy of the games mirrored from takBot, under a prefix set in
+// the environment or .env. Only the paths change: the Vuex state keys are the
+// same.
 const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
+const REQUESTS = `${process.env.GAMES_PREFIX || ""}requests`;
 if (process.env.GAMES_PREFIX) {
   console.info(`Public online games: ${GAMES_PUBLIC}`);
 }
@@ -427,6 +429,84 @@ export const CREATE_GAME = async function (
   return { id, isPrivate };
 };
 
+// TAKBOT REQUESTS
+
+const TAKBOT_UNAVAILABLE = "takBot unavailable";
+
+// How long takBot has to take a request up. In development it can be set on the
+// window, for tests.
+const takbotTimeout = () =>
+  process.env.DEV && window.takbotTimeout !== undefined
+    ? window.takbotTimeout
+    : 15000;
+
+// Ask takBot to act for the user's Discord account, and resolve with the result
+// of what it did. It rejects with the reason takBot or the rules refuse it for,
+// or with "takBot unavailable": a request still waiting after `timeout` is
+// withdrawn, and one that takBot has taken up is given that long to be answered.
+export const REQUEST = async (
+  { state },
+  { type, gameId = null, payload = {}, timeout = takbotTimeout() }
+) => {
+  const request = db.collection(REQUESTS).doc();
+  let status = "pending";
+  let unsubscribe = null;
+  let timer = null;
+  let isOver = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      const giveUp = () => reject(new Error(TAKBOT_UNAVAILABLE));
+      const follow = (snapshot) => {
+        const data = snapshot.data();
+        // Withdrawn here, or gone: the timer ends the wait
+        if (!data) {
+          return;
+        }
+        status = data.status;
+        if (status === "done") {
+          resolve(data.result);
+        } else if (status === "rejected") {
+          reject(new Error(data.reason || "unknown"));
+        }
+      };
+      timer = setTimeout(() => {
+        if (status !== "pending") {
+          giveUp();
+          return;
+        }
+        // Withdrawing is refused if takBot has only just taken it up, which
+        // leaves its answer to wait for
+        timer = setTimeout(giveUp, timeout);
+        request.delete().then(giveUp, () => {});
+      }, timeout);
+      request
+        .set({
+          type,
+          uid: auth.currentUser.uid,
+          discordId: state.user?.discordId || null,
+          gameId,
+          payload,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          status,
+        })
+        .then(() => {
+          // Only once it's there: the rules refuse to read a missing one
+          if (!isOver) {
+            unsubscribe = request.onSnapshot(follow, (error) =>
+              console.warn("Stopped following a request:", error.code)
+            );
+          }
+        }, reject);
+    });
+  } finally {
+    isOver = true;
+    clearTimeout(timer);
+    if (unsubscribe) {
+      unsubscribe();
+    }
+  }
+};
+
 // Server refusals that sending again won't change; anything else (an outage,
 // a timeout, a network error, a lapsed sign-in) is worth retrying
 const REFUSALS = [
@@ -444,14 +524,13 @@ const isRefusal = (error) =>
   );
 
 // Send my next move: the first ply past the server's main line on the
-// current line. It's "sending" until the server's main line reaches it. If
-// the server refuses it, it's removed; if it can't be sent, it's "failed",
-// to be retried.
+// current line. In a mirrored game takBot is asked to make it (REQUEST). It's
+// "sending" until the server's main line reaches it. If the server or takBot
+// refuses it, it's removed; if it can't be sent, it's "failed", to be retried.
 export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
   const ply = getters.unsentPly;
   const current = state.currentGame;
-  // A move in a mirrored game isn't one for the server: it waits here
-  if (!ply || !current || getters.isMirrored) {
+  if (!ply || !current) {
     return;
   }
   const plyIndex = getters.syncedPlyCount;
@@ -459,14 +538,23 @@ export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
     return;
   }
   const sent = { plyIndex, plyID: ply.id, text: ply.text };
+  const isMirrored = getters.isMirrored;
   commit("SET_SEND_STATUS", { ...sent, status: "sending" });
   try {
-    await call("insertPly", {
-      id: current.id,
-      isPrivate: current.isPrivate,
-      ply: ply.text,
-      plyIndex,
-    });
+    if (isMirrored) {
+      await dispatch("REQUEST", {
+        type: "move",
+        gameId: current.id,
+        payload: { ply: ply.text, plyIndex },
+      });
+    } else {
+      await call("insertPly", {
+        id: current.id,
+        isPrivate: current.isPrivate,
+        ply: ply.text,
+        plyIndex,
+      });
+    }
   } catch (error) {
     const isSameGame = state.currentGame && state.currentGame.id === current.id;
     // The server's main line moved past this move (e.g. "Out of sync" after
@@ -482,7 +570,7 @@ export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
     const isSameMove = Boolean(
       unsentPly && unsentPly.id === sent.plyID && unsentPly.text === sent.text
     );
-    if (isRefusal(error)) {
+    if (isMirrored ? error.message !== TAKBOT_UNAVAILABLE : isRefusal(error)) {
       commit("SET_SEND_STATUS", { plyIndex });
       if (isSameMove) {
         dispatch("game/DELETE_PLY", sent.plyID, { root: true });

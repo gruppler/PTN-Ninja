@@ -5,9 +5,10 @@
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
+  clickSquare,
+  connectDiscord,
   createAccount,
   seedTakbotGame,
-  setDiscord,
   setTakbotPlies,
   signIn,
   signInAsGuest,
@@ -127,15 +128,6 @@ const selectFilter = (page, label) =>
   page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 
 const discordID = () => `${Date.now()}${counter++}`;
-
-/** Link a Discord account to the signed-in page's account */
-async function connectDiscord(page, id) {
-  const uid = await page.evaluate(
-    () => window.app.$store.state.online.user.uid
-  );
-  await setDiscord(uid, { id, name: `Discord ${id}` });
-  await page.evaluate(() => window.app.$store.dispatch("online/REFRESH_USER"));
-}
 
 const signInElsewhere = async (page) => {
   await signInRegistered(page);
@@ -304,14 +296,6 @@ const localPlies = (page) =>
 const expectLocalPlies = (page, plies) =>
   expect.poll(() => localPlies(page), { timeout: TIMEOUT }).toEqual(plies);
 
-async function clickSquare(page, coord) {
-  await page.waitForTimeout(500);
-  await page.mouse.move(5, 300);
-  await page
-    .locator(`.board-container .square[data-coord="${coord}"]`)
-    .click({ force: true, timeout: 5000 });
-}
-
 /**
  * Seed a game in which the viewer's Discord account holds `seats`, and open it
  * as that account
@@ -334,7 +318,12 @@ async function openAsPlayer(page, { seats = [2], ...game } = {}) {
   });
   await openLink(page, id);
   await expectLocalPlies(page, game.plies || PLIES);
-  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await page.evaluate(() => {
+    const { dispatch } = window.app.$store;
+    // What's placed stays on the board (play-discord.spec sends it)
+    dispatch("ui/SET_UI", ["onlineSendMode", "submit"]);
+    return dispatch("game/LAST");
+  });
   return id;
 }
 
@@ -379,7 +368,7 @@ test("in a game without a scratchboard, a player makes one move on their turn an
   await expectLocalPlies(page, [...PLIES, "d4"]);
   await clickSquare(page, "d4");
   await expectLocalPlies(page, [...PLIES, "Sd4"]);
-  // It waits here: nothing sends it
+  // It waits here: nothing sends it by itself
   await page.waitForTimeout(1000);
   await expectLocalPlies(page, [...PLIES, "Sd4"]);
   expect(calls).toEqual([]);

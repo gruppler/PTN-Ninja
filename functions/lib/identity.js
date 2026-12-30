@@ -270,7 +270,7 @@ const discordAuthHandler = async (data, context, deps) => {
   const callerUid = requireUid(context);
   const { code, redirectUri } = data || {};
   if (!code || typeof code !== "string" || !isAllowedRedirect(redirectUri)) {
-    fail("invalid-argument", "Invalid request");
+    fail("invalid-argument", "Invalid sign-in request");
   }
 
   let person;
