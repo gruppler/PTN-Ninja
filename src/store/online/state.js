@@ -28,6 +28,8 @@ export default function () {
     // Send status of the current game's moves, by main-line ply index:
     // "sending" | "failed"
     sendStatus: {},
+    // Discord avatar URLs by Discord id, null for an account without one
+    avatars: {},
     user: null,
   };
 }

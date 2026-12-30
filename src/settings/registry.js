@@ -909,6 +909,7 @@ export const UNLISTED = {
   "ui:disableStoneCycling": "never",
   "ui:disableText": "never",
   "ui:disableUndo": "never",
+  "ui:discordConfig": "always",
   "ui:echoHostCommands": "never",
   "ui:editFontSize": "never",
   "ui:editHeader": "never",

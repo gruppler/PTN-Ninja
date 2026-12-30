@@ -64,135 +64,147 @@
             <q-card-section class="q-pa-none">
               <q-btn-toggle
                 class="highlight q-mx-md q-mt-md"
-                v-model="isOnline"
-                :options="modes"
+                v-model="type"
+                :options="types"
                 :ripple="false"
                 spread
                 dense
               />
 
-              <!-- Online: privacy, names, and seat -->
-              <q-list v-if="isOnline" class="q-mt-sm">
-                <q-item tag="label" :active="config.isPrivate" v-ripple>
-                  <q-item-section class="fg-inherit" side>
-                    <q-icon name="online_private" />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>{{ $t("Private Game") }}</q-item-label>
-                    <q-item-label class="text-primary" caption>
-                      {{
-                        $t(
-                          "hint." +
-                            (config.isPrivate ? "privateGame" : "publicGame")
-                        )
-                      }}
-                    </q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <q-toggle v-model="config.isPrivate" />
-                  </q-item-section>
-                </q-item>
-
-                <q-item>
-                  <q-item-section>
-                    <PlayerName
-                      v-model="config.playerName"
-                      :player="config.playerSeat"
-                      :is-private="config.isPrivate"
-                      @validate="isPlayerValid = $event"
-                    />
-                  </q-item-section>
-                </q-item>
-
-                <q-item>
-                  <q-item-section>
-                    <OpponentName
-                      v-model="opponentName"
-                      :player="opponent"
-                      :is-private="config.isPrivate"
-                      @validate="isOpponentValid = $event"
-                      :error="!isOpponentValid"
-                      :error-message="$t('error[\'Invalid opponent name\']')"
-                    />
-                  </q-item-section>
-                </q-item>
-
-                <q-item>
-                  <q-item-section>
-                    <q-btn-toggle
-                      class="highlight"
-                      v-model="config.playerSeat"
-                      :options="players"
-                      :ripple="false"
-                      spread
-                      dense
-                      stack
-                    />
-                  </q-item-section>
-                </q-item>
-              </q-list>
-
               <GameInfo
-                ref="gameInfo"
+                v-show="type === 'local'"
+                ref="localInfo"
                 class="q-pa-md"
-                :values="isOnline ? onlineValues : tags"
+                :values="tags"
                 :show-all="showAll"
-                :hide-missing="isOnline"
-                :tps-edit="!isOnline"
-                @validate="isGameInfoValid = $event"
-                @submit="
-                  isOnline ? createOnlineGame($event) : createGame($event)
-                "
+                @submit="createGame($event)"
+                tps-edit
                 tps-current-btn
               />
 
-              <!-- Online: game assists -->
-              <q-expansion-item v-if="isOnline" expand-separator>
-                <template v-slot:header>
-                  <q-item-section avatar>
-                    <q-icon name="ui" />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>{{ $t("UI Options") }}</q-item-label>
-                  </q-item-section>
-                  <q-item-section v-if="uiOptionsEnabled.length" side>
-                    <div class="row justify-end q-gutter-xs fg-inherit">
-                      <q-icon
-                        v-for="o in uiOptionsEnabled"
-                        :key="o.key"
-                        :name="o.icon"
-                        color="primary"
-                        size="sm"
-                      >
-                        <hint>{{ $t(o.label) }}</hint>
-                      </q-icon>
-                    </div>
-                  </q-item-section>
-                </template>
-                <q-item
-                  v-for="option in uiOptions"
-                  :key="option.key"
-                  :class="{ 'text-primary': config[option.key] }"
-                  tag="label"
-                  v-ripple
-                >
-                  <q-item-section class="fg-inherit" side>
-                    <q-icon :name="option.icon" />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>{{ $t(option.label) }}</q-item-label>
-                    <q-item-label
-                      v-if="option.hint"
-                      class="fg-inherit"
-                      caption
-                      >{{ $t(option.hint) }}</q-item-label
+              <!-- Discord: its own inputs, kept once shown -->
+              <div
+                v-if="discordShown"
+                v-show="type === 'discord'"
+                class="discord-game"
+              >
+                <!-- Signed in to Discord: choose who, and how -->
+                <template v-if="isConnected">
+                  <q-list class="q-mt-sm">
+                    <q-item>
+                      <q-item-section>
+                        <DiscordOpponent v-model="opponentId" />
+                      </q-item-section>
+                    </q-item>
+
+                    <q-item>
+                      <q-item-section>
+                        <q-btn-toggle
+                          class="highlight"
+                          v-model="config.color"
+                          :options="colors"
+                          :ripple="false"
+                          spread
+                          dense
+                          stack
+                        />
+                      </q-item-section>
+                    </q-item>
+                  </q-list>
+
+                  <GameInfo
+                    ref="discordInfo"
+                    class="q-pa-md"
+                    :values="discordValues"
+                    :show-all="showAll"
+                    :komi-min="-4.5"
+                    :komi-max="4.5"
+                    @validate="isDiscordInfoValid = $event"
+                    @submit="startDiscordGame($event)"
+                    hide-missing
+                    keep-entries
+                    tps-current-btn
+                  />
+
+                  <div class="q-px-md q-pb-md">
+                    <q-select
+                      v-model="config.inactiveInterval"
+                      :options="reminders"
+                      :label="$t('Reminder')"
+                      behavior="menu"
+                      transition-show="none"
+                      transition-hide="none"
+                      map-options
+                      emit-value
+                      filled
                     >
-                  </q-item-section>
-                  <q-item-section side>
-                    <q-toggle v-model="config[option.key]" />
-                  </q-item-section>
-                </q-item>
-              </q-expansion-item>
+                      <template v-slot:prepend>
+                        <q-icon name="time" />
+                      </template>
+                    </q-select>
+                  </div>
+
+                  <!-- Game assists -->
+                  <q-expansion-item expand-separator>
+                    <template v-slot:header>
+                      <q-item-section avatar>
+                        <q-icon name="ui" />
+                      </q-item-section>
+                      <q-item-section>
+                        <q-item-label>{{ $t("UI Options") }}</q-item-label>
+                      </q-item-section>
+                      <q-item-section v-if="uiOptionsEnabled.length" side>
+                        <div class="row justify-end q-gutter-xs fg-inherit">
+                          <q-icon
+                            v-for="o in uiOptionsEnabled"
+                            :key="o.key"
+                            :name="o.icon"
+                            color="primary"
+                            size="sm"
+                          >
+                            <hint>{{ $t(o.label) }}</hint>
+                          </q-icon>
+                        </div>
+                      </q-item-section>
+                    </template>
+                    <q-item
+                      v-for="option in uiOptions"
+                      :key="option.key"
+                      :class="{ 'text-primary': config[option.key] }"
+                      tag="label"
+                      v-ripple
+                    >
+                      <q-item-section class="fg-inherit" side>
+                        <q-icon :name="option.icon" />
+                      </q-item-section>
+                      <q-item-section>
+                        <q-item-label>{{ $t(option.label) }}</q-item-label>
+                        <q-item-label
+                          v-if="option.hint"
+                          class="fg-inherit"
+                          caption
+                          >{{ $t(option.hint) }}</q-item-label
+                        >
+                      </q-item-section>
+                      <q-item-section side>
+                        <q-toggle v-model="config[option.key]" />
+                      </q-item-section>
+                    </q-item>
+                  </q-expansion-item>
+                </template>
+
+                <!-- Otherwise, sign in first -->
+                <div v-else class="column q-gutter-y-md q-pa-md">
+                  <div>{{ $t("hint.discordGameSignIn") }}</div>
+                  <q-btn
+                    @click="signInWithDiscord"
+                    :label="$t('Sign in with Discord')"
+                    icon="discord"
+                    color="primary"
+                    class="text-textDark"
+                  />
+                </div>
+              </div>
             </q-card-section>
             <q-inner-loading :showing="loading" />
           </q-tab-panel>
@@ -207,11 +219,11 @@
         <div class="col-grow" />
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
         <q-btn
-          :label="isNewOnline ? $t('Create') : $t('OK')"
+          :label="isNewDiscord ? $t('Create') : $t('OK')"
           @click="ok"
-          :disable="tab === 'load'"
+          :disable="tab === 'load' || (isNewDiscord && !opponentId)"
           :loading="loading"
-          :flat="!isNewOnline || !isOnlineValid"
+          :flat="!isNewDiscord || !canStart"
           color="primary"
         />
       </q-card-actions>
@@ -242,8 +254,7 @@
 
 <script>
 import GameInfo from "../components/controls/GameInfo";
-import PlayerName from "../components/controls/PlayerName";
-import OpponentName from "../components/controls/OpponentName";
+import DiscordOpponent from "../components/controls/DiscordOpponent";
 import EditPTN from "../dialogs/EditPTN.vue";
 import PlayTakGame from "../dialogs/PlayTakGame.vue";
 import PlayTakGameID from "../dialogs/PlayTakGameID.vue";
@@ -253,31 +264,31 @@ import MoreToggle from "../components/controls/MoreToggle.vue";
 import Game from "../Game";
 import account from "../mixins/account";
 import { uiOptions } from "./GameInfo";
-import { cloneDeep, omit, pick } from "lodash";
+import { cloneDeep, pick } from "lodash";
 
-// The tags an online game can be created with
-const ONLINE_TAGS = {
-  size: "",
-  tps: "",
-  komi: "",
-  opening: "",
-  flats: "",
-  caps: "",
-  flats1: "",
-  caps1: "",
-  flats2: "",
-  caps2: "",
-  round: "",
-  event: "",
+// The setup tags a Discord game can be started with, and which are numbers
+const DISCORD_TAGS = {
+  size: true,
+  tps: false,
+  komi: true,
+  opening: false,
+  flats: true,
+  caps: true,
+  flats1: true,
+  caps1: true,
+  flats2: true,
+  caps2: true,
 };
+// takBot's komi range
+const DISCORD_KOMI_MAX = 4.5;
+const DAY = 864e5;
 
 export default {
   name: "AddGame",
   mixins: [account],
   components: {
     GameInfo,
-    PlayerName,
-    OpponentName,
+    DiscordOpponent,
     EditPTN,
     PlayTakGame,
     PlayTakGameID,
@@ -285,22 +296,20 @@ export default {
     MoreToggle,
   },
   data() {
-    const user = this.$store.state.online.user;
-    const config = cloneDeep(this.$store.state.ui.onlineConfig);
-    if (!user || user.isAnonymous) {
-      config.isPrivate = true;
-    }
-    if (!config.playerName) {
-      config.playerName = this.$store.state.ui.playerName || "";
-    }
+    const { size, komi } = this.$store.state.ui;
+    const discordValues = {
+      ...Object.fromEntries(Object.keys(DISCORD_TAGS).map((key) => [key, ""])),
+      size: String(size),
+      komi: Math.abs(komi) <= DISCORD_KOMI_MAX ? Number(komi) : 0,
+    };
 
     return {
-      config,
+      config: cloneDeep(this.$store.state.ui.discordConfig),
       uiOptions,
-      opponentName: "",
-      isPlayerValid: false,
-      isOpponentValid: false,
-      isGameInfoValid: false,
+      opponentId: null,
+      discordValues,
+      discordShown: this.$route.params.type === "discord",
+      isDiscordInfoValid: false,
       loading: false,
       tags: {
         player1: this.$store.state.ui.player1,
@@ -322,53 +331,58 @@ export default {
         this.$router.replace({ params: { tab } });
       },
     },
-    isOnline: {
+    // Which kind of new game: "local" or "discord"
+    type: {
       get() {
-        return this.$route.params.type === "online";
+        return this.$route.params.type === "discord" ? "discord" : "local";
       },
-      set(isOnline) {
+      set(type) {
         this.$router.replace({
-          params: { tab: "new", type: isOnline ? "online" : undefined },
+          params: {
+            tab: "new",
+            type: type === "local" ? undefined : type,
+          },
         });
       },
     },
-    isNewOnline() {
-      return this.tab === "new" && this.isOnline;
-    },
-    modes() {
+    types() {
       return [
-        { label: this.$t("Local"), value: false },
-        { label: this.$t("Online"), value: true },
+        { label: this.$t("Local"), value: "local" },
+        { label: this.$t("Discord"), value: "discord" },
       ];
     },
-    onlineValues() {
-      return { ...ONLINE_TAGS, size: this.tags.size, komi: this.tags.komi };
+    isNewDiscord() {
+      return this.tab === "new" && this.type === "discord";
     },
     user() {
       return this.$store.state.online.user;
     },
-    isLoggedIn() {
-      return this.user && !this.user.isAnonymous;
+    isConnected() {
+      return Boolean(this.user && this.user.discordId);
     },
-    players() {
+    colors() {
       return [
-        { label: this.$t("Player1"), icon: this.playerIcon(1), value: 1 },
-        { label: this.$t("Player2"), icon: this.playerIcon(2), value: 2 },
+        { label: this.$t("Player1"), icon: this.playerIcon(1), value: "white" },
+        { label: this.$t("Player2"), icon: this.playerIcon(2), value: "black" },
         { label: this.$t("Random"), icon: "random", value: "random" },
       ];
     },
-    opponent() {
-      return this.config.playerSeat === "random"
-        ? this.config.playerSeat
-        : this.config.playerSeat === 1
-        ? 2
-        : 1;
+    reminders() {
+      return [
+        ...[1, 2, 3, 7].map((n) => ({
+          label: this.$tc("x days", n),
+          value: n * DAY,
+        })),
+        { label: this.$t("Never"), value: -1 },
+      ];
     },
     uiOptionsEnabled() {
       return this.uiOptions.filter((option) => this.config[option.key]);
     },
-    isOnlineValid() {
-      return this.isPlayerValid && this.isOpponentValid && this.isGameInfoValid;
+    canStart() {
+      return Boolean(
+        this.isConnected && this.opponentId && this.isDiscordInfoValid
+      );
     },
     showPTN: {
       get() {
@@ -517,50 +531,74 @@ export default {
         }
       });
     },
-    async createOnlineGame({ tags }) {
-      if (!this.isOnlineValid || this.loading || this.sendToChooseName()) {
+    async startDiscordGame({ tags }) {
+      if (!this.canStart || this.loading) {
         return;
       }
-      tags = pick(tags, Object.keys(ONLINE_TAGS));
+      const payload = { opponentId: this.opponentId, ...this.config };
+      Object.entries(DISCORD_TAGS).forEach(([key, isNumber]) => {
+        const value = String(tags[key] ?? "").trim();
+        if (value) {
+          payload[key] = isNumber ? Number(value) : value;
+        }
+      });
       this.size = tags.size;
       this.komi = tags.komi;
 
       try {
         this.loading = true;
-        await this.$store.dispatch("online/CREATE_GAME", {
-          config: { ...this.config, opponentName: this.opponentName },
-          tags: omit(tags, ["tps"]),
-          tps: tags.tps,
-        });
-        if (!this.isLoggedIn && this.config.playerName) {
-          // Remember a guest's name
-          this.$store.dispatch("ui/SET_UI", [
-            "playerName",
-            this.config.playerName.trim(),
-          ]);
+        await this.$store.dispatch(
+          "online/START_DISCORD_GAME",
+          pick(payload, [
+            "opponentId",
+            "color",
+            "inactiveInterval",
+            "scratchboard",
+            "showRoads",
+            "flatCounts",
+            "stackCounts",
+            ...Object.keys(DISCORD_TAGS),
+          ])
+        );
+        if (!this._isDestroyed) {
+          this.close();
         }
-        this.close();
       } catch (error) {
         this.notifyError(error);
       } finally {
         this.loading = false;
       }
     },
+    signInWithDiscord() {
+      this.confirmLeavingGames(() =>
+        this.$store
+          .dispatch("online/DISCORD_START", {
+            returnTo: "/add/new/discord",
+          })
+          .catch(this.notifyError)
+      );
+    },
     ok() {
       if (this.tab === "new") {
-        this.$refs.gameInfo.submit();
+        const info =
+          this.type === "discord"
+            ? this.$refs.discordInfo
+            : this.$refs.localInfo;
+        if (info) {
+          info.submit();
+        }
       }
     },
   },
   watch: {
-    isLoggedIn(isLoggedIn) {
-      if (isLoggedIn) {
-        this.config.isPrivate = false;
+    type(type) {
+      if (type === "discord") {
+        this.discordShown = true;
       }
     },
     config: {
       handler(config) {
-        this.$store.dispatch("ui/SET_UI", ["onlineConfig", cloneDeep(config)]);
+        this.$store.dispatch("ui/SET_UI", ["discordConfig", cloneDeep(config)]);
       },
       deep: true,
     },

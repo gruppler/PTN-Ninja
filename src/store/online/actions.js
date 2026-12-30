@@ -21,6 +21,7 @@ export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 // same.
 const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
 const REQUESTS = `${process.env.GAMES_PREFIX || ""}requests`;
+const PROFILES = `${process.env.GAMES_PREFIX || ""}profiles`;
 if (process.env.GAMES_PREFIX) {
   console.info(`Public online games: ${GAMES_PUBLIC}`);
 }
@@ -357,6 +358,74 @@ export const RECOVER_EMAIL = async ({ commit }, oobCode) => {
 
 export const SET_PASSWORD = (context, { oobCode, password }) => {
   return auth.confirmPasswordReset(oobCode, password);
+};
+
+// DISCORD PROFILES
+
+// The most profiles to choose an opponent from
+const MAX_PROFILES = 500;
+
+// The profile reads under way, per store instance, by Discord id
+const avatarReads = new WeakMap();
+
+// Read a Discord account's avatar into the store, once: whoever shows it asks
+export const LOAD_AVATAR = function ({ commit, dispatch, state }, discordId) {
+  if (!discordId || state.avatars[discordId] !== undefined) {
+    return Promise.resolve();
+  }
+  if (!avatarReads.has(this)) {
+    avatarReads.set(this, new Map());
+  }
+  const reads = avatarReads.get(this);
+  if (!reads.has(discordId)) {
+    const read = async () => {
+      try {
+        // Profiles can only be read once signed in
+        await dispatch("INIT");
+        const profile = await db.collection(PROFILES).doc(discordId).get();
+        commit("SET_AVATARS", {
+          [discordId]: (profile.exists && profile.data().avatar) || null,
+        });
+      } catch (error) {
+        console.warn("Couldn't read a Discord profile:", error.code);
+      } finally {
+        reads.delete(discordId);
+      }
+    };
+    reads.set(discordId, read());
+  }
+  return reads.get(discordId);
+};
+
+// The Discord accounts that can be challenged, the latest seen first
+export const LOAD_PROFILES = async ({ commit, dispatch }) => {
+  await dispatch("INIT");
+  const snapshot = await db
+    .collection(PROFILES)
+    .orderBy("updatedAt", "desc")
+    .limit(MAX_PROFILES)
+    .get();
+  const profiles = snapshot.docs.map((doc) => {
+    const { name, avatar } = doc.data();
+    return { id: doc.id, name: name || doc.id, avatar: avatar || null };
+  });
+  commit(
+    "SET_AVATARS",
+    Object.fromEntries(profiles.map(({ id, avatar }) => [id, avatar]))
+  );
+  return profiles;
+};
+
+// Have takBot start a game against another Discord member, and open it
+export const START_DISCORD_GAME = async ({ dispatch }, payload) => {
+  const result = await dispatch("REQUEST", {
+    type: "newGame",
+    gameId: null,
+    payload,
+    // It makes a thread and posts a board first
+    timeout: 30000,
+  });
+  return dispatch("OPEN_DISCORD_GAME", result.gameId);
 };
 
 // GAMES

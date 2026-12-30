@@ -146,6 +146,15 @@ async function setDocument(path, data) {
   }
 }
 
+/** A Discord account's public profile, as takBot and sign-in write it */
+const seedProfile = (id, { name, avatar = null, connected = true }) =>
+  setDocument(`profiles/${id}`, {
+    name,
+    avatar,
+    connected,
+    updatedAt: new Date(),
+  });
+
 /** Delete a seeded takBot game: its root branch and its document */
 async function deleteTakbotGame(id) {
   for (const path of [`gamesPublic/${id}/branches/root`, `gamesPublic/${id}`]) {
@@ -484,6 +493,7 @@ module.exports = {
   createAccount,
   customToken,
   deleteTakbotGame,
+  seedProfile,
   seedTakbotGame,
   setDiscord,
   setTakbotPlies,

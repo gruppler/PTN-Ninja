@@ -1,12 +1,20 @@
 <template>
-  <q-avatar
-    v-if="value"
-    class="player-avatar rounded-borders"
-    v-html="icon"
-    v-bind="$attrs"
+  <!-- A plain q-avatar box, with the image as its own child -->
+  <div
+    v-if="value || imageURL"
+    class="q-avatar player-avatar rounded-borders q-avatar--square"
     v-on="$listeners"
-    square
-  />
+  >
+    <img
+      :key="imageURL || icon"
+      :width="pixels"
+      :height="pixels"
+      :crossorigin="imageURL ? 'anonymous' : null"
+      :src="imageURL || icon"
+      @error="failedURL = imageURL"
+      alt=""
+    />
+  </div>
 </template>
 
 <script>
@@ -26,22 +34,59 @@ export default {
   name: "PlayerAvatar",
   props: {
     value: String,
+    // Shows this Discord account's avatar, if it's known and loads, instead of
+    // the identicon
+    discordId: String,
     size: {
       type: [Number, String],
       default: 48,
     },
   },
+  data() {
+    return {
+      failedURL: null,
+    };
+  },
   computed: {
+    url() {
+      return this.discordId
+        ? this.$store.state.online.avatars[this.discordId]
+        : null;
+    },
+    imageURL() {
+      return this.url && this.url !== this.failedURL ? this.url : null;
+    },
+    isUnknown() {
+      return Boolean(this.discordId) && this.url === undefined;
+    },
+    pixels() {
+      return isNumber(this.size) ? this.size : SIZES[this.size] || SIZES.md;
+    },
     icon() {
-      const size = isNumber(this.size)
-        ? this.size
-        : SIZES[this.size] || SIZES.md;
+      if (!this.value) {
+        return null;
+      }
       const data = new Identicon(sha1(this.value.trim().toLowerCase()), {
         background: [0, 0, 0, 192],
-        size,
+        size: this.pixels,
       }).toString();
-      return `<img width=${size} height=${size} src="data:image/png;base64,${data}" />`;
+      return `data:image/png;base64,${data}`;
     },
+  },
+  watch: {
+    // Also when the same component comes to show someone else
+    discordId: "load",
+    isUnknown: "load",
+  },
+  methods: {
+    load() {
+      if (this.isUnknown) {
+        this.$store.dispatch("online/LOAD_AVATAR", this.discordId);
+      }
+    },
+  },
+  created() {
+    this.load();
   },
 };
 </script>

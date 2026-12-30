@@ -971,15 +971,6 @@ async function sentToChooseName(page) {
   return new URL(page.url()).searchParams.get("returnTo");
 }
 
-test("creating a game without a name asks for one first", async ({ page }) => {
-  const calls = await interceptCallable(page, "createGame");
-  await signInWithDiscord(page, discordAccount());
-  await goTo(page, "/add/new/online");
-  await button(page, "Create").click();
-  expect(await sentToChooseName(page)).toBe("/add/new/online");
-  expect(calls).toEqual([]);
-});
-
 test("joining a game without a name asks for one first", async ({
   page,
   browser,

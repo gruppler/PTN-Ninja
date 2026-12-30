@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * The whole online flow with two players. Games are created through the Play
- * Online dialog and opened through the online games dialog; moves are played
+ * The whole online flow with two players. Games are created through the store's
+ * CREATE_GAME and opened through the online games dialog; moves are played
  * through the same store action a board click uses, and joining goes through
  * the prompt that appears on opening a joinable game from the list.
  */
@@ -77,33 +77,17 @@ async function waitForGame(page, id) {
   );
 }
 
-/** Fill and submit the New Game tab in Online mode */
-async function createThroughDialog(page, { isPrivate, playerName, size }) {
-  await go(page, "play-online");
-  const dialog = page.locator(".q-dialog", { hasText: "Load Game" });
-  await expect(dialog).toBeVisible();
-
-  // Public/private follows the account; check it rather than assume it
-  const toggle = dialog.locator(".q-toggle").first();
-  const checked = (await toggle.getAttribute("aria-checked")) === "true";
-  if (checked !== isPrivate) {
-    await toggle.click();
-  }
-  if (playerName) {
-    await dialog.getByLabel("Player Name").fill(playerName);
-  }
-
-  // Seat: Player 1
-  await dialog.locator(".q-btn-toggle .q-btn", { hasText: "Player 1" }).click();
-
-  await dialog.locator(".q-select", { hasText: "Size" }).click();
-  await page
-    .locator(".q-menu .q-item", { hasText: new RegExp(`^\\s*${size}x${size}`) })
-    .click();
-
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(dialog).toBeHidden({ timeout: 20000 });
-}
+/** Create a game as Player 1 does, which opens it */
+const createGame = (page, { isPrivate, playerName, size }) =>
+  page.evaluate(
+    async ({ isPrivate, playerName, size }) => {
+      await window.app.$store.dispatch("online/CREATE_GAME", {
+        config: { isPrivate, playerName, playerSeat: 1 },
+        tags: { size, opening: "swap" },
+      });
+    },
+    { isPrivate, playerName, size }
+  );
 
 async function selectFilter(page, label) {
   await page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
@@ -134,8 +118,8 @@ test("two players play a public game to a road win, one reloads, a guest game en
     () => window.app.$store.state.online.user.displayName
   );
 
-  // --- Alice creates a public 3x3 game through the Play Online dialog
-  await createThroughDialog(alicePage, { isPrivate: false, size: 3 });
+  // --- Alice creates a public 3x3 game
+  await createGame(alicePage, { isPrivate: false, size: 3 });
   const game1 = await currentID(alicePage);
   expect(game1).toBeTruthy();
   await waitForGame(alicePage, game1);
@@ -245,7 +229,7 @@ test("two players play a public game to a road win, one reloads, a guest game en
   // its link
   const guestPage = await newPage(browser);
   await signInAsGuest(guestPage);
-  await createThroughDialog(guestPage, {
+  await createGame(guestPage, {
     isPrivate: true,
     playerName: "Gus",
     size: 3,

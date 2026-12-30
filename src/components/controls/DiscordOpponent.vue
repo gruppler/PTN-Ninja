@@ -1,0 +1,104 @@
+<template>
+  <q-select
+    class="discord-opponent"
+    :value="value"
+    @input="$emit('input', $event)"
+    :options="options"
+    :label="$t('Opponent')"
+    :loading="loading"
+    @filter="filter"
+    option-value="id"
+    option-label="name"
+    input-debounce="0"
+    behavior="menu"
+    transition-show="none"
+    transition-hide="none"
+    emit-value
+    map-options
+    use-input
+    fill-input
+    hide-selected
+    filled
+  >
+    <template v-slot:prepend>
+      <PlayerAvatar
+        v-if="selected"
+        :value="selected.name"
+        :discord-id="selected.id"
+        size="sm"
+        style="font-size: 24px"
+      />
+      <q-icon v-else name="account" class="q-mx-xs" />
+    </template>
+
+    <template v-slot:option="scope">
+      <q-item v-bind="scope.itemProps" v-on="scope.itemEvents">
+        <q-item-section avatar>
+          <PlayerAvatar
+            :value="scope.opt.name"
+            :discord-id="scope.opt.id"
+            size="md"
+            style="font-size: 32px"
+          />
+        </q-item-section>
+        <q-item-section>
+          <q-item-label>{{ scope.opt.name }}</q-item-label>
+        </q-item-section>
+      </q-item>
+    </template>
+  </q-select>
+</template>
+
+<script>
+import PlayerAvatar from "../general/PlayerAvatar";
+
+// Who to challenge: a Discord id, chosen by name among the Discord accounts
+// that have a profile
+export default {
+  name: "DiscordOpponent",
+  components: { PlayerAvatar },
+  props: {
+    value: String,
+  },
+  data() {
+    return {
+      profiles: [],
+      search: "",
+      loading: false,
+    };
+  },
+  computed: {
+    // Everyone but the user
+    opponents() {
+      const { user } = this.$store.state.online;
+      return this.profiles.filter(({ id }) => id !== (user && user.discordId));
+    },
+    options() {
+      const search = this.search.trim().toLowerCase();
+      return this.opponents.filter(({ name }) =>
+        name.toLowerCase().includes(search)
+      );
+    },
+    selected() {
+      return this.opponents.find(({ id }) => id === this.value) || null;
+    },
+  },
+  methods: {
+    filter(search, update) {
+      update(() => {
+        this.search = search;
+      });
+    },
+  },
+  async created() {
+    this.loading = true;
+    try {
+      this.profiles = await this.$store.dispatch("online/LOAD_PROFILES");
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.loading = false;
+    }
+  },
+};
+</script>

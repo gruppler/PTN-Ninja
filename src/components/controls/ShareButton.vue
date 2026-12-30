@@ -387,7 +387,7 @@ export default {
     playOnline() {
       this.$router.push({
         name: "add",
-        params: { tab: "new", type: "online" },
+        params: { tab: "new", type: "discord" },
       });
     },
     qrCode() {

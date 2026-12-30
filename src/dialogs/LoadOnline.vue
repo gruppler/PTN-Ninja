@@ -99,7 +99,7 @@ export default {
     add() {
       this.$router.replace({
         name: "add",
-        params: { tab: "new", type: "online" },
+        params: { tab: "new", type: "discord" },
       });
     },
     close() {

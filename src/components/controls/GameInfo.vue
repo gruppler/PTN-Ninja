@@ -387,8 +387,8 @@
         v-model="tags.komi"
         name="komi"
         type="number"
-        :min="KOMI_MIN"
-        :max="KOMI_MAX"
+        :min="komiMin"
+        :max="komiMax"
         :step="0.5"
         :label="$t('Komi')"
         :rules="rules('komi')"
@@ -769,6 +769,16 @@ export default {
     editCurrent: Boolean,
     tpsCurrentBtn: Boolean,
     tpsEdit: Boolean,
+    // Keep what was entered after submitting, to submit it again
+    keepEntries: Boolean,
+    komiMin: {
+      type: Number,
+      default: KOMI_MIN,
+    },
+    komiMax: {
+      type: Number,
+      default: KOMI_MAX,
+    },
   },
   data() {
     const openings = map(
@@ -829,8 +839,6 @@ export default {
           label: value ? ResultTag.parse(value) : "",
         })
       ),
-      KOMI_MIN,
-      KOMI_MAX,
     };
   },
   computed: {
@@ -952,7 +960,9 @@ export default {
         changes: this.changes,
         editTPS,
       });
-      this.updateTags();
+      if (!this.keepEntries) {
+        this.updateTags();
+      }
     },
     useCurrentPosition() {
       this.tags.tps = this.currentPosition.tps;
@@ -1025,8 +1035,9 @@ export default {
         };
       } else if (tag === "komi") {
         rules[0] = (value) => {
-          if (!value || (value >= KOMI_MIN && value <= KOMI_MAX)) return true;
-          console.warn(`Komi must be between ${KOMI_MIN} and ${KOMI_MAX}`);
+          const { komiMin, komiMax } = this;
+          if (!value || (value >= komiMin && value <= komiMax)) return true;
+          console.warn(`Komi must be between ${komiMin} and ${komiMax}`);
           return false;
         };
         rules[1] = (value) => {

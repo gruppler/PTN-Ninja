@@ -56,6 +56,10 @@ export const SET_USER = (state, user) => {
   // These belong to the Discord account, which the same user can change
   if (state.user?.discordId !== previousDiscordId) {
     state.gamesMineDiscord = {};
+    // Read their avatars again: connecting is what writes a profile
+    [previousDiscordId, state.user?.discordId].forEach(
+      (id) => id && Vue.delete(state.avatars, id)
+    );
   }
   // The same account read again keeps what was loaded for it
   if (state.user?.uid === previousUid) {
@@ -88,6 +92,13 @@ export const SET_PUBLIC_GAME = (state, game) => {
 export const REMOVE_PUBLIC_GAME = (state, id) => {
   Vue.delete(state.playerGames, id);
   Vue.delete(state.gamesPublic, id);
+};
+
+// Avatar URLs, or null, by Discord id
+export const SET_AVATARS = (state, avatars) => {
+  Object.entries(avatars).forEach(([id, url]) => {
+    Vue.set(state.avatars, id, url);
+  });
 };
 
 // Empty a list's bucket, e.g. before its listener is recreated: a new

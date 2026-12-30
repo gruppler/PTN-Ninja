@@ -304,6 +304,13 @@ defaultState.onlineConfig = {
   scratchboard: true,
   ...pick(defaultState, onlineUIOptions),
 };
+// What a new Discord game starts with
+defaultState.discordConfig = {
+  color: "random",
+  inactiveInterval: 864e5,
+  scratchboard: true,
+  ...pick(defaultState, ["flatCounts", "showRoads", "stackCounts"]),
+};
 
 const state = {
   embed: Platform.within.iframe,

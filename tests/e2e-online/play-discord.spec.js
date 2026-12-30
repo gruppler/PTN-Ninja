@@ -8,6 +8,7 @@ const {
   connectDiscord,
   createAccount,
   pendingRequests,
+  seedProfile,
   seedTakbotGame,
   setTakbotPlies,
   signIn,
@@ -894,3 +895,224 @@ test("waiting for a new game doesn't stop another from opening", async ({
     await page.evaluate(() => window.app.$store.state.game.config.id)
   ).toBe(other);
 });
+
+//#region Starting a game
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64"
+);
+const avatarURL = (id) =>
+  `https://cdn.discordapp.com/avatars/${id}/hash.png?size=128`;
+
+/** Answer Discord's CDN here: with a tiny image, or not at all */
+const serveAvatars = (page, { fail = false } = {}) =>
+  page.route("https://cdn.discordapp.com/**", (route) =>
+    fail
+      ? route.abort()
+      : route.fulfill({
+          contentType: "image/png",
+          headers: { "access-control-allow-origin": "*" },
+          body: PNG,
+        })
+  );
+
+const go = (page, path) =>
+  page.evaluate((path) => {
+    window.app.$router.push(path).catch(() => {});
+  }, path);
+
+const newGameDialog = (page) =>
+  page.locator(".q-dialog", { hasText: "Load Game" });
+
+const discordForm = (page) => newGameDialog(page).locator(".discord-game");
+
+const createButton = (page) =>
+  newGameDialog(page).getByRole("button", { name: "Create", exact: true });
+
+const opponentInput = (page) =>
+  discordForm(page).locator(".discord-opponent input").first();
+
+const option = (page, text) =>
+  page.locator(".q-menu .q-item", { hasText: text });
+
+const choose = async (page, select, text) => {
+  await select.click();
+  await option(page, text).click();
+};
+
+const myRequests = async (page) => {
+  const uid = await page.evaluate(
+    () => window.app.$store.state.online.user.uid
+  );
+  return (await pendingRequests()).filter((request) => request.uid === uid);
+};
+
+/** A connected account on the Discord form, with someone to challenge */
+async function openForm(page) {
+  const me = unique();
+  const them = unique();
+  const name = `Rival ${them}`;
+  await seedProfile(me, { name: `Me ${me}` });
+  await seedProfile(them, { name, avatar: avatarURL(them) });
+  await serveAvatars(page);
+  await signInAccount(page);
+  await connectDiscord(page, me);
+  await go(page, "/add/new/discord");
+  await expect(discordForm(page)).toBeVisible();
+  return { me, them, name };
+}
+
+const chooseOpponent = async (page, { them, name }) => {
+  await opponentInput(page).click();
+  await opponentInput(page).fill(them);
+  await option(page, name).click();
+};
+
+test("New Game offers Local and Discord, and no Online", async ({ page }) => {
+  await signInAsGuest(page);
+  await go(page, "/add/new");
+  const toggle = newGameDialog(page).locator(".q-btn-toggle").first();
+  await expect(toggle.locator(".q-btn")).toHaveText(["Local", "Discord"]);
+  await expect(createButton(page)).toHaveCount(0);
+});
+
+for (const [who, signInAs] of [
+  ["a guest", signInAsGuest],
+  ["an account without Discord", signInAccount],
+]) {
+  test(`${who} is asked to sign in with Discord`, async ({ page }) => {
+    await signInAs(page);
+    await go(page, "/add/new/discord");
+    await expect(discordForm(page)).toContainText(
+      "Sign in with Discord to start a game there."
+    );
+    await expect(
+      discordForm(page).getByRole("button", { name: "Sign in with Discord" })
+    ).toBeVisible();
+    await expect(discordForm(page).locator(".q-field")).toHaveCount(0);
+    await expect(createButton(page)).toBeDisabled();
+  });
+}
+
+test("opponents are filtered by name as it's typed, without myself", async ({
+  page,
+}) => {
+  const { me, them, name } = await openForm(page);
+  await opponentInput(page).click();
+  await expect(option(page, name)).toBeVisible();
+  await expect(option(page, `Me ${me}`)).toHaveCount(0);
+  // Its avatar, loaded from Discord
+  const img = option(page, name).locator("img");
+  await expect(img).toHaveAttribute("src", avatarURL(them));
+  await expect(img).toHaveAttribute("crossorigin", "anonymous");
+  await expect
+    .poll(() => img.evaluate((el) => el.naturalWidth))
+    .toBeGreaterThan(0);
+
+  await opponentInput(page).fill(`RIVAL ${them}`);
+  await expect(page.locator(".q-menu .q-item")).toHaveText([name]);
+  await opponentInput(page).fill(`Me ${me}`);
+  await expect(page.locator(".q-menu .q-item")).toHaveCount(0);
+});
+
+test("a new game is asked of takBot with what was chosen, and opens", async ({
+  page,
+}) => {
+  const opponent = await openForm(page);
+  const { me, them } = opponent;
+  const form = discordForm(page);
+  await chooseOpponent(page, opponent);
+  await form.locator(".q-btn", { hasText: "Player 2" }).click();
+  await choose(page, form.locator(".q-select", { hasText: "Size" }), "6x6");
+  await form.locator('input[name="komi"]').fill("2");
+  await choose(
+    page,
+    form.locator(".q-select", { hasText: "Opening" }),
+    "No Swap"
+  );
+  await choose(
+    page,
+    form.locator(".q-select", { hasText: "Reminder" }),
+    "2 days"
+  );
+  await form.locator(".q-expansion-item", { hasText: "UI Options" }).click();
+  await form.locator(".q-item", { hasText: "Scratchboard" }).click();
+  await createButton(page).click();
+
+  await expect.poll(async () => (await myRequests(page)).length).toBe(1);
+  const [request] = await myRequests(page);
+  expect(request).toMatchObject({
+    type: "newGame",
+    gameId: null,
+    discordId: me,
+  });
+  expect(request.payload).toEqual({
+    opponentId: them,
+    color: "black",
+    size: 6,
+    komi: 2,
+    opening: "no-swap",
+    inactiveInterval: 1728e5,
+    scratchboard: false,
+    showRoads: false,
+    flatCounts: true,
+    stackCounts: false,
+  });
+
+  const id = takbotGameID();
+  stopTakbot = answerRequests((pending) =>
+    pending.id === request.id
+      ? {
+          status: "done",
+          result: { gameId: id, channelId: "1" },
+          apply: () =>
+            seedTakbotGame(id, { config: { discordIds: [them, me] } }),
+        }
+      : null
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.game.config?.id), {
+      timeout: TIMEOUT,
+    })
+    .toBe(id);
+  await expect(newGameDialog(page)).toBeHidden();
+  expect(await myRequests(page)).toEqual([]);
+});
+
+test("a refused new game shows why, and keeps the form", async ({ page }) => {
+  const opponent = await openForm(page);
+  await chooseOpponent(page, opponent);
+  await discordForm(page).locator('input[name="komi"]').fill("1.5");
+  stopTakbot = answerRequests((request) =>
+    request.payload.opponentId === opponent.them
+      ? { status: "rejected", reason: "Opponent not in the server" }
+      : null
+  );
+  await createButton(page).click();
+
+  await expect(notification(page)).toContainText(
+    "Your opponent isn't in that game's Discord server.",
+    { timeout: TIMEOUT }
+  );
+  await expect(newGameDialog(page)).toBeVisible();
+  await expect(opponentInput(page)).toHaveValue(opponent.name);
+  await expect(discordForm(page).locator('input[name="komi"]')).toHaveValue(
+    "1.5"
+  );
+  await expect(createButton(page)).toBeEnabled();
+});
+
+test("komi beyond takBot's range can't be submitted", async ({ page }) => {
+  const opponent = await openForm(page);
+  await chooseOpponent(page, opponent);
+  const komi = discordForm(page).locator('input[name="komi"]');
+  await komi.fill("5");
+  await expect(discordForm(page).locator(".q-field--error")).toHaveCount(1);
+  await createButton(page).click();
+  await page.waitForTimeout(1500);
+  expect(await myRequests(page)).toEqual([]);
+  await expect(newGameDialog(page)).toBeVisible();
+});
+
+//#endregion

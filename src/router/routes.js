@@ -137,7 +137,7 @@ const routes = [
       {
         name: "play-online",
         path: "/online/new/play",
-        redirect: { name: "add", params: { tab: "new", type: "online" } },
+        redirect: { name: "add", params: { tab: "new", type: "discord" } },
       },
       {
         name: "load-online",

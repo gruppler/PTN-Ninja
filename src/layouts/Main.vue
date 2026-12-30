@@ -1110,7 +1110,7 @@ export default {
           if (
             this.$route.name === "add" &&
             this.$route.params.tab === "new" &&
-            this.$route.params.type === "online"
+            this.$route.params.type === "discord"
           ) {
             this.$refs.dialog.$children[0].hide();
           } else if (
@@ -1119,12 +1119,12 @@ export default {
           ) {
             this.$router.replace({
               name: "add",
-              params: { tab: "new", type: "online" },
+              params: { tab: "new", type: "discord" },
             });
           } else {
             this.$router.push({
               name: "add",
-              params: { tab: "new", type: "online" },
+              params: { tab: "new", type: "discord" },
             });
           }
           break;
