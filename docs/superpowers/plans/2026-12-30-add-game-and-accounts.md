@@ -32,8 +32,8 @@ The owner's (2026-12-30): tabs Local | Online; retire private games; drop guests
 
 Mine, to confirm or override:
 
-1. **A stored native game opens as a local game.** A game in someone's browser with `config.isOnline` that isn't mirrored loses its online config when it's loaded, and is never followed.
-2. **`/p/:id` and `/join` show "Game does not exist"** and go to the board.
+1. **No backward compatibility for the retired play system** (the owner's decision, 2026-12-30). It was never released, so nothing is kept for it: no handling of a native game left in a browser, no route for `/p/:id` or `/join`, no leftover config keys, no server path for a caller who is still a guest.
+2. **A guest session left in a browser is signed out at start-up.** One line in `INIT`; without it Firebase would restore the guest and the app would have a user it no longer understands. This is the only trace of guests left in `src`.
 3. **Sign in with Discord from signed-out makes the account on the server** with a uid the Admin SDK generates. `discordAuth` accepts a caller with no account; the Discord code exchange is what proves who they are.
 4. **Email registration creates the account directly** (`createUserWithEmailAndPassword`) instead of upgrading a guest.
 5. **`names/{name}` can be read by anyone**, so the sign-up form can check a name while signed out.
@@ -44,7 +44,7 @@ Mine, to confirm or override:
 
 ## Review Focus
 
-1. A browser that still holds a native game from before: the app loads, the game opens as local, nothing throws and nothing is listened to. (Task 3)
+1. A browser still signed in as a guest from before: at start-up it becomes signed out, with no error and no flash of a signed-in state. (Task 8)
 2. Signed out, opening `/g/<id>` of a Discord game: the game, its later moves and its chat arrive, with no sign-in. (Task 8)
 3. The first moment after load, before Firebase has said whether anyone is signed in: nothing treats "not known yet" as "signed out" (no sign-in prompt flashes, no list is emptied). (Task 8)
 4. Someone signed out who presses Sign in with Discord and already has a Discord-made account: they land in that account, not a second one. (Task 6)
@@ -90,14 +90,14 @@ Native specs are the only cover for some behaviour mirrored games share. Port th
 - Delete: `src/dialogs/JoinGame.vue`, `src/components/controls/OpponentName.vue`, `src/components/controls/PlayerName.vue`
 - Modify: `src/router/routes.js`, `src/utils/seamlessDialogs.js`, `src/layouts/Main.vue`, `src/dialogs/LoadOnline.vue`, `src/components/controls/GameTable.vue`, `src/components/controls/GameSelector.vue`, `src/components/controls/GameSelectorOption.vue`, `src/components/controls/GameplayControls.vue`, `src/components/controls/GameInfo.vue`, `src/dialogs/GameInfo.vue`, `src/dialogs/EditGame.vue`, `src/dialogs/LogIn.vue`, `src/mixins/account.js`, `src/icons.js`, `src/i18n/en-us/index.js`
 - Delete: `tests/e2e-online/{end,flow,links,lists,requests,send,sync}.spec.js`; the native tests left in `trim`, `locked`, `discord`, `register`, `store`
-- Test: `tests/e2e-online/links.spec.js` is replaced by one new test in `takbot.spec.js`
+- Test: `tests/e2e-online/takbot.spec.js`
 - Read: inventory section C, and D for the specs
 
 **Interfaces:**
 
-- Produces: routes named `privateGame` (`/p/:id`) and `join` still exist, and both do one thing: notify `error["Game does not exist"]` and `router.replace("/")`.
+- Produces: no routes named `privateGame` or `join`, and nothing navigates to them.
 
-- [ ] **Step 1: Write the failing test** in `takbot.spec.js`: "an old private-game or join link says the game doesn't exist" — visiting `/p/abc123` and `/join` each shows a notification with the text of `error["Game does not exist"]`, ends on `/`, and dispatches no `online/OPEN_GAME`.
+- [ ] **Step 1: Write the failing test** in `takbot.spec.js`: "the retired routes are gone" — `router.resolve({ name: "privateGame" })` and `router.resolve({ name: "join" })` each throw or resolve to no matched route, and `router.options.routes` has no path starting `/p/` or equal to `/join`.
 - [ ] **Step 2: Run it.** Expected: FAIL (the join dialog opens).
 - [ ] **Step 3: Remove everything inventory section C lists** under "Delete whole", "Routes" (replaced as above) and "Trim", and the i18n keys under "Delete" and "Already unreferenced". For the three "Check before deleting" keys, grep and delete only if unreferenced. In `GameplayControls.vue` keep the mirrored paths: `askTakbot`, `drawOffer`, `UNDO_MOVE`, `OFFER_DRAW`, Send and Auto-send. In `GameTable.vue` the close column, the Open listener, `gamesOpen` and `myGames`' native halves go; Mine, Ongoing and Recent for mirrored games stay. `confirmLeavingGames` becomes a function that just proceeds, and its callers are simplified to call what it guarded.
 - [ ] **Step 4: Delete the native specs and the native tests in mixed specs** (inventory D).
@@ -115,15 +115,15 @@ Native specs are the only cover for some behaviour mirrored games share. Port th
 **Interfaces:**
 
 - Produces: `OPEN_GAME({ id, force? })`, `LISTEN_GAME({ id })`, `UNLISTEN_GAME({ id })` — no `isPrivate` anywhere. `LISTEN_MY_GAMES` runs only its Discord query. Getters `mySeat`, `isPlayer`, `canEdit` decide by Discord id only. No state keys `playerGames`, `gamesPrivate*`, `gamesOpen`, `gamesMine*`, `gamesInvited*`; no `ui.onlineConfig`, no `ui.playerName`.
-- Produces: `localFromNative(game)` in `src/Game/online.js` — given a stored game's JSON, returns it with every `ONLINE_CONFIG` key removed from `config` when `config.isOnline` is set and the game isn't mirrored, else returns it unchanged.
+- Produces: `ONLINE_CONFIG` in `src/Game/online.js` lists only keys a mirrored game has; `isOpen`, `isPrivate`, `players`, `playerSeat` and `reservedFor` are gone from it and from `jsonConfig`.
 
 - [ ] **Step 1: Write the failing tests** in `store.spec.js`:
-  - "a native game left in the browser opens as a local game": seed IndexedDB with a game whose config has `isOnline: true, isPrivate: true, players: ["a","b"], id: "x"` and no `source`; load the app; expect `game.config.isOnline` falsy, no listener keyed `game:x`, no console error.
+  - "an online game is followed only as a mirrored one": `store._actions["online/LISTEN_GAME"]` called with `{ id }` listens on `gamesPublic` (or its prefix) and nowhere else; no listener key contains `gamesPrivate`.
   - "nothing native is left in the online store": `Object.keys(store.state.online)` has none of the removed state keys, and `store._actions` has none of `online/CREATE_GAME`, `online/JOIN_GAME`, `online/MAKE_REQUEST`, `online/WITHDRAW_REQUEST`, `online/ACCEPT_REQUEST`, `online/DECLINE_REQUEST`, `online/REMOVE_GAME`, `online/LISTEN_PRIVATE_GAMES`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Delete and trim what inventory section B lists.** Keep `isRefusal`/`REFUSALS`, `emptyTPS`, `getStartingTPS`, `SEND_COMPLETED_PLY`, `LISTEN_PUBLIC_GAMES`, `USER_EXISTS`, and `APPLY_REMOTE`'s shortened-main-line logic. `SEND_PLY` and `RESIGN` keep only their takBot branch. Keep the omit list `ONLINE_CONFIG` whole: `localFromNative` uses it.
-- [ ] **Step 4: Apply `localFromNative`** where stored games are read into the store (the game module's load path in `src/store/game/actions.js`), so a native game is local from the moment it loads, and is saved back that way.
-- [ ] **Step 5: Run** `yarn lint`, the unit tests, every `e2e-online` spec, and `tests/e2e/url-compat.spec.js`. Expected: all pass. `grep -rn "isPrivate\|gamesPrivate\|insertPly\"\|playerGames\|onlineConfig" src` finds only the `ONLINE_CONFIG` list and local `insertPly` methods of `Game`.
+- [ ] **Step 4: Remove every native key** from `ONLINE_CONFIG`, `jsonConfig` and `gameConverter` (`src/utilities.js`): `isOpen`, `isPrivate`, `players`, `playerSeat`, `reservedFor`. Add nothing that recognises or converts an old native game.
+- [ ] **Step 5: Run** `yarn lint`, the unit tests, every `e2e-online` spec, and `tests/e2e/url-compat.spec.js`. Expected: all pass. `grep -rn "isPrivate\|gamesPrivate\|insertPly\"\|playerGames\|onlineConfig" src` finds only local `insertPly` methods of `Game`.
 - [ ] **Step 6: Commit** — "Remove PTN Ninja's own online games from the store".
 
 ### Task 4: Remove the native play server
@@ -188,7 +188,7 @@ Native specs are the only cover for some behaviour mirrored games share. Port th
 **Interfaces:**
 
 - Consumes: `discordAuthHandler(data, context, deps)`, `linkDiscord`.
-- Produces: `discordAuthHandler` with `context.auth` absent → exchanges the code as now, then: if a `discordLinks` owner exists for that Discord id, returns `{ status: "signedIn", token }` for the owner's uid; otherwise creates an Auth user through `deps.auth.createUser({})`, makes it the owner exactly as the guest path did (link, claims, name settled), and returns `{ status: "signedIn", token }` for the new uid. With `context.auth` present and registered: unchanged (`"connected"`). With `context.auth` present and anonymous (a guest left over from before): unchanged.
+- Produces: `discordAuthHandler` with `context.auth` absent → exchanges the code as now, then: if a `discordLinks` owner exists for that Discord id, returns `{ status: "signedIn", token }` for the owner's uid; otherwise creates an Auth user through `deps.auth.createUser({})`, makes it the owner exactly as the guest path did (link, claims, name settled), and returns `{ status: "signedIn", token }` for the new uid. With `context.auth` present: unchanged (`"connected"`). The guest branch (`isGuest`, a caller's uid becoming the account) is deleted, with its tests.
 
 - [ ] **Step 1: Write the failing tests:**
   - "signed out, a new Discord user gets a new account" — one `createUser` call; `discordLinks/<id>` owned by the new uid; claims carry `discordId`; status `signedIn`; the token is for the new uid.
@@ -197,12 +197,12 @@ Native specs are the only cover for some behaviour mirrored games share. Port th
   - "two signed-out sign-ins at once for one Discord id end in one account" — run both; exactly one owner; the loser's created user is deleted.
 - [ ] **Step 2: Run** `cd functions && npm test`. Expected: FAIL with "Not signed in".
 - [ ] **Step 3: Implement.** `requireUid` is no longer called first in `discordAuthHandler`; the code exchange comes before any account is made. The owner record is claimed in the same transaction `linkDiscord` already uses, so the race has one winner; a loser deletes the user it created and signs in to the winner's.
-- [ ] **Step 4: Run** `cd functions && npm test`. Expected: PASS, guest-path tests included.
+- [ ] **Step 4: Run** `cd functions && npm test`. Expected: PASS. `grep -n "isGuest\|anonymous" functions/lib/identity.js` finds nothing.
 - [ ] **Step 5: Commit** — "Make an account when someone signs in with Discord signed out".
 
 ### Task 7: Ask "is anyone signed in?" everywhere
 
-The interface stops caring whether a user is a guest, while guests still exist. After this task a guest is treated exactly as signed out.
+The interface stops caring whether a user is a guest, while the app still signs guests in. After this task a guest is treated exactly as signed out; Task 8 then removes the guest and the last `isAnonymous` check with it.
 
 **Files:**
 
@@ -235,12 +235,13 @@ The interface stops caring whether a user is a guest, while guests still exist. 
 
 **Interfaces:**
 
-- Produces: no `ANONYMOUS` action and no `signInAnonymously` call. `INIT`'s signed-out branch commits `SET_USER(null)` then `INIT`. `LOG_OUT` signs out and commits `SET_USER(null)`. `state.user` is `null` or an account. `user.isAnonymous` is no longer stored.
+- Produces: no `ANONYMOUS` action and no `signInAnonymously` call. `INIT`, given an anonymous session by Firebase, calls `auth.signOut()` and waits for the signed-out state before resolving. Getter `isSignedIn` becomes `!!state.user`. `INIT`'s signed-out branch commits `SET_USER(null)` then `INIT`. `LOG_OUT` signs out and commits `SET_USER(null)`. `state.user` is `null` or an account. `user.isAnonymous` is no longer stored.
 - Produces: `INIT` and `game/SET_GAME` follow the current mirrored game whether or not anyone is signed in.
 - Produces: `REGISTER` uses `auth.createUserWithEmailAndPassword`. `DISCORD_FINISH` calls `discordAuth` with or without a current user.
 - Produces: helpers — `openApp(page, path?)` waits for `state.online.initialized` only; `signInAsGuest` is deleted; `signIn`, `connectDiscord`, `signInWithToken` unchanged in what they return.
 
 - [ ] **Step 1: Write the failing tests:**
+  - `store.spec.js`: "a guest session from before is signed out at start-up" — sign in anonymously through the emulator's SDK before the app loads; after load `user` is null and `currentUser` is null, and `user` was never non-null.
   - `store.spec.js`: "nobody is signed in until they choose to be" — after load, `initialized` is true, `user` is null, `firebase.auth().currentUser` is null.
   - `takbot.spec.js`: "signed out, a Discord game opened by its link is followed, with its chat" — open `/g/<id>`; a move seeded afterwards appears; a chat message seeded afterwards appears.
   - `takbot.spec.js`: "before the app knows who is signed in, nothing says signed out" — hold the auth emulator's reply, assert no sign-in line or button is in the DOM, release it.
@@ -250,7 +251,7 @@ The interface stops caring whether a user is a guest, while guests still exist. 
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement the interfaces above.** Guard `REFRESH_USER`, `UPDATE_ACCOUNT`, `VERIFY`, `ADD_PASSWORD` and `REQUEST` to reject with `"Not signed in"` when there is no user. `RECOVER_EMAIL` works signed out (it acts on the link's code).
 - [ ] **Step 4: Update the helpers and the specs.** Every `signInAsGuest(page)` becomes `openApp(page)`. Tests whose subject was the guest (inventory 1e, "Tests whose subject is the guest") are rewritten as the signed-out case where that still means something, and deleted where it asserted `isAnonymous` or a kept uid.
-- [ ] **Step 5: Run** `yarn lint`, the unit tests, and the whole `e2e-online` folder. Expected: PASS. `grep -rn "isAnonymous\|signInAnonymously\|ANONYMOUS" src tests/e2e-online` finds nothing.
+- [ ] **Step 5: Run** `yarn lint`, the unit tests, and the whole `e2e-online` folder. Expected: PASS. `grep -rn "isAnonymous\|signInAnonymously\|ANONYMOUS" src tests/e2e-online` finds only `INIT`'s one check.
 - [ ] **Step 6: Commit** — "Stop signing visitors in as guests".
 
 ---

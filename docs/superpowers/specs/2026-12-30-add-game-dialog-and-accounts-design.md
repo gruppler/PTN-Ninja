@@ -154,9 +154,9 @@ For guests, two:
 - Removed from the server: the eight callables, `gamesPrivate`'s rules, index
   and clean-up trigger, and the rule that let a creator delete an open public
   game. `gamesPublic` then holds mirrored games only, written only by takBot.
-- A `/p/:id` or `join` link shows the ordinary "game not found" notice.
-- A native game still stored in someone's browser opens as a local game, and
-  is never followed **(my call)**.
+- No backward compatibility is kept for it (the owner's decision): it was
+  never released. Old `/p/:id` and `join` links, and a native game left in a
+  tester's browser, get no special handling.
 - Tests for native games are deleted. Where a native spec is the only cover
   for behaviour mirrored games share (following a game, a locked board,
   background games, ended games), it is rewritten against a mirrored game
