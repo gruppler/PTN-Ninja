@@ -8,7 +8,6 @@
       :key="editor"
       v-bind="attrsOf(editor)"
       :other-open="shown.length > 1"
-      :part-pushed="partPushed"
       @other="showOther(otherOf(editor))"
       @flush="flush(otherOf(editor))"
       @closing="closing(editor)"
@@ -21,7 +20,7 @@
 import ThemeConfig from "./ThemeConfig";
 import MaterialsConfig from "./MaterialsConfig";
 
-import { findLastIndex, isEqual } from "lodash";
+import { findLastIndex } from "lodash";
 import { onScreen } from "../components/global/movableDialog";
 
 // The editors a route opens, in the order they opened
@@ -103,7 +102,7 @@ const entryNow = () => {
 // one that is open stays open, as it is, while the other opens or closes.
 //
 // The history is this component's to keep: every entry since the first
-// editor opened (its own, the other's, a part page's) is marked and listed
+// editor opened (its own, the other's) is marked and listed
 // here with what it showed, so closing either editor, or both, goes back
 // exactly past what they pushed, however they were opened and closed. The
 // list outlives the component (sessionStorage): another dialog over the
@@ -128,7 +127,7 @@ export default {
       // An editor closing in the other's place, on a narrow screen
       swapping: null,
       // The history since the first editor opened, the first entry first:
-      // the editors each showed, and the materials editor's part
+      // the editors each showed
       entries: [],
       // Opened with the page
       withPage: false,
@@ -147,18 +146,6 @@ export default {
     },
     part() {
       return this.$route.params.part;
-    },
-    // The part's page was pushed over the list: Back returns to the list
-    partPushed() {
-      const count = this.entries.length;
-      if (count < 2) {
-        return false;
-      }
-      const top = this.entries[count - 1];
-      const below = this.entries[count - 2];
-      return (
-        Boolean(top.part) && !below.part && isEqual(top.editors, below.editors)
-      );
     },
   },
   watch: {
@@ -241,10 +228,7 @@ export default {
     // replaced) or a new one (pushed), marked as ours
     track() {
       const state = window.history.state || {};
-      const entry = {
-        editors: this.opened,
-        part: this.$route.params.part || null,
-      };
+      const entry = { editors: this.opened };
       const index = state[INDEX];
       if (state[SESSION] === this.session && index <= this.entries.length) {
         this.entries = [...this.entries.slice(0, index), entry];

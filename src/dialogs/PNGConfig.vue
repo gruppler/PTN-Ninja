@@ -241,7 +241,7 @@ export default {
       return this.$store.state.game;
     },
     canShare() {
-      return this.$store.state.nativeSharing;
+      return this.$store.state.ui.nativeSharing;
     },
     wideLayout() {
       return this.$q.screen.width >= 800;

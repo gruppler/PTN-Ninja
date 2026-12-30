@@ -2,10 +2,6 @@ import { colors, Platform } from "quasar";
 import { coordToXY, xyToCoord } from "./boardTransform";
 import { isDark, isDarkDark } from "../themes";
 import { opaque, toOklch } from "./oklch";
-import {
-  RECENT_ANNOTATION_COLORS,
-  seedRecentAnnotationColors,
-} from "./recentColors";
 
 // How opaque drawn arrows are, in percent, where Arrow Annotation Opacity
 // is not set
@@ -59,33 +55,12 @@ export function toHexColor(color) {
   }
 }
 
-// The annotation toolbar's swatches: the colors last chosen in its picker
-// (stored, newest first), then the theme's own (themeAnnotationColors), as
-// many of them as there are swatches. Picking a swatch reorders nothing, so
-// nothing moves under the pointer.
-export { RECENT_ANNOTATION_COLORS, seedRecentAnnotationColors };
+// How many swatches the annotation toolbar has. Each keeps its place: the
+// picker edits the selected one, and one that hasn't been edited follows the
+// theme.
+export const ANNOTATION_SWATCHES = 6;
 
 const sameColor = (a, b) => toHexColor(a) === toHexColor(b);
-
-const uniqueColors = (list) =>
-  list.reduce(
-    (kept, color) =>
-      color && !kept.some((other) => sameColor(other, color))
-        ? kept.concat(color)
-        : kept,
-    []
-  );
-
-// The theme colors the picker offers, and the swatches start with
-export function themeAnnotationColors(themeColors) {
-  return uniqueColors([
-    themeColors.player1,
-    themeColors.player2,
-    themeColors.primary,
-    colors.getBrand("positive"),
-    colors.getBrand("negative"),
-  ]);
-}
 
 // The theme colors worth drawing with, in the order the picker offers them:
 // the players' and the interface's own, then the pieces' details and the
@@ -148,41 +123,56 @@ export function pickerAnnotationColors(themeColors) {
   return distinctColors(brand, theme);
 }
 
-export function recentAnnotationColors(stored, themeColors) {
-  return uniqueColors((stored || []).concat(themeColors)).slice(
+// Colors for the last swatch in a theme with too few of its own
+const SPARE_COLORS = ["#ff9800", "#2196f3", "#9c27b0"];
+
+// The swatches' own colors, before any is edited: the players', the
+// interface's, the app's green and red, and the first of the theme's others
+// that doesn't look like one of those
+export function defaultAnnotationColors(themeColors) {
+  const first = [
+    themeColors.player1,
+    themeColors.player2,
+    themeColors.primary,
+    colors.getBrand("positive"),
+    colors.getBrand("negative"),
+  ];
+  const others = PICKER_COLOR_KEYS.map((key) => themeColors[key]);
+  return distinctColors(others.concat(SPARE_COLORS), first).slice(
     0,
-    RECENT_ANNOTATION_COLORS
+    ANNOTATION_SWATCHES
   );
 }
 
-// The swatches to show where there's room for `count` of the `recent` colors:
-// the first of them, the last giving way to the `selected` color where it's
-// not one of those. Each is { color, index }, its place among the recent
-// colors, or -1 for a selected color that has dropped off them.
-export function shownAnnotationColors(recent, selected, count) {
-  const shown = recent
-    .slice(0, count)
-    .map((color, index) => ({ color, index }));
-  if (!selected || shown.some(({ color }) => sameColor(color, selected))) {
-    return shown;
-  }
-  return shown.slice(0, count - 1).concat({
-    color: selected,
-    index: recent.findIndex((color) => sameColor(color, selected)),
-  });
+// The swatches' colors: those edited (`stored`, by place), and the theme's
+// for the rest
+export function annotationSwatchColors(stored, themeColors) {
+  return defaultAnnotationColors(themeColors).map(
+    (color, i) => (stored && stored[i]) || color
+  );
 }
 
-// The stored list once `color` is chosen in the picker: with it first, and
-// the oldest gone; unchanged if it's the first swatch already
-export function addRecentAnnotationColor(stored, themeColors, color) {
-  const shown = recentAnnotationColors(stored, themeColors);
-  if (!color || sameColor(shown[0], color)) {
-    return stored || [];
-  }
-  return seedRecentAnnotationColors(
-    (stored || []).filter((other) => !sameColor(other, color)),
-    [color]
+// `stored` with the swatch at `index` edited; given no color, or its own from
+// the theme, it goes back to following the theme
+export function editAnnotationColor(stored, themeColors, index, color) {
+  const own = defaultAnnotationColors(themeColors);
+  return own.map((ownColor, i) =>
+    i !== index
+      ? (stored && stored[i]) || ""
+      : color && !sameColor(color, ownColor)
+      ? color
+      : ""
   );
+}
+
+// The places of the swatches to show where there's room for `count`: the
+// first of them, the last giving way to the selected one if it's further on
+export function shownSwatches(selected, count) {
+  const shown = Array.from({ length: count }, (_, i) => i);
+  if (selected >= count) {
+    shown[count - 1] = selected;
+  }
+  return shown;
 }
 
 export function isSameColor(a, b) {

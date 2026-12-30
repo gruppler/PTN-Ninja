@@ -294,6 +294,7 @@ For example:
   - `nodes` (`<Number>`): Optional number of nodes searched so far.
   - `time` (`<Number>`): Optional milliseconds since the search began.
   - `visits` (`<Number>`): Optional number of visits for the pv.
+  - `scoreText` (`<String>`): Optional score of a solved position, shown in place of the evaluation, such as `R5`, `F5` or `W5` for a win in 5 by road, on flats or by either. If the `pv` reaches the end of the game, `W` is shown as `R` or `F` accordingly. The `evaluation`'s sign says who wins.
 - To clear the analysis of the current position, send `null` or `{}`. For another position, send only its `tps`. An empty `pv` or `suggestions` is treated as missing.
 
 #### `SET_GAME_TIME` (value: `<Object>: { time1, time2, timerTurn, lastTimeUpdateWall, lastTimeUpdate }`)

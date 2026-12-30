@@ -17,6 +17,8 @@ const {
   PLAIN_THEMES,
   themeMaterials,
   reveal,
+  choosePart,
+  showParts,
 } = require("./helpers");
 const { pick } = require("lodash");
 const {
@@ -122,50 +124,23 @@ const partKey = (slot, player) => (player ? `${slot}:${player}` : slot);
 const partRow = (page, slot, player) =>
   dialog(page).locator(`[data-material-part="${partKey(slot, player)}"]`);
 const editing = (page) => dialog(page).locator("[data-material-editing]");
-const backButton = (page) => dialog(page).locator("[data-material-back]");
-// The list of parts, shown (on a narrow dialog, back from a part's page)
-const toList = async (page) => {
-  if (await backButton(page).count()) {
-    await backButton(page).click();
-  }
-  await expect(dialog(page).locator(".material-parts")).toBeVisible();
-};
+// The parts, shown: opened over the editor, where they aren't beside it
+const toList = (page) => showParts(dialog(page));
 // Opens a part ("flat", "all", …; `player` 1 or 2 with sync off)
-const chooseSlot = async (page, slot, player) => {
-  await toList(page);
-  await partRow(page, slot, player).click();
-  await expect(editing(page)).toHaveAttribute(
-    "data-material-editing",
-    partKey(slot, player)
-  );
-  // (the page's slide over)
-  await expect(
-    dialog(page).locator(".material-forward-enter-active")
-  ).toHaveCount(0);
-};
-// The parts the list shows, in order
-const slotOptions = async (page) => {
-  await toList(page);
-  return dialog(page)
+const chooseSlot = (page, slot, player) =>
+  choosePart(dialog(page), partKey(slot, player));
+// The parts listed, in order (whether or not they're showing)
+const slotOptions = (page) =>
+  dialog(page)
     .locator("[data-material-part]")
     .evaluateAll((items) => items.map((item) => item.dataset.materialPart));
-};
 // A part's caption in the list: where its material comes from
-const captionOf = async (page, slot, player) => {
-  const back = (await backButton(page).count()) > 0;
-  const open = back
-    ? await editing(page).getAttribute("data-material-editing")
-    : null;
-  await toList(page);
-  const text = await partRow(page, slot, player)
-    .locator("[data-material-source]")
-    .innerText();
-  if (open) {
-    const [s, p] = open.split(":");
-    await chooseSlot(page, s, p && Number(p));
-  }
-  return text.trim();
-};
+const captionOf = async (page, slot, player) =>
+  (
+    await partRow(page, slot, player)
+      .locator("[data-material-source]")
+      .textContent()
+  ).trim();
 
 // The field rows in the editor's order (utils/materials.js FIELD_ORDER,
 // which the editor reads too), but those `leaving` out: a piece's with a
@@ -443,26 +418,17 @@ const largestStep = (tops) =>
   Math.max(...tops.slice(1).map((top, i) => Math.abs(top - tops[i])));
 const movingFrames = (tops) =>
   tops.slice(1).filter((top, i) => Math.abs(top - tops[i]) > 0.5).length;
-// Glass and back move the header some 15 to 115 px (by the rows each
-// shows); the reflow's steepest frames take about a quarter of it. A jump
-// takes it in one or two frames: an eased move takes several, none more
-// than about a third of the whole.
 const MIN_FRAMES = 5;
-const SHARE = 1 / 3;
 
-test("the dialog moves smoothly as its height changes", async ({ page }) => {
+// The fields scroll inside the dialog, which keeps its height
+test("the dialog keeps its place as the fields change", async ({ page }) => {
   await saveCopy(page, "classic");
   await openMaterials(page);
   await chooseSlot(page, "flat");
   for (const texture of ["Glass", "Wood"]) {
     const stop = await watchHeader(page);
     await chooseTexture(page, texture);
-    const tops = await stop();
-    const total = Math.abs(tops.at(-1) - tops[0]);
-    // (it did move)
-    expect(total).toBeGreaterThan(10);
-    expect(movingFrames(tops)).toBeGreaterThanOrEqual(MIN_FRAMES);
-    expect(largestStep(tops)).toBeLessThanOrEqual(total * SHARE);
+    expect(largestStep(await stop()), texture).toBeLessThan(1);
   }
   await closeMaterials(page);
 });
@@ -887,14 +853,11 @@ test("Dark Squares is offered where it draws something", async ({ page }) => {
   expect(parts).not.toContain("board2");
   expect(parts).toContain("board1");
   await closeMaterials(page);
-  // and the route to it shows the list instead
+  // and the route to it shows Everything instead
   await page.evaluate(async () => {
     await window.app.$router.push("/materials/board2").catch(() => {});
   });
-  await expect(dialog(page).locator(".material-parts")).toBeVisible();
-  await expect(
-    dialog(page).locator('[data-material-editing="board2"]')
-  ).toHaveCount(0);
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "all");
   await closeMaterials(page);
 });
 
@@ -1990,7 +1953,6 @@ const closeBy = async (page, way) => {
   if (way === "Cancel") {
     await footerButton(page, "Cancel").click();
   } else if (way === "Escape") {
-    await toList(page);
     await targetButton(page, "theme").focus();
     await page.keyboard.press("Escape");
   } else {
@@ -2132,11 +2094,6 @@ const openChanged = async (page) => {
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
   await expect.poll(() => board1(page)).toBe("stone");
-  // (back on the list: Back from a part's page pushed over it returns to it)
-  await toList(page);
-  await expect
-    .poll(() => page.evaluate(() => window.app.$route.params.part || null))
-    .toBe(null);
   const opened = await historyAt(page);
   return { id, home, opened };
 };
@@ -2176,17 +2133,18 @@ for (const end of ["Back", "Cancel"]) {
     await expect(dialog(page)).toBeVisible();
     expect(await route()).toBe("materials");
     expect(await board1(page)).toBe("stone");
-    // A part's page pushed, and Back to the list: not asked
+    // A part's route pushed, and Back to the one before: not asked
     await page.evaluate(async () => {
       await window.app.$router
         .push({ name: "materials", params: { part: "cap" } })
         .catch(() => {});
     });
     await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
+    const onPart = await historyAt(page);
     await page.goBack();
     await expect
       .poll(() => page.evaluate(() => window.app.$route.params.part || null))
-      .toBe(null);
+      .toBe("all");
     await expect(discardQuestion(page)).toHaveCount(0);
     // Closed, Discard
     if (end === "Back") {
@@ -2195,7 +2153,8 @@ for (const end of ["Back", "Cancel"]) {
       await footerButton(page, "Cancel").click();
     }
     await discard(page);
-    await closedAt(page, opened);
+    // (the part's entry, pushed by hand, still counts)
+    await closedAt(page, { ...opened, opened: onPart });
   });
 }
 
@@ -2228,7 +2187,7 @@ for (const answer of ["Cancel", "Discard"]) {
         page.locator('.materials-config [class*="-enter-active"]')
       ).toHaveCount(0);
       expect(await targetShown(page)).toBe("theme");
-      await partRow(page, "all").click();
+      await chooseSlot(page, "all");
       await chooseTexture(page, "Stone");
       await expect.poll(() => board1(page)).toBe("stone");
       const opened = await historyAt(page);
@@ -2274,10 +2233,6 @@ test("A jump back two entries, then Cancel", async ({ page }) => {
       .push({ name: "materials", params: { part: "cap" } })
       .catch(() => {});
   });
-  // (the page's slide over)
-  await expect(
-    dialog(page).locator(".material-forward-enter-active")
-  ).toHaveCount(0);
   await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
   const onPart = await historyAt(page);
   await page.evaluate(() => window.history.go(-2));
@@ -2290,11 +2245,14 @@ test("A jump back two entries, then Cancel", async ({ page }) => {
   await page.goBack();
   await expect
     .poll(() => page.evaluate(() => window.app.$route.params.part || null))
-    .toBe(null);
+    .toBe("all");
   await expect(discardQuestion(page)).toHaveCount(0);
-  await expect.poll(() => historyAt(page)).toEqual(opened.opened);
+  await expect
+    .poll(() => historyAt(page))
+    .toEqual({ ...opened.opened, length: onPart.length });
   await closeMaterials(page, "/", { asks: true });
-  await closedAt(page, opened);
+  // (the part's entry, pushed by hand, still counts)
+  await closedAt(page, { ...opened, opened: onPart });
 });
 
 for (const answer of ["Discard", "Cancel"]) {
@@ -2339,7 +2297,6 @@ test("Back while the question is open, then Discard", async ({ page }) => {
 // (M-2) Shift+M closes it as its Cancel does: asked first
 test("Shift+M asks first", async ({ page }) => {
   const opened = await openChanged(page);
-  await toList(page);
   await targetButton(page, "theme").focus();
   await page.keyboard.press("Shift+M");
   await expect(discardQuestion(page)).toBeVisible();
@@ -2719,7 +2676,7 @@ test("beside each other, the separator runs to the bottom of the content", async
   const gap = () =>
     page.evaluate(() => {
       const list = document.querySelector(".materials-config-list");
-      const parts = list.querySelector(".material-parts");
+      const parts = list.querySelector("#materials-contents .q-drawer");
       const style = getComputedStyle(parts);
       return {
         border: style.borderRightWidth,
@@ -3151,73 +3108,82 @@ const expectFilled = (shape, what) => {
     expect(height, text).toBeGreaterThanOrEqual(44)
   );
 };
-// Edits the open part (a roughness of its own), then goes back to the list
-const editAndBack = async (page, key) => {
+// Edits the open part (a roughness of its own), which the list then says
+const editPart = async (page, key) => {
   const [slot, player] = key.split(":");
   const before = await sliderValue(page, "roughness");
   await setSlider(page, "roughness", before > 0.5 ? 0.2 : 0.9);
   await expect.poll(() => sliderValue(page, "roughness")).not.toBe(before);
-  await toList(page);
-  expect(await captionOf(page, slot, player && Number(player)), key).toBe(
-    "Own material"
-  );
+  await expect
+    .poll(() => captionOf(page, slot, player && Number(player)), key)
+    .toBe("Own material");
 };
 
-test("on a phone, each part opens on a page of its own", async ({ page }) => {
+test("on a phone, the parts open over the editor, which fills the sheet", async ({
+  page,
+}) => {
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 375, height: 812 });
   try {
     await openMaterials(page);
     const parts = await slotOptions(page);
     expect(parts).toHaveLength(11);
+    // Everything's editor first, the parts away
+    await expect(editing(page)).toHaveAttribute("data-material-editing", "all");
+    await expect(dialog(page).locator(".material-parts")).toBeHidden();
+    await toList(page);
     const list = await layoutOf(page);
     expect(list.layout).toBe("narrow");
     expect(list.sideways).toBe(false);
+    // (the scrim showing beside them)
+    expect(list.parts).toBeLessThan(list.content - 40);
     list.rowHeights.forEach((height) =>
       expect(height, "a part's row").toBeGreaterThanOrEqual(44)
     );
     for (const key of parts) {
       const name = (
-        await partRow(page, key).locator(".q-item__label").first().innerText()
+        await partRow(page, key).locator(".q-item__label").first().textContent()
       ).trim();
-      await partRow(page, key).click();
-      await expect(editing(page)).toHaveAttribute("data-material-editing", key);
-      // One page: the list gone, the part's name and the way back above
-      await expect(dialog(page).locator(".material-parts")).toHaveCount(0);
-      await expect(dialog(page).locator("header")).toContainText(name);
-      await expect(backButton(page)).toBeVisible();
-      await expect(
-        dialog(page).locator(".material-forward-enter-active")
-      ).toHaveCount(0);
+      await chooseSlot(page, key);
+      await expect(editing(page).locator(".material-part-name")).toHaveText(
+        name
+      );
       expectFilled(await layoutOf(page), key);
-      await editAndBack(page, key);
+      await editPart(page, key);
     }
-    await expect(dialog(page).locator("header")).toContainText("Materials");
     await closeMaterials(page);
   } finally {
     await page.setViewportSize(viewport);
   }
 });
 
-test("on a phone, a page change eases", async ({ page }) => {
+test("Escape closes the parts over the editor, and not the editor", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  const button = dialog(page).locator(".contents-btn");
+  await toList(page);
+  await expect(partRow(page, "all")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page).locator(".material-parts")).toBeHidden();
+  await expect(dialog(page)).toBeVisible();
+  await expect(button).toBeFocused();
+  // Again: the editor
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("on a phone, choosing a part leaves the sheet where it is", async ({
+  page,
+}) => {
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 375, height: 812 });
   try {
     await openMaterials(page);
-    // (Flat Edges: a page shorter than the list, which a part with a Border
-    // row, as tall as the list's cap, would not be)
-    for (const step of [
-      () => partRow(page, "flatEdge").click(),
-      () => backButton(page).click(),
-    ]) {
+    for (const part of ["flatEdge", "board"]) {
       const stop = await watchHeader(page);
-      await step();
-      const tops = await stop();
-      const total = Math.abs(tops.at(-1) - tops[0]);
-      const what = JSON.stringify(tops.map(Math.round));
-      expect(total, what).toBeGreaterThan(10);
-      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
-      expect(largestStep(tops), what).toBeLessThanOrEqual(total * SHARE);
+      await chooseSlot(page, part);
+      expect(largestStep(await stop()), part).toBeLessThan(1);
     }
     await closeMaterials(page);
   } finally {
@@ -3247,8 +3213,8 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
     for (const key of parts) {
       await partRow(page, key).click();
       await expect(editing(page)).toHaveAttribute("data-material-editing", key);
+      // (they stay)
       await expect(dialog(page).locator(".material-parts")).toBeVisible();
-      await expect(backButton(page)).toHaveCount(0);
       const shape = await layoutOf(page);
       expectFilled(shape, key);
       // the editor takes all the list leaves
@@ -3258,7 +3224,7 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
       expect(shape.editor, JSON.stringify(shape)).toBeGreaterThan(
         shape.content - 2
       );
-      await editAndBack(page, key);
+      await editPart(page, key);
     }
   } finally {
     if (maximized) {
@@ -3321,7 +3287,6 @@ const rightEdges = (page) =>
       rows: short(
         "[data-material-editing] [data-setting], [data-material-editing] .material-reset-look"
       ),
-      listRows: short("[data-material-part]"),
     };
   });
 for (const [width, height] of MAXIMIZED_SIZES) {
@@ -3363,16 +3328,6 @@ for (const [width, height] of MAXIMIZED_SIZES) {
           );
         }
       };
-      if (!wide) {
-        // The list of parts, alone
-        await toList(page);
-        const list = await rightEdges(page);
-        expect(list.listRows.length).toBeGreaterThan(0);
-        list.listRows.forEach((short) =>
-          expect(short, JSON.stringify(list)).toBeLessThanOrEqual(1)
-        );
-        check(list, "the list");
-      }
       for (const key of ["flat", "board"]) {
         await chooseSlot(page, key);
         await chooseTexture(page, "Wood");

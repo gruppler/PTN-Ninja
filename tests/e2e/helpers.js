@@ -906,7 +906,33 @@ async function silencePlaytak(page) {
   );
 }
 
+// The materials editor's parts shown (`card` its dialog): docked beside the
+// editor they already are, else opened over it with the Contents button
+const showParts = async (card) => {
+  const button = card.locator(".contents-btn");
+  if ((await button.getAttribute("aria-expanded")) !== "true") {
+    await button.click();
+  }
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(card.locator(".material-parts")).toBeInViewport();
+};
+// A part chosen there ("flat", "flat:2", …), and its editor shown
+const choosePart = async (card, part) => {
+  await showParts(card);
+  await card.locator(`[data-material-part="${part}"]`).click();
+  await expect(card.locator("[data-material-editing]")).toHaveAttribute(
+    "data-material-editing",
+    part
+  );
+  // (over the editor, the parts close)
+  if (await card.locator('[data-material-layout="narrow"]').count()) {
+    await expect(card.locator(".material-parts")).toBeHidden();
+  }
+};
+
 module.exports = {
+  choosePart,
+  showParts,
   silencePlaytak,
   reveal,
   clickBeside,

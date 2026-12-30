@@ -388,12 +388,11 @@ export default {
       );
     },
     annotationColor() {
-      const ui = this.$store.state.ui;
-      return (
-        (this.$store.state.game.arrowsEnabled
-          ? ui.arrowColor
-          : ui.highlighterColor) || ui.theme.colors.primary
-      );
+      return this.$store.getters[
+        this.$store.state.game.arrowsEnabled
+          ? "ui/arrowColor"
+          : "ui/highlighterColor"
+      ];
     },
     annotationHotkeys() {
       const { highlighter, arrows } = this.hotkeys.ANNOTATIONS;

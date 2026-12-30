@@ -46,8 +46,10 @@ import {
   checkPlyForTak,
   checkAppendPlyForTak,
   isAutoAnnotateEnabled,
+  pieceCounts,
   TAK_SIZES,
 } from "../../bots/tak-annotator";
+import { winKindLoading, withWinKinds } from "../../bots/winKind";
 
 let gamesDB;
 
@@ -2000,8 +2002,25 @@ export const SET_EVAL = function ({ commit }, args) {
   commit("SET_EVAL", args);
 };
 
-export const SET_ANALYSIS = function ({ commit }, args) {
-  commit("SET_ANALYSIS", args);
+export const SET_ANALYSIS = function ({ commit, state }, args) {
+  const tps = (args && args.tps) || state.position.tps;
+  const options = {
+    komi: Number(state.config.komi) || 0,
+    pieceCounts: pieceCounts(),
+  };
+  const analysis = withWinKinds(args, tps, options);
+  commit("SET_ANALYSIS", analysis);
+
+  // The first score to need the tak checker loads it, and is labeled again
+  // once it's there, unless something else has replaced it
+  const loading = winKindLoading();
+  if (loading) {
+    loading.then(() => {
+      if (state.analyzedPositions[tps] === analysis) {
+        commit("SET_ANALYSIS", { ...withWinKinds(args, tps, options), tps });
+      }
+    });
+  }
 };
 
 // Whether selecting a square would cycle the stone type of a ply, replacing it

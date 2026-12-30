@@ -890,7 +890,8 @@ export const SETTINGS = [
  */
 export const UNLISTED = {
   "ui:analysisSections": "layout",
-  "ui:arrowColor": "always",
+  "ui:annotationColors": "always",
+  "ui:arrowSwatch": "always",
   "ui:board25D": "board3D",
   // The Quality tier Auto settled on: the device's alone
   "ui:board3DAutoQuality": "never",
@@ -920,7 +921,7 @@ export const UNLISTED = {
   "ui:firstMoveNumber": "never",
   "ui:gameTimer": "always",
   "ui:gifConfig": "always",
-  "ui:highlighterColor": "always",
+  "ui:highlighterSwatch": "always",
   "ui:hostKeys": "never",
   "ui:inlineBranches": "always",
   "ui:isPortrait": "never",
@@ -939,7 +940,6 @@ export const UNLISTED = {
   "ui:playtakGameTypeFilter": "always",
   "ui:playtakPlayerFilter": "always",
   "ui:pngConfig": "always",
-  "ui:recentAnnotationColors": "always",
   "ui:selectedPiece": "never",
   "ui:showAllBranches": "always",
   "ui:showBoard3DBtn": "layout",

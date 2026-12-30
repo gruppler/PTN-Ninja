@@ -4,7 +4,7 @@
 // textures they draw under its name, each once, the board's first, then the
 // pieces' (task 31); a theme without shows its name alone, its row as tall
 // as before, whatever My Materials hold (task 36)
-const { test, expect } = require("./helpers");
+const { choosePart, test, expect } = require("./helpers");
 
 const OWN = "theme-list-own";
 // (the themes the guard below imports and copies, by their names' IDs)
@@ -262,7 +262,7 @@ test("a theme of your own names its materials, imported, copied or given", async
   await expect(
     dialog.locator('[data-material-target][aria-pressed="true"]')
   ).toHaveAttribute("data-material-target", "theme");
-  await dialog.locator('[data-material-part="all"]').click();
+  await choosePart(dialog, "all");
   const editing = dialog.locator("[data-material-editing]");
   await expect(editing).toHaveAttribute("data-material-editing", "all");
   await editing
@@ -352,7 +352,7 @@ test("the dialog's changes to mine leave the chosen theme's row as it is", async
   await expect(
     dialog.locator('[data-material-target][aria-pressed="true"]')
   ).toHaveAttribute("data-material-target", "mine");
-  await dialog.locator('[data-material-part="all"]').click();
+  await choosePart(dialog, "all");
   const editing = dialog.locator("[data-material-editing]");
   await expect(editing).toHaveAttribute("data-material-editing", "all");
   await editing
@@ -394,7 +394,7 @@ test("a theme of your own names materials the dialog gives it", async ({
   await expect(
     dialog.locator('[data-material-target][aria-pressed="true"]')
   ).toHaveAttribute("data-material-target", "theme");
-  await dialog.locator('[data-material-part="all"]').click();
+  await choosePart(dialog, "all");
   const editing = dialog.locator("[data-material-editing]");
   await expect(editing).toHaveAttribute("data-material-editing", "all");
   await editing
@@ -439,7 +439,7 @@ test("the theme editor's list names the theme's materials as edited", async ({
   const dialog = page.locator(".materials-config .dialog-content");
   await expect(dialog).toBeVisible();
   await expect(page.locator(".theme-config-list")).toBeVisible();
-  await dialog.locator('[data-material-part="all"]').click();
+  await choosePart(dialog, "all");
   const editing = dialog.locator("[data-material-editing]");
   await expect(editing).toHaveAttribute("data-material-editing", "all");
   await editing

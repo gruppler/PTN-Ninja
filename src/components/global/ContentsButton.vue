@@ -1,5 +1,6 @@
 <template>
-  <!-- Shows and hides a dialog's ContentsDrawer, from its header -->
+  <!-- Shows and hides a dialog's ContentsDrawer, from the left of the row above
+  it (a .row, beside the row's own control) -->
   <q-btn
     class="contents-btn"
     :class="{ 'contents-btn--open': open }"
@@ -8,7 +9,7 @@
     :aria-expanded="open ? 'true' : 'false'"
     :aria-controls="controls"
     v-on="$listeners"
-    dense
+    stretch
     flat
   >
     <hint>{{ $t("Contents") }}</hint>
@@ -28,10 +29,11 @@ export default {
 </script>
 
 <style lang="scss">
+.contents-btn {
+  flex: none;
+  width: 56px;
+}
 .contents-btn--open {
-  background-color: rgba(0, 0, 0, 0.15);
-  body.accentDark & {
-    background-color: rgba(255, 255, 255, 0.15);
-  }
+  background-color: rgba(128, 128, 128, 0.25);
 }
 </style>

@@ -5,6 +5,7 @@
 // Capstone Border (player{n}capborder) capstones' borders. A theme with
 // neither of the new ones draws as it did.
 const {
+  choosePart,
   test,
   expect,
   customSections,
@@ -343,11 +344,7 @@ test.describe("Theme editor", () => {
     await card(page).locator("[data-editor-other]").click();
     const materials = page.locator(".materials-config .dialog-content");
     await expect(materials).toBeVisible();
-    await materials.locator('[data-material-part="flat"]').click();
-    await expect(materials.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "flat"
-    );
+    await choosePart(materials, "flat");
     await materials.locator('[data-texture="glass"]').click();
     await expect.poll(() => stored(page, "player1flat")).toMatch(/80$/);
     // The Wall is still its own, and shown so
@@ -663,11 +660,7 @@ test.describe("3D", () => {
     });
     const card = page.locator(".materials-config .dialog-content");
     await expect(card).toBeVisible();
-    await card.locator('[data-material-part="flatEdge"]').click();
-    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "flatEdge"
-    );
+    await choosePart(card, "flatEdge");
     await card.locator('[data-texture="glass"]').click();
     // The theme has its own Wall now, see-through; the Capstone colour is
     // as it was
@@ -688,15 +681,7 @@ test.describe("3D", () => {
     expect(shown["2cap"].glass.face).toBe(false);
     // Glass on Capstones now: the edges stay as they are, the capstones
     // glass
-    const back = card.locator("[data-material-back]");
-    if (await back.count()) {
-      await back.click();
-    }
-    await card.locator('[data-material-part="cap"]').click();
-    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "cap"
-    );
+    await choosePart(card, "cap");
     await card.locator('[data-texture="glass"]').click();
     await expect
       .poll(async () => (await themeColors(page)).player1special)

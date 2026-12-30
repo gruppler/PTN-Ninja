@@ -15,7 +15,6 @@
 
 import { SETTINGS, UNLISTED } from "./registry";
 import { migratePieceBorders } from "../utils/pieceBorders";
-import { seedRecentAnnotationColors } from "../utils/recentColors";
 import { exportedUI, myMaterialsSetting, storedUI } from "../utils/materials";
 
 export const FORMAT = "ptn-ninja-settings";
@@ -140,22 +139,6 @@ function upgradeSettings(data) {
     if (migrated) {
       rest["ui:board3DMaterials"] = migrated;
     }
-    settings = rest;
-  }
-  // The annotation modes' Custom Color is now the first recent color
-  if (
-    "ui:highlighterCustomColor" in settings ||
-    "ui:arrowCustomColor" in settings
-  ) {
-    const {
-      "ui:highlighterCustomColor": highlighter,
-      "ui:arrowCustomColor": arrow,
-      ...rest
-    } = settings;
-    rest["ui:recentAnnotationColors"] = seedRecentAnnotationColors(
-      rest["ui:recentAnnotationColors"],
-      [highlighter, arrow]
-    );
     settings = rest;
   }
   return settings === data.settings ? data : { ...data, settings };

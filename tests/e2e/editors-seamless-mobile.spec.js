@@ -2,6 +2,7 @@
 // On a phone the materials editor and the theme editor are sheets at the
 // foot of the screen, seamless, and the board above them stays playable.
 const { test, expect, devices } = require("@playwright/test");
+const { choosePart } = require("./helpers");
 
 // The theme editor's Colors section, gone to through its Contents
 const toColors = async (card) => {
@@ -400,11 +401,8 @@ test("on a phone, a dragged height stays across a page and the other editor", as
   await open(page, "/materials", MATERIALS);
   await drag(page, MATERIALS, -(300 - (await box(page, MATERIALS)).height));
   expect((await box(page, MATERIALS)).height).toBeCloseTo(300, 0);
-  // A part's page, and back
-  await page.locator(`${MATERIALS} [data-material-part="flat"]`).tap();
-  await expect(
-    page.locator(`${MATERIALS} [data-material-editing]`)
-  ).toHaveAttribute("data-material-editing", "flat");
+  // Another part
+  await choosePart(page.locator(MATERIALS), "flat");
   await settledSheet(page, MATERIALS);
   expect((await box(page, MATERIALS)).height).toBeCloseTo(300, 0);
   // The theme editor in its place: the same height

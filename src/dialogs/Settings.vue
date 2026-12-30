@@ -19,30 +19,31 @@
             ? $t(category.label)
             : $t("Settings")
         }}
-        <template v-slot:buttons>
-          <contents-button
-            v-if="hasContents"
-            ref="contentsBtn"
-            :open="contentsOpen"
-            controls="settings-contents"
-            @click="$refs.contents.toggle()"
-          />
-        </template>
       </dialog-header>
-      <q-input
-        ref="search"
-        v-model="query"
-        :placeholder="$t('settings.Search Settings')"
-        :dark="$store.state.ui.theme.accentDark"
-        clearable
-        filled
-        square
-        dense
-      >
-        <template v-slot:prepend>
-          <q-icon name="search" />
-        </template>
-      </q-input>
+      <div class="row no-wrap">
+        <contents-button
+          v-if="hasContents"
+          ref="contentsBtn"
+          :open="contentsOpen"
+          controls="settings-contents"
+          @click="$refs.contents.toggle()"
+        />
+        <q-input
+          ref="search"
+          class="col"
+          v-model="query"
+          :placeholder="$t('settings.Search Settings')"
+          :dark="$store.state.ui.theme.accentDark"
+          clearable
+          filled
+          square
+          dense
+        >
+          <template v-slot:prepend>
+            <q-icon name="search" />
+          </template>
+        </q-input>
+      </div>
     </template>
 
     <!-- The categories and their sections: beside the settings on a wide

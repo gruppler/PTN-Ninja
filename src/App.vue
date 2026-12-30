@@ -10,6 +10,7 @@ import ICONS from "./icons";
 import { postMessage, withoutEcho } from "./utilities";
 import { isEqual, isString } from "lodash";
 import { preload as preloadTakAnnotator } from "./bots/tak-annotator";
+import { loadWinKind } from "./bots/winKind";
 import Game from "./Game";
 
 const _playtakSvgReq = require("./assets/playtak.svg");
@@ -89,6 +90,11 @@ export default {
     // the first one costs that ply its mark.
     if (this.$store.state.ui.autoAnnotateTak) {
       preloadTakAnnotator();
+    }
+    // Likewise what tells a road win from a flat win, for the first score. An
+    // embed waits for a score that needs it.
+    if (!this.$store.state.ui.embed) {
+      loadWinKind();
     }
 
     // Map icons

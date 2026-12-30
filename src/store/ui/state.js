@@ -8,7 +8,6 @@ import {
   storedUI,
 } from "../../utils/materials";
 import { migratePieceBorders } from "../../utils/pieceBorders";
-import { seedRecentAnnotationColors } from "../../utils/recentColors";
 import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
@@ -26,7 +25,11 @@ const defaultState = {
   animateBoard: true,
   // How many times as fast every board animation runs (utils/animationSpeed.js)
   animationSpeed: 1,
-  arrowColor: "",
+  // The annotation swatches' colors, by place: "" for one that follows the
+  // theme (utils/annotations.js annotationSwatchColors). Each mode's selected
+  // swatch is a place among them, the theme's primary color to start with.
+  annotationColors: [],
+  arrowSwatch: 2,
   arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
@@ -104,7 +107,7 @@ const defaultState = {
   hasChat: false,
   // Keys an embed leaves to its host (App.vue): a list, or separated by commas
   hostKeys: [],
-  highlighterColor: "",
+  highlighterSwatch: 2,
   highlightPieces: true,
   highlightSquares: true,
   inlineBranches: true,
@@ -133,9 +136,6 @@ const defaultState = {
   playtakGameTypeFilter: "",
   playtakPlayerFilter: "",
   playSpeed: 120, // Steps a minute
-  // The colors last chosen in the annotation toolbar's picker, newest first
-  // (utils/annotations.js recentAnnotationColors)
-  recentAnnotationColors: [],
   scrollNavigation: Platform.is.desktop,
   scrollThreshold: 0,
   selectedPiece: { color: 1, type: "F" },
@@ -466,24 +466,21 @@ if (!state.embed) {
   });
 }
 
-// The annotation modes' Custom Color was a setting of its own, and is now
-// the first of the recent colors: read in once, and the old keys go
-if (
-  !state.embed &&
-  (LocalStorage.has("highlighterCustomColor") ||
-    LocalStorage.has("arrowCustomColor"))
-) {
-  state.recentAnnotationColors = seedRecentAnnotationColors(
-    state.recentAnnotationColors,
-    [
-      LocalStorage.getItem("highlighterCustomColor"),
-      LocalStorage.getItem("arrowCustomColor"),
-    ]
-  );
+// The Highlighter's Custom Color was a setting of its own, and is now the last
+// swatch: read in once, and the old keys go
+if (!state.embed && LocalStorage.has("highlighterCustomColor")) {
+  const custom = LocalStorage.getItem("highlighterCustomColor");
+  if (custom && typeof custom === "string") {
+    state.annotationColors = ["", "", "", "", "", custom];
+    if (LocalStorage.getItem("highlighterColor") === custom) {
+      state.highlighterSwatch = 5;
+    }
+  }
   try {
-    LocalStorage.set("recentAnnotationColors", state.recentAnnotationColors);
+    LocalStorage.set("annotationColors", state.annotationColors);
+    LocalStorage.set("highlighterSwatch", state.highlighterSwatch);
     LocalStorage.remove("highlighterCustomColor");
-    LocalStorage.remove("arrowCustomColor");
+    LocalStorage.remove("highlighterColor");
   } catch (error) {
     // Kept for this visit; it's tried again on the next
   }

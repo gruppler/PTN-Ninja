@@ -4,6 +4,7 @@
     :value="true"
     @before-hide="beforeHide"
     @hide="$emit('hide')"
+    @maximized="maximized = $event"
     :content-class="{
       seethrough,
       disablePointerEvents,
@@ -13,30 +14,25 @@
     :no-backdrop-dismiss="themeUnsaved || seethrough"
     seamless
     ease-maximized
+    :hold-escape="contentsOpen && !docked"
     :request-close="close"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header
-        icon="materials"
-        :title="page || $t('Materials')"
-        @close="close"
-      >
-        <!-- A part's page: the way back to the list -->
-        <template v-if="page" v-slot:avatar>
+      <dialog-header icon="materials" :title="$t('Materials')" @close="close">
+        <template v-slot:buttons>
           <q-btn
-            data-material-back
-            icon="arrow_back"
-            :aria-label="$t('Back')"
-            @click="back"
+            icon="visibility_off"
+            @mousedown="hide"
+            @mouseup="unhide"
+            @touchstart="hide"
+            @touchend="unhide"
+            @click.right.prevent.stop
+            v-touch-pan.mouse.preserveCursor.prevent="unhide"
+            v-ripple="false"
             dense
             flat
-            round
-          >
-            <hint>{{ $t("Back") }}</hint>
-          </q-btn>
-        </template>
-        <template v-slot:buttons>
+          />
           <!-- The theme editor: opened beside this one on a wide
                screen, in its place on a narrow one; open, brought to the
                front, or shown if a narrow screen hides it. Never closed
@@ -52,56 +48,48 @@
           >
             <hint>{{ $t("Theme") }}</hint>
           </q-btn>
-          <q-btn
-            icon="visibility_off"
-            @mousedown="hide"
-            @mouseup="unhide"
-            @touchstart="hide"
-            @touchend="unhide"
-            @click.right.prevent.stop
-            v-touch-pan.mouse.preserveCursor.prevent="unhide"
-            v-ripple="false"
-            dense
-            flat
-          />
         </template>
       </dialog-header>
     </template>
 
-    <q-list class="materials-config-list">
-      <!-- Whose materials are edited: mine, or the theme's own -->
-      <div class="materials-target q-pa-sm">
-        <q-btn-toggle
-          :value="target"
-          @input="setTarget"
-          :options="targets"
-          class="full-width"
-          toggle-color="primary"
-          :toggle-text-color="theme.primaryDark ? 'textLight' : 'textDark'"
-          spread
-          no-caps
-          unelevated
-          dense
+    <!-- The dialog's width, which decides, maximized, whether the parts are
+         docked -->
+    <q-resize-observer @resize="dialogWidth = $event.width" />
+
+    <div class="materials-config-list column no-wrap">
+      <!-- The parts' button, and whose materials are edited: mine, or the
+           theme's own -->
+      <div class="materials-target row no-wrap">
+        <contents-button
+          ref="contentsBtn"
+          :open="contentsOpen"
+          controls="materials-contents"
+          @click="$refs.editor.toggleContents()"
         />
-      </div>
-      <!-- The set edited is not the one that shows once this closes: why,
-           and Show My Materials, which would change that -->
-      <smooth-reflow height-only>
-        <div v-if="shownHint" data-material-shown>
-          <q-item dense>
-            <q-item-section>
-              <q-item-label caption>{{ shownHint }}</q-item-label>
-            </q-item-section>
-          </q-item>
-          <setting-row v-if="offerSwitch" :entry="myMaterialsEntry" />
+        <div class="col q-pa-sm">
+          <q-btn-toggle
+            :value="target"
+            @input="setTarget"
+            :options="targets"
+            class="full-width"
+            toggle-color="primary"
+            :toggle-text-color="theme.primaryDark ? 'textLight' : 'textDark'"
+            spread
+            no-caps
+            unelevated
+            dense
+          />
         </div>
-      </smooth-reflow>
+      </div>
       <q-separator />
       <MaterialEditor
         ref="editor"
         :part="part"
         @open="openPart"
-        @page="page = $event"
+        :docked="docked"
+        :contents-width="contentsWidth"
+        @contents="contentsOpen = $event"
+        @restore-focus="focusContentsButton"
         :value="materials"
         @input="setMaterials"
         :colors="theme.colors"
@@ -109,8 +97,24 @@
         :checker="Boolean(theme.boardChecker)"
         :shaped="shaped"
         :low-quality="lowQuality"
-      />
-    </q-list>
+      >
+        <!-- The set edited is not the one that shows once this closes: why,
+             and Show My Materials, which would change that -->
+        <smooth-reflow height-only>
+          <div v-if="shownHint" data-material-shown>
+            <q-item dense>
+              <q-item-section>
+                <q-item-label caption>{{ shownHint }}</q-item-label>
+              </q-item-section>
+            </q-item>
+            <app-settings v-if="offerSwitch">
+              <setting-row :entry="myMaterialsEntry" />
+            </app-settings>
+            <q-separator />
+          </div>
+        </smooth-reflow>
+      </MaterialEditor>
+    </div>
 
     <template v-slot:footer>
       <!-- Where code is pasted by hand, when Import can't take it from the
@@ -271,16 +275,30 @@ import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 // How often a change reaches the store, and with it the board behind
 const THROTTLE = 50;
 
+// The part's editor alone (the card's width), the parts docked beside it,
+// and the narrowest the two may be, maximized: narrower, the parts are over
+// the editor. Not maximized, the card holds both in a window at least
+// DOCKED_WINDOW_WIDTH wide (the media queries below).
+const EDITOR_WIDTH = 360;
+const CONTENTS_WIDTH = 264;
+const DOCKED_WIDTH = 600;
+const DOCKED_WINDOW_WIDTH = 1400;
+
+// Setting rows inside MaterialEditor are the material's fields, by the scope
+// it provides; those in here are the app's settings, as anywhere else
+const AppSettings = {
+  provide: { settingsScope: null },
+  render(h) {
+    return h("div", this.$slots.default);
+  },
+};
+
 export default {
   name: "MaterialsConfig",
-  components: { ImportButton, MaterialEditor },
+  components: { AppSettings, ImportButton, MaterialEditor },
   props: {
     // Whether the theme editor is open too
     otherOpen: Boolean,
-    // Whether the open part's page was pushed over the list's in the
-    // history (Editors.vue keeps it): Back, and the back arrow, return to
-    // the list
-    partPushed: Boolean,
   },
   data() {
     const { ui, themeEditor } = this.$store.state;
@@ -308,8 +326,11 @@ export default {
       ),
       theme,
       name: "",
-      // The part whose page is shown alone, by name, or null
-      page: null,
+      // Whether the parts are showing, beside the editor or over it
+      contentsOpen: false,
+      maximized: false,
+      // The dialog's width (docked)
+      dialogWidth: 0,
       seethrough: false,
       disablePointerEvents: false,
     };
@@ -336,6 +357,22 @@ export default {
     // board above it
     bottom() {
       return this.$q.screen.width < this.$q.screen.sizes.sm;
+    },
+    // The parts docked beside the editor. Measured on the whole dialog, which
+    // docking doesn't widen, so it can't go back and forth.
+    docked() {
+      return this.maximized
+        ? this.dialogWidth >= DOCKED_WIDTH
+        : this.$q.screen.width >= DOCKED_WINDOW_WIDTH;
+    },
+    // Over the editor, most of the dialog's width, never all of it, so the
+    // scrim shows beside it
+    contentsWidth() {
+      if (this.docked) {
+        return CONTENTS_WIDTH;
+      }
+      const width = this.bottom ? this.$q.screen.width : EDITOR_WIDTH;
+      return Math.round(Math.min(320, width * 0.85));
     },
     // The tier the board is drawn at (Auto's may be ahead of the one
     // stored); without a scene, the one stored
@@ -531,30 +568,18 @@ export default {
     this.$store.dispatch("themeEditor/CLOSE", "materials");
   },
   methods: {
-    // A part opened: on a page of its own, over the list in the history
-    // (Back returns to the list); beside the list or in its place
-    // (`replace`), in the list's place
-    openPart(part, replace) {
-      if (part === this.part) {
-        return;
-      }
-      // (the route showing this editor, alone or with the theme editor)
-      const route = {
-        name: this.$route.name,
-        params: { part: part || undefined },
-      };
-      if (replace || !part) {
-        this.$router.replace(route);
-      } else {
-        this.$router.push(route);
+    // A part opened, in the place of the one shown: Back closes the editor
+    openPart(part) {
+      if (part !== this.part) {
+        // (the route showing this editor, alone or with the theme editor)
+        this.$router.replace({ name: this.$route.name, params: { part } });
       }
     },
-    // From a part's page to the list, as Back does
-    back() {
-      if (this.partPushed) {
-        this.$router.back();
-      } else {
-        this.openPart(null, true);
+    // The parts closed, focus goes back to their button, if it's still there
+    focusContentsButton() {
+      const button = this.$refs.contentsBtn;
+      if (button) {
+        button.$el.focus();
       }
     },
     hide(disablePointerEvents) {
@@ -825,25 +850,28 @@ export default {
 </script>
 
 <style lang="scss">
+// As tall as the dialog may be, or the sheet is: the parts, and the part's
+// editor, scroll inside it (MaterialEditor)
 .materials-config-list {
-  // (a column: the editor, beside the list of parts, fills what is left,
-  // MaterialEditor)
-  display: flex;
-  flex-direction: column;
+  flex: 1 1 100vh;
+  height: 100vh;
+  min-height: 0;
   width: 360px;
   max-width: 100%;
-  // (room for the parts beside the editor: MaterialEditor's two columns)
+  // (room for the parts beside the editor: DOCKED_WINDOW_WIDTH)
   @media (min-width: 1400px) {
     width: 660px;
   }
   .q-dialog__inner--maximized & {
     width: 100%;
-    flex: 1 1 auto;
   }
   // (a sheet across the foot of a phone's screen: its whole width)
   .q-dialog__inner--bottom & {
     width: 100%;
   }
+}
+.materials-target {
+  flex: none;
 }
 // The save row is as wide as the card, and never widens it: its hint wraps
 .materials-save {

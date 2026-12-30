@@ -1,120 +1,234 @@
 <template>
-  <div
+  <!-- A layout of its own, for the parts: they and the part's editor scroll
+       inside it -->
+  <q-layout
     class="material-editor"
-    :class="{ 'material-editor--wide': wide }"
-    :data-material-layout="wide ? 'wide' : 'narrow'"
+    :data-material-layout="docked ? 'wide' : 'narrow'"
+    view="hHh Lpr fFf"
+    container
   >
-    <q-resize-observer @resize="resize" />
-    <!-- One reflow for every change of height: the page's and the
-         fields' (nested, two would fight) -->
-    <smooth-reflow class="material-pages" height-only>
-      <div class="material-columns">
-        <!-- The parts, each with its material: tapped, its editor -->
-        <transition :name="transition">
-          <q-list
-            v-if="wide || !chosen"
-            key="parts"
-            class="material-parts"
-            tabindex="-1"
-            :dark="dark"
+    <!-- The parts, each with its material: beside the editor on a wide
+         dialog, over it on a narrow one -->
+    <contents-drawer
+      id="materials-contents"
+      ref="contents"
+      :docked="docked"
+      :width="contentsWidth"
+      storage-key="materialsContentsHidden"
+      @input="$emit('contents', $event)"
+      @restore-focus="$emit('restore-focus')"
+    >
+      <q-list class="material-parts" :dark="dark">
+        <template v-for="item in listItems">
+          <q-item-label
+            v-if="item.header"
+            :key="item.key"
+            :class="item.sub ? 'material-subgroup' : 'material-group'"
+            header
           >
-            <template v-for="item in listItems">
-              <q-item-label
-                v-if="item.header"
-                :key="item.key"
-                :class="item.sub ? 'material-subgroup' : 'material-group'"
-                header
+            {{ item.label }}
+          </q-item-label>
+          <!-- The players' pieces: the same, or each their own -->
+          <setting-row
+            v-else-if="item.sync"
+            :key="item.key"
+            :entry="syncEntry"
+            :dark="dark"
+          />
+          <div v-else-if="item.copy" :key="item.key">
+            <div v-if="!sync" class="material-copy row no-wrap q-px-sm">
+              <q-btn
+                v-for="[from, to] in copies"
+                :key="from"
+                :data-material-copy="`${from}-${to}`"
+                :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
+                :label="`${from} → ${to}`"
+                @click="copy(from, to)"
+                icon="copy"
+                class="col"
+                no-caps
+                flat
               >
-                {{ item.label }}
-              </q-item-label>
-              <!-- The players' pieces: the same, or each their own -->
-              <setting-row
-                v-else-if="item.sync"
-                :key="item.key"
-                :entry="syncEntry"
-                :dark="dark"
+                <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
+              </q-btn>
+            </div>
+          </div>
+          <q-item
+            v-else
+            :key="item.key"
+            :data-material-part="item.key"
+            :active="shown === item.key"
+            :aria-current="shown === item.key ? 'true' : null"
+            :dark="dark"
+            @click="open(item.key)"
+            clickable
+          >
+            <q-item-section avatar>
+              <div
+                class="material-swatch"
+                :class="`material-swatch--${item.look}`"
+                :style="{ backgroundColor: item.color }"
               />
-              <div v-else-if="item.copy" :key="item.key">
-                <div v-if="!sync" class="material-copy row no-wrap q-px-sm">
-                  <q-btn
-                    v-for="[from, to] in copies"
-                    :key="from"
-                    :data-material-copy="`${from}-${to}`"
-                    :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
-                    :label="`${from} → ${to}`"
-                    @click="copy(from, to)"
-                    icon="copy"
-                    class="col"
-                    no-caps
-                    flat
-                  >
-                    <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
-                  </q-btn>
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>{{ item.label }}</q-item-label>
+              <q-item-label caption>
+                <span data-material-look>{{ item.lookName }}</span>
+                ·
+                <span
+                  data-material-source
+                  :class="{ 'material-own': item.own }"
+                  >{{ item.caption }}</span
+                >
+              </q-item-label>
+            </q-item-section>
+          </q-item>
+        </template>
+      </q-list>
+    </contents-drawer>
+
+    <q-page-container>
+      <slot />
+      <!-- The part's material. One reflow for every change of height
+           (nested, two would fight) -->
+      <smooth-reflow class="material-pages" height-only>
+        <div ref="part" class="material-part" :data-material-editing="shown">
+          <!-- Its name, where its material comes from, and the way back
+                 for one of its own -->
+          <q-item class="material-source" :dark="dark" dense>
+            <q-item-section>
+              <q-item-label class="material-part-name">
+                {{ partLabel(shown) }}
+              </q-item-label>
+              <q-item-label caption data-material-part-source>
+                {{ captionOf(source) }}
+              </q-item-label>
+            </q-item-section>
+            <q-item-section v-if="source === 'own'" side>
+              <q-btn
+                data-material-use
+                :label="useLabel"
+                @click="clear"
+                icon="undo"
+                no-caps
+                flat
+                dense
+              />
+            </q-item-section>
+          </q-item>
+
+          <!-- The other parts with the same material: changed with it,
+                 or (off) this one alone -->
+          <q-item
+            v-if="linked.length"
+            data-material-linked
+            :dark="dark"
+            tag="label"
+            v-ripple
+          >
+            <q-item-section>
+              <q-item-label>
+                {{ $tc("materials.linked", linked.length) }}
+              </q-item-label>
+              <q-item-label caption>{{ linkedNames }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <q-toggle :value="linkOn" @input="setLinkOn" :dark="dark" />
+            </q-item-section>
+          </q-item>
+
+          <!-- Its texture, from swatches -->
+          <div
+            class="material-textures"
+            role="radiogroup"
+            :aria-label="$t('materials.fields.texture')"
+            @keydown="tileKey"
+          >
+            <q-btn
+              v-for="texture in textures"
+              :key="texture"
+              class="material-texture"
+              :class="{ 'material-texture--chosen': texture === look }"
+              role="radio"
+              :aria-checked="String(texture === look)"
+              :tabindex="texture === look ? 0 : -1"
+              :data-texture="texture"
+              @click="setTexture(texture)"
+              no-caps
+              flat
+            >
+              <div class="column items-center no-wrap full-width">
+                <div
+                  class="material-swatch"
+                  :class="`material-swatch--${texture}`"
+                  :style="{ backgroundColor: swatchColor(texture) }"
+                />
+                <div class="material-texture-label">
+                  {{ $t("materials.textures." + texture) }}
                 </div>
               </div>
-              <q-item
-                v-else
-                :key="item.key"
-                :data-material-part="item.key"
-                :active="wide && shown === item.key"
-                active-class="material-part--active"
-                :dark="dark"
-                @click="open(item.key)"
-                clickable
-              >
-                <q-item-section avatar>
-                  <div
-                    class="material-swatch"
-                    :class="`material-swatch--${item.look}`"
-                    :style="{ backgroundColor: item.color }"
-                  />
-                </q-item-section>
-                <q-item-section>
-                  <q-item-label>{{ item.label }}</q-item-label>
-                  <q-item-label caption>
-                    <span data-material-look>{{ item.lookName }}</span>
-                    ·
-                    <span
-                      data-material-source
-                      :class="{ 'material-own': item.own }"
-                      >{{ item.caption }}</span
-                    >
-                  </q-item-label>
-                </q-item-section>
-                <q-item-section v-if="!wide" side>
-                  <q-icon name="forward" />
-                </q-item-section>
-              </q-item>
-            </template>
-          </q-list>
-        </transition>
+            </q-btn>
+          </div>
 
-        <!-- The part's material -->
-        <transition :name="transition">
-          <div
-            v-if="shown"
-            :key="wide ? 'part' : shown"
-            class="material-part"
-            tabindex="-1"
-            :data-material-editing="shown"
-          >
-            <!-- Its name (beside the list; else in the dialog's header),
-                 where its material comes from, and the way back for one of
-                 its own -->
-            <q-item class="material-source" :dark="dark" dense>
+          <!-- A piece's border: the piece's own, whatever its texture -->
+          <setting-row v-if="borderEntry" :entry="borderEntry" :dark="dark" />
+
+          <div class="material-fields">
+            <q-item
+              v-if="sharedText"
+              data-material-shared
+              class="material-shared"
+              :dark="dark"
+              dense
+            >
               <q-item-section>
-                <q-item-label v-if="wide" class="material-part-name">
-                  {{ partLabel(shown) }}
-                </q-item-label>
-                <q-item-label caption data-material-part-source>
-                  {{ captionOf(source) }}
-                </q-item-label>
+                <q-item-label caption>{{ sharedText }}</q-item-label>
               </q-item-section>
-              <q-item-section v-if="source === 'own'" side>
+            </q-item>
+            <template v-for="entry in fieldEntries">
+              <!-- Scale, and Scale Y and Z under it while they are
+                     apart, with the link between them on Scale's label line
+                     (the sliders keep the card's width) -->
+              <div
+                v-if="entry.id === 'material:scale'"
+                :key="entry.id"
+                class="material-scale"
+              >
+                <setting-row :entry="entry" :dark="dark" />
+                <template v-if="!scaleLinked">
+                  <setting-row
+                    v-for="field in ['scaleY', 'scaleZ']"
+                    :key="field"
+                    :entry="allEntries[field]"
+                    :dark="dark"
+                  />
+                </template>
                 <q-btn
-                  data-material-use
-                  :label="useLabel"
-                  @click="clear"
+                  data-material-scale-link
+                  class="material-scale-link"
+                  :icon="scaleLinked ? 'scale_linked' : 'scale_unlinked'"
+                  :aria-label="$t('materials.sameScale')"
+                  :aria-pressed="String(scaleLinked)"
+                  :color="scaleLinked ? 'primary' : null"
+                  @click="linkScale(!scaleLinked)"
+                  flat
+                  round
+                  dense
+                >
+                  <hint>{{ $t("materials.sameScale") }}</hint>
+                </q-btn>
+              </div>
+              <setting-row v-else :key="entry.id" :entry="entry" :dark="dark" />
+            </template>
+            <!-- Back to its look's own numbers -->
+            <q-item class="material-reset-look" :dark="dark" dense>
+              <q-item-section>
+                <q-btn
+                  data-material-reset-look
+                  class="self-start"
+                  :label="resetLabel"
+                  :disable="lookIsDefault"
+                  @click="resetLook"
                   icon="undo"
                   no-caps
                   flat
@@ -122,140 +236,15 @@
                 />
               </q-item-section>
             </q-item>
-
-            <!-- The other parts with the same material: changed with it,
-                 or (off) this one alone -->
-            <q-item
-              v-if="linked.length"
-              data-material-linked
-              :dark="dark"
-              tag="label"
-              v-ripple
-            >
-              <q-item-section>
-                <q-item-label>
-                  {{ $tc("materials.linked", linked.length) }}
-                </q-item-label>
-                <q-item-label caption>{{ linkedNames }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <q-toggle :value="linkOn" @input="setLinkOn" :dark="dark" />
-              </q-item-section>
-            </q-item>
-
-            <!-- Its texture, from swatches -->
-            <div
-              class="material-textures"
-              role="radiogroup"
-              :aria-label="$t('materials.fields.texture')"
-              @keydown="tileKey"
-            >
-              <q-btn
-                v-for="texture in textures"
-                :key="texture"
-                class="material-texture"
-                :class="{ 'material-texture--chosen': texture === look }"
-                role="radio"
-                :aria-checked="String(texture === look)"
-                :tabindex="texture === look ? 0 : -1"
-                :data-texture="texture"
-                @click="setTexture(texture)"
-                no-caps
-                flat
-              >
-                <div class="column items-center no-wrap full-width">
-                  <div
-                    class="material-swatch"
-                    :class="`material-swatch--${texture}`"
-                    :style="{ backgroundColor: swatchColor(texture) }"
-                  />
-                  <div class="material-texture-label">
-                    {{ $t("materials.textures." + texture) }}
-                  </div>
-                </div>
-              </q-btn>
-            </div>
-
-            <!-- A piece's border: the piece's own, whatever its texture -->
-            <setting-row v-if="borderEntry" :entry="borderEntry" :dark="dark" />
-
-            <div class="material-fields">
-              <q-item
-                v-if="sharedText"
-                data-material-shared
-                class="material-shared"
-                :dark="dark"
-                dense
-              >
-                <q-item-section>
-                  <q-item-label caption>{{ sharedText }}</q-item-label>
-                </q-item-section>
-              </q-item>
-              <template v-for="entry in fieldEntries">
-                <!-- Scale, and Scale Y and Z under it while they are
-                     apart, with the link between them on Scale's label line
-                     (the sliders keep the card's width) -->
-                <div
-                  v-if="entry.id === 'material:scale'"
-                  :key="entry.id"
-                  class="material-scale"
-                >
-                  <setting-row :entry="entry" :dark="dark" />
-                  <template v-if="!scaleLinked">
-                    <setting-row
-                      v-for="field in ['scaleY', 'scaleZ']"
-                      :key="field"
-                      :entry="allEntries[field]"
-                      :dark="dark"
-                    />
-                  </template>
-                  <q-btn
-                    data-material-scale-link
-                    class="material-scale-link"
-                    :icon="scaleLinked ? 'scale_linked' : 'scale_unlinked'"
-                    :aria-label="$t('materials.sameScale')"
-                    :aria-pressed="String(scaleLinked)"
-                    :color="scaleLinked ? 'primary' : null"
-                    @click="linkScale(!scaleLinked)"
-                    flat
-                    round
-                    dense
-                  >
-                    <hint>{{ $t("materials.sameScale") }}</hint>
-                  </q-btn>
-                </div>
-                <setting-row
-                  v-else
-                  :key="entry.id"
-                  :entry="entry"
-                  :dark="dark"
-                />
-              </template>
-              <!-- Back to its look's own numbers -->
-              <q-item class="material-reset-look" :dark="dark" dense>
-                <q-item-section>
-                  <q-btn
-                    data-material-reset-look
-                    class="self-start"
-                    :label="resetLabel"
-                    :disable="lookIsDefault"
-                    @click="resetLook"
-                    icon="undo"
-                    no-caps
-                    flat
-                    dense
-                  />
-                </q-item-section>
-              </q-item>
-            </div>
           </div>
-        </transition>
-      </div>
-    </smooth-reflow>
-  </div>
+        </div>
+      </smooth-reflow>
+    </q-page-container>
+  </q-layout>
 </template>
 
 <script>
+import { scroll } from "quasar";
 import { intersection, isEqual, pick } from "lodash";
 import {
   BOARD_SLOTS,
@@ -348,15 +337,7 @@ const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 // The border parts
 const BORDER_SLOTS = ["flatBorder", "capBorder"];
-// The editor beside the parts, at least this wide (px): else one page at a
-// time
-const WIDE = 600;
 const round = (value) => Math.round(value * 100) / 100;
-// How a page change eases the dialog's height: as smooth-reflow does
-const PAGE_MS = 300;
-const PAGE_EASE = `${PAGE_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
-// The user's own scrolling, which ends the list's being kept in place
-const FOLLOW_ENDS = ["wheel", "touchstart", "pointerdown", "keydown"];
 
 export default {
   name: "MaterialEditor",
@@ -390,15 +371,15 @@ export default {
     dark: { type: Boolean, default: null },
     lowQuality: Boolean,
     // The part open ("flat", "flat:2" while the players differ, …), or
-    // null for the list of parts: the route's. A row tapped emits `open`
-    // (the part, and whether it replaces what is shown rather than going
-    // over it).
+    // null for Everything: the route's. A row tapped emits `open`.
     part: String,
+    // Whether the parts fit beside the editor, and how wide they are
+    // (ContentsDrawer)
+    docked: Boolean,
+    contentsWidth: Number,
   },
   data() {
     return {
-      width: 0,
-      transition: "material-forward",
       // Whether an edit changes the other parts with the same material
       // too (on each time the dialog opens), and which they are: decided
       // when a part is opened or the toggle turned on, never mid-drag
@@ -409,16 +390,13 @@ export default {
   computed: {
     // Whether the open part has a material of its own
     ownsShown() {
-      return Boolean(this.shown) && this.owns(this.shown);
+      return this.owns(this.shown);
     },
     set() {
       return normalizeMaterialSet(this.value);
     },
     sync() {
       return this.set.players.sync;
-    },
-    wide() {
-      return this.width >= WIDE;
     },
     // The part asked for, if there is one: a piece's for both players
     // while they are the same, player 1's while they differ
@@ -440,21 +418,16 @@ export default {
         (slot) => slot !== "board2" || this.checker || this.shaped
       );
     },
-    // The part whose editor shows: beside the list, Everything until one
-    // is chosen
+    // The part whose editor shows: Everything until one is chosen
     shown() {
-      return this.chosen || (this.wide ? "all" : null);
+      return this.chosen || "all";
     },
     // Its slot and player (1 with sync on, or for none)
     slot() {
-      return (this.shown || "all").split(":")[0];
+      return this.shown.split(":")[0];
     },
     player() {
-      return Number((this.shown || "all").split(":")[1]) || 1;
-    },
-    // In the dialog's header while a part's page is shown alone
-    title() {
-      return this.chosen && !this.wide ? this.partLabel(this.chosen) : null;
+      return Number(this.shown.split(":")[1]) || 1;
     },
     linkedNames() {
       return this.linked.map((part) => this.partLabel(part)).join(", ");
@@ -784,41 +757,17 @@ export default {
       ];
     },
   },
-  mounted() {
-    // Whether a page change came from the keyboard, for where focus goes
-    window.addEventListener("keydown", this.keyed, true);
-    window.addEventListener("pointerdown", this.pointed, true);
-  },
-  beforeDestroy() {
-    clearTimeout(this.easing);
-    cancelAnimationFrame(this.scrolling);
-    this.stopFollowing();
-    window.removeEventListener("keydown", this.keyed, true);
-    window.removeEventListener("pointerdown", this.pointed, true);
-  },
   watch: {
     // A piece's part is the players' together, or player 1's: the route
     // follows what is shown
-    chosen(chosen, was) {
-      if (chosen && this.part !== chosen) {
-        this.$emit("open", chosen, true);
-      }
-      if (this.wide) {
-        this.transition = "material-fade";
-      } else if (Boolean(chosen) !== Boolean(was)) {
-        this.turnPage(chosen ? "material-forward" : "material-back");
-        this.focusPage(chosen ? null : was);
-      }
-    },
-    title: {
-      handler(title) {
-        this.$emit("page", title);
-      },
-      immediate: true,
-    },
+    chosen: "followPart",
+    part: "followPart",
     shown: {
-      handler() {
+      handler(shown, was) {
         this.relink();
+        if (was) {
+          this.scrollToTop();
+        }
       },
       immediate: true,
     },
@@ -846,7 +795,7 @@ export default {
     // player's
     relink() {
       this.linked =
-        this.shown && this.slot !== "all" && this.owns(this.shown)
+        this.slot !== "all" && this.owns(this.shown)
           ? this.partKeys.filter(
               (part) =>
                 part !== this.shown &&
@@ -939,137 +888,28 @@ export default {
       this.emitted = set;
       this.$emit("input", set);
     },
-    resize({ width }) {
-      const wide = width >= WIDE;
-      if (wide !== this.wide) {
-        // (one layout for the other: no page slides in)
-        this.transition = "material-fade";
-      }
-      this.width = width;
+    // The parts shown or hidden (the dialog's button)
+    toggleContents() {
+      this.$refs.contents.toggle();
     },
-    keyed() {
-      this.byKeyboard = true;
-    },
-    pointed() {
-      this.byKeyboard = false;
-    },
-    // Focus on the page that turned in, never lost to the page's body: from
-    // the keyboard, on the back arrow going in and on the part's row coming
-    // back (`from`), where the next key is wanted; else on the page itself,
-    // which shows no ring. Only when focus was in the editor already: a
-    // page turned by Back, with focus on the board, leaves it there.
-    focusPage(from) {
-      // (as the page turns, before what had focus may be gone with it)
-      const focused = document.activeElement;
-      const had = Boolean(
-        this.$el &&
-          focused &&
-          focused.closest(".q-dialog") === this.$el.closest(".q-dialog")
-      );
-      this.$nextTick(() => {
-        if (!this.$el || !had) {
-          return;
-        }
-        const card = this.$el.closest(".dialog-content");
-        let target = null;
-        if (this.byKeyboard && card) {
-          target = from
-            ? this.$el.querySelector(`[data-material-part="${from}"]`)
-            : card.querySelector("[data-material-back]");
-        }
-        if (!target) {
-          target = this.$el.querySelector(
-            from ? ".material-parts" : ".material-part"
-          );
-        }
-        if (target) {
-          target.focus({ preventScroll: true });
-        }
-      });
-    },
-    // The list's scroll, kept where it was as the dialog eases, till the
-    // user scrolls it
-    stopFollowing() {
-      cancelAnimationFrame(this.scrolling);
-      if (this.followScroller) {
-        FOLLOW_ENDS.forEach((type) =>
-          this.followScroller.removeEventListener(type, this.stopFollowing)
-        );
-        this.followScroller = null;
+    // The route's part isn't offered (a border that is None, …): the route
+    // follows the one shown for it, even if that one was showing already
+    followPart() {
+      if (this.chosen && this.part !== this.chosen) {
+        this.$emit("open", this.chosen);
       }
     },
-    // A part's page; or, beside the list, its editor
+    // From the parts, which close if they're over the editor
     open(part) {
-      this.$emit("open", part, this.wide);
+      this.$emit("open", part);
+      this.$refs.contents.close();
     },
-    // One page for the other (the route's part changed, before it is
-    // drawn), the dialog easing to its new height. The dialog scrolls a
-    // page taller than it may be, and the reflow inside would then change
-    // its height only in the last few frames: so its own height is eased,
-    // from what it shows to what it will. Back on the list, it is scrolled
-    // where it was.
-    turnPage(transition) {
-      const scroller = this.$el && this.$el.closest(".dialog-content");
-      const pages = this.$el && this.$el.querySelector(".material-pages");
-      const from = scroller ? scroller.offsetHeight : 0;
-      this.transition = transition;
-      if (!scroller || !pages) {
-        return;
-      }
-      const back = transition === "material-back";
-      if (!back) {
-        this.listTop = scroller.scrollTop;
-      }
-      scroller.scrollTo({ top: 0 });
-      clearTimeout(this.easing);
-      cancelAnimationFrame(this.scrolling);
+    // Another part is read from its top
+    scrollToTop() {
       this.$nextTick(() => {
-        if (back && this.listTop) {
-          // (in each frame while the dialog's height eases to the list's,
-          // as far as it lets it scroll)
-          const top = this.listTop;
-          const end = performance.now() + PAGE_MS + 100;
-          const follow = () => {
-            scroller.scrollTop = top;
-            if (performance.now() < end) {
-              this.scrolling = requestAnimationFrame(follow);
-            } else {
-              this.stopFollowing();
-            }
-          };
-          this.stopFollowing();
-          this.followScroller = scroller;
-          FOLLOW_ENDS.forEach((type) =>
-            scroller.addEventListener(type, this.stopFollowing, {
-              passive: true,
-            })
-          );
-          follow();
+        if (this.$refs.part) {
+          scroll.setScrollPosition(scroll.getScrollTarget(this.$refs.part), 0);
         }
-        // (a sheet whose header was dragged to a height keeps it)
-        if (scroller.hasAttribute("data-sheet-sized")) {
-          return;
-        }
-        const columns = pages.firstElementChild;
-        const cap = parseFloat(getComputedStyle(scroller).maxHeight);
-        let to =
-          scroller.offsetHeight - pages.offsetHeight + columns.offsetHeight;
-        if (cap > 0) {
-          to = Math.min(to, cap);
-        }
-        if (Math.abs(to - from) < 1) {
-          return;
-        }
-        scroller.style.transition = "none";
-        scroller.style.height = from + "px";
-        // (the start taken before the end is given)
-        scroller.getBoundingClientRect();
-        scroller.style.transition = `height ${PAGE_EASE}`;
-        scroller.style.height = to + "px";
-        this.easing = setTimeout(() => {
-          scroller.style.transition = "";
-          scroller.style.height = "";
-        }, PAGE_MS + 50);
       });
     },
     labelOf(slot) {
@@ -1326,57 +1166,12 @@ export default {
 
 <style lang="scss">
 .material-editor {
-  // (focus is put on a page as it turns in: no ring for that)
-  .material-parts:focus,
-  .material-part:focus {
-    outline: none;
-  }
-  .material-columns {
-    position: relative;
-    // (a page sliding in or out never scrolls the dialog sideways)
-    overflow-x: clip;
-  }
+  // (what the dialog's row above leaves: MaterialsConfig)
+  flex: 1 1 0;
+  min-height: 0;
   .material-part-name {
     font-size: 1.1rem;
     padding-top: 4px;
-  }
-  // Beside each other, the two columns are the row's height, and the row
-  // fills the space the dialog gives the editor (MaterialsConfig's list, a
-  // column), so that the separator, the parts' right border, runs to the
-  // bottom of the dialog's content however short either column is. (It
-  // followed the parts' own height before, the row's items aligned to its
-  // start, and the row its content's height.)
-  &.material-editor--wide {
-    flex: 1 0 auto;
-    display: flex;
-    flex-direction: column;
-    .material-pages {
-      flex: 1 0 auto;
-      display: flex;
-      flex-direction: column;
-    }
-    .material-columns {
-      flex: 1 0 auto;
-      display: flex;
-    }
-  }
-  .material-parts {
-    min-width: 0;
-  }
-  &.material-editor--wide .material-parts {
-    flex: 0 0 300px;
-    max-width: 40%;
-    border-right: 1px solid rgba(128, 128, 128, 0.3);
-  }
-  .material-part {
-    min-width: 0;
-  }
-  &.material-editor--wide .material-part {
-    flex: 1 1 auto;
-  }
-  .material-part--active {
-    color: var(--q-color-primary);
-    background: rgba(128, 128, 128, 0.15);
   }
   .material-group {
     padding-top: 12px;
@@ -1515,43 +1310,5 @@ export default {
       );
     }
   }
-}
-
-// The pages' slide, one way and back
-.material-forward-enter-active,
-.material-forward-leave-active,
-.material-back-enter-active,
-.material-back-leave-active,
-.material-fade-enter-active,
-.material-fade-leave-active {
-  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.5, 1),
-    opacity 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
-}
-.material-forward-leave-active,
-.material-back-leave-active,
-.material-fade-leave-active {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-}
-.material-editor--wide .material-fade-leave-active {
-  left: auto;
-  width: 0;
-  overflow: hidden;
-}
-.material-forward-enter,
-.material-back-leave-to {
-  transform: translateX(48px);
-  opacity: 0;
-}
-.material-forward-leave-to,
-.material-back-enter {
-  transform: translateX(-48px);
-  opacity: 0;
-}
-.material-fade-enter,
-.material-fade-leave-to {
-  opacity: 0;
 }
 </style>

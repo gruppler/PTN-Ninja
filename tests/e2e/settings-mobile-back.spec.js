@@ -20,7 +20,7 @@ test("on a narrow screen, the header's back arrow returns to the categories", as
   await expect(page.locator('[data-category="board"]')).toBeVisible();
 });
 
-test("on a narrow screen, the header's Contents button opens every category's sections over the settings", async ({
+test("on a narrow screen, the Contents button opens every category's sections over the settings", async ({
   page,
 }) => {
   await page.goto("/settings");

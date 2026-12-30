@@ -5,7 +5,15 @@
 // and sliders while they have focus, and Escape there closes it. The theme
 // editor opens in the window's middle and is moved aside, the board in
 // sight. Closed without saving with changes, each asks first.
-const { test, expect, discard, goHome, loadPTN, reveal } = require("./helpers");
+const {
+  choosePart,
+  test,
+  expect,
+  discard,
+  goHome,
+  loadPTN,
+  reveal,
+} = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -53,20 +61,19 @@ const EDITORS = {
     route: "/materials",
     selector: ".materials-config .dialog-content",
     async slider(card) {
-      await card.locator('[data-material-part="all"]').click();
-      await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-        "data-material-editing",
-        "all"
-      );
+      await choosePart(card, "all");
       return card
         .locator('[data-setting="material:roughness"]')
         .first()
         .locator('[role="slider"]');
     },
-    field: (card) => card.locator('[data-material-part="all"]'),
-    control: (card) => card.locator('[data-material-part="flat"]'),
+    field: (card) => card.locator('[data-material-target="mine"]'),
+    // (a texture: Enter chooses it)
+    control: (card) => card.locator('[data-texture="wood"]'),
     worked: async (card) =>
-      (await card.locator('[data-material-editing="flat"]').count()) > 0,
+      (await card
+        .locator('[data-texture="wood"]')
+        .getAttribute("aria-checked")) === "true",
   },
 };
 
@@ -353,44 +360,15 @@ test.describe("the materials editor's pages", () => {
     page,
   }) => {
     const card = await open(page, EDITORS.materials);
-    await card.locator('[data-material-part="flat"]').click();
-    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "flat"
-    );
-    // (focus on the page itself, as a tap leaves it)
+    await choosePart(card, "flat");
+    // (a tap on the part's name, not a control, leaves focus on the editor)
+    await card.locator(".material-part-name").click();
     await expect.poll(() => inCard(page)).toBe(true);
-    expect(
-      await page.evaluate(() =>
-        document.activeElement.matches(".material-part")
-      )
-    ).toBe(true);
     expect(await ownedKey(page, " ")).toBe(false);
     expect(await ownedKey(page, "Enter")).toBe(false);
     // While on a control of its own they are its
-    await card.locator("[data-material-back]").focus();
+    await card.locator(".contents-btn").focus();
     expect(await ownedKey(page, "Enter")).toBe(true);
-  });
-
-  test("Back with focus outside the editor leaves focus outside", async ({
-    page,
-  }) => {
-    const card = await open(page, EDITORS.materials);
-    await card.locator('[data-material-part="flat"]').click();
-    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "flat"
-    );
-    await page.evaluate(() => document.activeElement.blur());
-    expect(await inCard(page)).toBe(false);
-    await page.goBack();
-    await expect(card.locator(".material-parts")).toBeVisible();
-    await expect(
-      page.locator(
-        ".material-forward-leave-active, .material-back-enter-active"
-      )
-    ).toHaveCount(0);
-    expect(await inCard(page)).toBe(false);
   });
 });
 

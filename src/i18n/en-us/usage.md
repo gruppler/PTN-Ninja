@@ -10,7 +10,7 @@ PTN Ninja is an editor and viewer for [Portable Tak Notation (PTN)](https://usta
 - Press <kbd>P</kbd> or <kbd>Ctrl</kbd><kbd>,</kbd> to open **Settings** from the main menu.
 - Press <kbd>Ctrl</kbd><kbd>/</kbd> to see a searchable list of hotkeys.
 - Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
-- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
+- **Click** the **Contents** button, left of the search field, to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn **UI Hints** on or off in **Settings** under General.
 - With a mouse or pen, move a dialog out of the way by **dragging** its header. It opens in the center again next time.
 - **Click** the maximize button, in most dialogs' headers, to fill the screen's height with it, or to restore it. Restored, it goes back to where you'd moved it. Each dialog remembers whether it's maximized.
@@ -304,24 +304,25 @@ Annotations belong to the position you draw them on. Step through the game and e
 
 While you annotate, the toolbar under the board holds the tools:
 
-| Control            | What it does                                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **Mode switch**    | Switches between the Highlighter and Arrows.                                                                       |
-| **Color picker**   | Picks any color. It offers your theme's main colors, and a green and a red.                                        |
-| **Swatches**       | Your most recent colors (up to six; three on a phone), always including the selected one. **Click** one to use it. |
-| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too).                                   |
-| **Save**           | Saves all annotations to the game's notes.                                                                         |
-| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.                                          |
+| Control            | What it does                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| **Mode switch**    | Switches between the Highlighter and Arrows.                                                         |
+| **Color picker**   | Changes the selected swatch to any color. It offers your theme's main colors, and a green and a red. |
+| **Swatches**       | Six colors (three on a phone), always including the selected one. **Click** one to use it.           |
+| **Undo**, **Redo** | Undo or redo your highlights and arrows (<kbd>Ctrl</kbd><kbd>Z</kbd> works too).                     |
+| **Save**           | Saves all annotations to the game's notes.                                                           |
+| **Clear**          | Clears this position's annotations. With none left, it becomes **Close**.                            |
 
-- Each mode keeps its own selected color.
-- The swatches start with your theme's colors. Each color you pick in the picker goes first, and the oldest drops off. Swatches and hotkeys select a color without moving it.
+- Each mode keeps its own selected swatch.
+- Each swatch keeps its place. Those you haven't changed follow your theme's colors.
+- Changing a swatch doesn't change what you've already drawn.
 - Hotkeys while annotating:
 
-| Hotkey                                   | Action                                                        |
-| ---------------------------------------- | ------------------------------------------------------------- |
-| <kbd>\`</kbd>, <kbd>1</kbd>–<kbd>5</kbd> | Use recent color 1–6                                          |
-| <kbd>Esc</kbd> or <kbd>C</kbd>           | Clear this position's annotations, or close if there are none |
-| <kbd>H</kbd>, <kbd>A</kbd>               | Switch to the Highlighter or Arrows, or close the open one    |
+| Hotkey                         | Action                                                        |
+| ------------------------------ | ------------------------------------------------------------- |
+| <kbd>1</kbd>–<kbd>6</kbd>      | Use swatch 1–6                                                |
+| <kbd>Esc</kbd> or <kbd>C</kbd> | Clear this position's annotations, or close if there are none |
+| <kbd>H</kbd>, <kbd>A</kbd>     | Switch to the Highlighter or Arrows, or close the open one    |
 
 ### Keeping Annotations
 
@@ -414,10 +415,9 @@ In the 3D view, each part of the board and pieces is made of a material. **Edit 
 
 :::
 
-- The editor lists the parts, each with a swatch of its material, the material's name and where it comes from.
-- Tap a part to edit it.
-  - On a narrow screen it opens on a page of its own: the back arrow, or your device's Back, returns to the list.
-  - On a wide or maximized dialog, the list stays on the left.
+- **Click** the **Contents** button at the top left for the list of parts, each with a swatch of its material, the material's name and where it comes from.
+- Choose a part to edit it. The editor starts on Everything.
+- On a wide screen, the list stays beside the editor, and the button hides it.
 
 :::
 
@@ -514,7 +514,7 @@ The pieces can be glass, but not the board or the frame. A part is glass when it
 
 #### Each Player's Materials
 
-**Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials.
+**Same Materials for Both Players**, in the list of parts under Pieces and on by default, gives both players' pieces the same materials.
 
 - Turn it off to give each player their own.
 - **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.

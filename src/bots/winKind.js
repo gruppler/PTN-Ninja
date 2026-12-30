@@ -1,26 +1,75 @@
 // How a line an engine has as a forced win ends the game, read off the line
 // itself: by road, on flats, or drawn.
 //
-// A line that ends in a road isn't always a road win. When the game is about
-// to end on flats and the winner is ahead on them, the loser has nothing
-// better than a move that lets a road through, or the winner simply takes a
-// road instead of the last flat: the road is there because of the flat win
-// (a gaelet), not the other way round. So a road at the end of a longer line
-// counts as a flat win when the flat win was right there:
+// A line that ends in a road isn't always a road win. A road is forced only if
+// the loser couldn't have stopped it. If they could have, but only to lose on
+// flats to the winner's next move, the road is there because of the flat win
+// (a gaelet), not the other way round. That the winner had a flat win too
+// doesn't matter: a road nothing stops is a road win, even with the last piece
+// or on the last square.
 //
-//   - the winning move also ends the game on flats, in the winner's favor;
-//   - the winner could have placed a piece instead and won on flats; or
-//   - the loser's last move was the only way to put off that flat win: any
-//     flat they placed instead would have lost on flats at once, or on the
-//     winner's next placement.
+// Nor does it matter that the loser could have ended the game on flats
+// themselves, with their last piece or on the last square. That loses on the
+// spot, sooner than the road, so it's no defense, and the Tinuë Solver doesn't
+// count it as one either.
 //
-// Uses tps-ninja's Board, the model the thumbnails use, so playing out a few
-// moves doesn't take a whole Game.
+// So every move the loser had is tried in place of their last one, whether
+// that one let the road through or made it for the winner. The line counts as
+// a flat win if any of them leaves the winner no road at once and loses on
+// flats to the winner's next move.
+//
+// It's a reading of the end of one line, not a proof: an earlier defense
+// could still have turned the road into a flat win.
+//
+// tps-ninja's Board plays the line, and the tak checker's wasm tries the
+// moves (`is_gaelet`, in the `tak-checker` crate). The page loads its own copy
+// of it, apart from the tak annotator's worker: a score needs its answer at
+// once, which takes a few milliseconds at most. The app loads it at startup; an
+// embed, where no engine runs, only once its host sends a score that needs it.
 
 import { Board } from "tps-ninja/src/Board.js";
 import { Ply } from "tps-ninja/src/Ply.js";
 
-const COLUMNS = "abcdefgh";
+/* global wasm_bindgen */
+
+let isGaelet = null;
+let failed = false;
+let loading = null;
+
+/**
+ * Load the tak checker, once.
+ *
+ * @returns {Promise<void>} once it's loaded, or can't be
+ */
+export function loadWinKind() {
+  if (!loading) {
+    loading = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/tak-checker/tak_checker.js";
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Couldn't load the tak checker"));
+      document.head.appendChild(script);
+    })
+      .then(() =>
+        wasm_bindgen({ module_or_path: "/tak-checker/tak_checker_bg.wasm" })
+      )
+      .then(() => {
+        isGaelet = wasm_bindgen.is_gaelet;
+      })
+      .catch((error) => {
+        console.error(error);
+        failed = true;
+      });
+  }
+  return loading;
+}
+
+// The load under way, if there is one
+export const winKindLoading = () => (isWinKindReady() ? null : loading);
+
+// Whether a road's kind can be told yet, or never will be. Until then a line
+// that ends in a road is taken for a road win.
+export const isWinKindReady = () => failed || !!isGaelet;
 
 // `komi` in flats; `pieceCounts` as [flats1, caps1, flats2, caps2] for a game
 // that sets its own
@@ -35,35 +84,6 @@ const boardOptions = (tps, { komi, pieceCounts } = {}) => {
   }
   return options;
 };
-
-const emptySquares = (board) => {
-  const empty = [];
-  board.squares.forEach((row, y) =>
-    row.forEach((square, x) => {
-      if (!square.pieces.length) {
-        empty.push(COLUMNS[x] + (y + 1));
-      }
-    })
-  );
-  return empty;
-};
-
-// The pieces a player has left to place, as { flat, cap, total }
-const reserve = (board, player) => {
-  const flat =
-    board.pieceCounts[player].flat - board.pieces.played[player].flat.length;
-  const cap =
-    board.pieceCounts[player].cap - board.pieces.played[player].cap.length;
-  return { flat, cap, total: flat + cap };
-};
-
-// Who is ahead on flats, komi included, or 0
-const flatLeader = (board) =>
-  board.flats[0] === board.flats[1]
-    ? 0
-    : board.flats[0] > board.flats[1]
-    ? 1
-    : 2;
 
 // "R", "F" or "D", and the winner, of a game that has ended
 const ending = (board) => {
@@ -83,86 +103,6 @@ const ending = (board) => {
   }
 };
 
-// The board after placing a piece of the mover's on `square`: a flat, or
-// their capstone if that's all they have. Null if it can't be played.
-const afterPlacement = (tps, square, options) => {
-  try {
-    const board = new Board(boardOptions(tps, options));
-    const left = reserve(board, board.player);
-    if (!left.total) {
-      return null;
-    }
-    board.doPly(new Ply((left.flat ? "" : "C") + square));
-    return board;
-  } catch (error) {
-    return null;
-  }
-};
-
-// How `winner`, to move, can win at once by placing a piece: { road, flats }
-const winsByPlacing = (tps, winner, options) => {
-  const wins = { road: false, flats: false };
-  let board;
-  try {
-    board = new Board(boardOptions(tps, options));
-  } catch (error) {
-    return wins;
-  }
-  if (board.errors.length || board.isGameEnd || board.player !== winner) {
-    return wins;
-  }
-  emptySquares(board).forEach((square) => {
-    const after = afterPlacement(tps, square, options);
-    const end = after && ending(after);
-    if (end && end.winner === winner) {
-      wins[end.kind === "R" ? "road" : "flats"] = true;
-    }
-  });
-  return wins;
-};
-
-// Whether the loser, to move, only puts off a flat loss by not placing a
-// flat: every flat they could place loses, at once or to a piece the winner
-// places next, and at least one of them loses on flats alone, with no road
-// for the winner to take instead
-const placingLosesOnFlats = (tps, winner, options) => {
-  let board;
-  try {
-    board = new Board(boardOptions(tps, options));
-  } catch (error) {
-    return false;
-  }
-  if (board.errors.length || board.isGameEnd || board.player === winner) {
-    return false;
-  }
-  const empty = emptySquares(board);
-  // Nothing ends on flats within two placements otherwise
-  if (
-    !empty.length ||
-    (empty.length > 2 &&
-      reserve(board, 1).total > 1 &&
-      reserve(board, 2).total > 1)
-  ) {
-    return false;
-  }
-  let onFlatsAlone = false;
-  const allLose = empty.every((square) => {
-    const after = afterPlacement(tps, square, options);
-    if (!after) {
-      return false;
-    }
-    const end = ending(after);
-    if (end) {
-      onFlatsAlone = onFlatsAlone || end.kind === "F";
-      return end.winner === winner;
-    }
-    const wins = winsByPlacing(after.getTPS(), winner, options);
-    onFlatsAlone = onFlatsAlone || (wins.flats && !wins.road);
-    return wins.flats || wins.road;
-  });
-  return allLose && onFlatsAlone;
-};
-
 /**
  * @param {string} rootTps - the position the line starts from
  * @param {string[]} pv - the line's plies
@@ -179,17 +119,13 @@ export function lineWinKind(rootTps, pv, options = {}) {
     if (board.errors.length) {
       return null;
     }
-    // The positions before each of the last two plies played
-    let before = null;
-    let beforeThat = null;
-    let played = 0;
+    // The position before each player's last move
+    const before = {};
     for (const move of pv) {
       const text = String(move || "").trim();
       if (!text) continue;
-      beforeThat = before;
-      before = board.getTPS();
+      before[board.player] = board.getTPS();
       board.doPly(new Ply(text));
-      played++;
       if (board.isGameEnd) {
         break;
       }
@@ -198,25 +134,46 @@ export function lineWinKind(rootTps, pv, options = {}) {
     if (!end) {
       return null;
     }
-    if (end.kind !== "R" || played < 2) {
-      // A road played at once is a road, whatever else was there
-      return end.kind;
+    if (end.kind === "R") {
+      // Without a move of the loser's, nothing was forced: a road played at
+      // once is a road, whatever else was there
+      const tps = before[end.winner === 1 ? 2 : 1];
+      if (!isWinKindReady()) {
+        loadWinKind();
+      } else if (tps && isGaelet) {
+        const { komi = 0, pieceCounts = [] } = options;
+        if (isGaelet(tps, board.size, komi, ...pieceCounts)) {
+          return "F";
+        }
+      }
     }
-    const { winner } = end;
-    const endsOnFlats =
-      !emptySquares(board).length ||
-      !reserve(board, 1).total ||
-      !reserve(board, 2).total;
-    if (
-      (endsOnFlats && flatLeader(board) === winner) ||
-      winsByPlacing(before, winner, options).flats ||
-      placingLosesOnFlats(beforeThat, winner, options)
-    ) {
-      return "F";
-    }
-    return "R";
+    return end.kind;
   } catch (error) {
     // Partial info lines often carry moves that can't be played
     return null;
   }
+}
+
+/**
+ * An analysis from an embed's host, with each solved score that doesn't say
+ * how the game ends (W5) given the kind of win its line shows (R5 or F5). One
+ * whose line stops short of the end is left as it is.
+ *
+ * @param {object} analysis - as SET_ANALYSIS takes it
+ * @param {string} tps - the position it's for
+ * @param {{ komi?: number, pieceCounts?: number[] }} [options]
+ */
+export function withWinKinds(analysis, tps, options) {
+  const labeled = (item) => {
+    if (!item || !/^[WL]\d*$/.test(item.scoreText)) return item;
+    const pv = Array.isArray(item.pv)
+      ? item.pv
+      : String(item.pv || "").split(/\s+/);
+    const kind = lineWinKind(tps, pv, options);
+    return kind ? { ...item, scoreText: kind + item.scoreText.slice(1) } : item;
+  };
+  const result = labeled(analysis);
+  return result && Array.isArray(result.suggestions)
+    ? { ...result, suggestions: result.suggestions.map(labeled) }
+    : result;
 }

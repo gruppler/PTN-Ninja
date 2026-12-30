@@ -1074,7 +1074,7 @@ test.describe("settings dialog", () => {
     await expect(links).toHaveCount(0);
   });
 
-  test("the header's Contents button hides the categories and shows them again", async ({
+  test("the Contents button hides the categories and shows them again", async ({
     page,
   }) => {
     await openSettings(page, "/settings/analysis");
