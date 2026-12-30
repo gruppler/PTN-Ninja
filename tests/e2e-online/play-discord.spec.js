@@ -491,6 +491,7 @@ test("a draw is offered, shown as mine, and not withdrawn", async ({
   });
   await expect(control(page, "draw")).toBeDisabled();
   await expect(control(page, "draw")).toHaveClass(/bg-primary/);
+  await expect(control(page, "draw")).toHaveCSS("opacity", "0.7");
   await expectHint(page, "draw", "You offered a draw");
   await expect(page.locator(".request-menu")).toHaveCount(0);
 });
@@ -561,4 +562,96 @@ test("a refused resignation shows takBot's reason", async ({ page }) => {
     timeout: TIMEOUT,
   });
   await expect(control(page, "resign")).toBeEnabled();
+});
+
+/** Open a game whose two seats the signed-in account's Discord account holds */
+async function openAgainstMyself(page) {
+  const discordId = unique();
+  await signInAccount(page);
+  await connectDiscord(page, discordId);
+  return openGame(page, [discordId, discordId]);
+}
+
+test("a draw against myself ends the game, so it's confirmed first", async ({
+  page,
+}) => {
+  const id = await openAgainstMyself(page);
+  await expectHint(page, "draw", "Offer Draw");
+  await control(page, "draw").click();
+  await expect(dialog(page)).toContainText("Accept the draw and end the game?");
+  await answerDialog(page, "Cancel");
+  await page.waitForTimeout(1000);
+  expect(await requestsFor(id)).toEqual([]);
+
+  await control(page, "draw").click();
+  await answerDialog(page, "OK");
+  await expectRequest(id, "draw", 3);
+});
+
+test("a game that ends while resigning is confirmed says so", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await control(page, "resign").click();
+  await expect(dialog(page)).toBeVisible();
+  await setTakbotPlies(id, PLIES, {
+    tps: BLACK_TO_MOVE,
+    hasEnded: true,
+    result: "1-0",
+  });
+  await page.waitForFunction(
+    () => window.app.$store.getters["online/hasEnded"],
+    null,
+    { timeout: TIMEOUT }
+  );
+  await answerDialog(page, "OK");
+
+  await expect(notification(page)).toContainText("The game has already ended");
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+test("a move by the opponent leaves a pending resignation pending", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await control(page, "resign").click();
+  await answerDialog(page, "OK");
+  await expectRequestCount(id, 1);
+  await setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 });
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await page.waitForTimeout(500);
+  await expect(control(page, "resign")).toBeDisabled();
+  await expect(control(page, "draw")).toBeDisabled();
+
+  takbot(id, { status: "rejected", reason: SENTENCE });
+  await expect(control(page, "resign")).toBeEnabled({ timeout: TIMEOUT });
+});
+
+test("the Undo shortcut removes only an unsent move", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id && request.type === "move"
+      ? {
+          status: "done",
+          apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+        }
+      : null
+  );
+  await clickSquare(page, "d4");
+  await expect(control(page, "undo")).toBeEnabled({ timeout: TIMEOUT });
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toEqual([]);
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  // The shortcut does work: it removes a move that's waiting to be sent
+  await setDrawOffer(id, null);
+  await expectLocalPlies(page, PLIES);
+  await sendManually(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await page.keyboard.press("Control+z");
+  await expectLocalPlies(page, PLIES);
+  expect(await requestsFor(id)).toEqual([]);
 });

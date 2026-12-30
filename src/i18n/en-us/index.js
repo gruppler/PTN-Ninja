@@ -710,6 +710,7 @@ export default {
     "Engine unavailable": "The selected engine is currently unavailable",
     Expired: "takBot didn't get to that in time. Please try again.",
     "Game does not exist": "That game does not exist.",
+    "Game has already ended": "The game has already ended.",
     "Game unavailable": "That game is unavailable.",
     Interrupted:
       "takBot was interrupted. Check the game, and try again if needed.",
@@ -755,6 +756,7 @@ export default {
     "Invalid tps": "Invalid TPS",
     "Missing board size": "Missing board size",
     "Name already set": "This account already has a player name.",
+    "No active game": "No game is open.",
     "No open seats": "The game has no open seats",
     "Not in the server": "You're not in that game's Discord server.",
     "Not signed in": "You're not signed in. Reload the page and try again.",

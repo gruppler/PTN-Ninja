@@ -145,6 +145,7 @@
           :class="{
             'request-pending': myDraw || drawOffer === 'mine',
             'opponent-request': theirDraw || drawOffer === 'theirs',
+            'draw-offered': drawOffer === 'mine',
           }"
           @touchstart="vibrate"
           @click="draw"
@@ -289,6 +290,7 @@ export default {
       isMirrored: "online/isMirrored",
       canAct: "online/canAct",
       canUndoMove: "online/canUndoMove",
+      playsBothSeats: "online/playsBothSeats",
       drawOffer: "online/drawOffer",
     }),
     game() {
@@ -471,7 +473,7 @@ export default {
       if (this.canUndo) {
         this.undo();
       } else if (this.canUndoSent) {
-        this.callRequest("undo", "UNDO_MOVE");
+        this.askTakbot("undo", "UNDO_MOVE");
       } else if (this.canTakeback) {
         this.request("takeback", this.myTakeback);
       }
@@ -486,11 +488,16 @@ export default {
         this.confirm("Accept Draw", "confirm.acceptDraw", () => {
           // A move since then has ended the offer
           if (this.drawOffer === "theirs") {
-            this.callRequest("draw", "OFFER_DRAW");
+            this.askTakbot("draw", "OFFER_DRAW");
           }
         });
+      } else if (this.playsBothSeats) {
+        // takBot ends the game at once
+        this.confirm("Offer Draw", "confirm.acceptDraw", () =>
+          this.askTakbot("draw", "OFFER_DRAW")
+        );
       } else {
-        this.callRequest("draw", "OFFER_DRAW");
+        this.askTakbot("draw", "OFFER_DRAW");
       }
     },
     // Make a request, or withdraw mine
@@ -513,7 +520,7 @@ export default {
       if (this.busy) {
         return;
       }
-      const before = this.outcome();
+      const before = this.pendingRequest;
       this.busy = type;
       try {
         await this.$store.dispatch(`online/${action}`, payload);
@@ -522,7 +529,7 @@ export default {
         this.busy = null;
         return;
       }
-      if (this.outcome() !== before) {
+      if (this.pendingRequest !== before) {
         this.busy = null;
       } else {
         clearTimeout(this.busyTimer);
@@ -531,15 +538,44 @@ export default {
         }, 5000);
       }
     },
+    // Ask takBot to act. The button of the request's type is busy until takBot
+    // has answered and the game shows what that request does, which can arrive
+    // a moment later. Other changes, like a move by the opponent, leave it busy
+    async askTakbot(type, action) {
+      if (this.busy) {
+        return;
+      }
+      const count = this.syncedPlyCount;
+      const isReflected = () =>
+        this.hasEnded ||
+        (type === "draw" && this.drawOffer === "mine") ||
+        (type === "undo" && this.syncedPlyCount < count);
+      clearTimeout(this.busyTimer);
+      this.busy = type;
+      try {
+        await this.$store.dispatch(`online/${action}`);
+      } catch (error) {
+        // Shown by the action
+        this.settle();
+        return;
+      }
+      if (isReflected()) {
+        this.settle();
+      } else {
+        this.isReflected = isReflected;
+        this.busyTimer = setTimeout(this.settle, 5000);
+      }
+    },
     settle() {
       clearTimeout(this.busyTimer);
+      this.isReflected = null;
       this.busy = null;
     },
-    // What in the game changes once a request has taken effect
-    outcome() {
-      return this.isMirrored
-        ? `${this.syncedPlyCount} ${this.drawOffer} ${this.hasEnded}`
-        : this.pendingRequest;
+    // Settle an answered request to takBot once the game shows its outcome
+    checkOutcome() {
+      if (this.isReflected && this.isReflected()) {
+        this.settle();
+      }
     },
     confirm(title, message, onOk) {
       this.$q
@@ -556,7 +592,7 @@ export default {
       if (this.canResign) {
         this.confirm("Resign", "confirm.resign", () => {
           if (this.isMirrored) {
-            this.callRequest("resign", "RESIGN");
+            this.askTakbot("resign", "RESIGN");
           } else {
             // Shown by the action
             this.$store.dispatch("online/RESIGN").catch(() => {});
@@ -614,15 +650,17 @@ export default {
       this.settle();
     },
     hasEnded() {
-      this.settle();
-    },
-    drawOffer() {
-      this.settle();
-    },
-    syncedPlyCount() {
       if (this.isMirrored) {
+        this.checkOutcome();
+      } else {
         this.settle();
       }
+    },
+    drawOffer() {
+      this.checkOutcome();
+    },
+    syncedPlyCount() {
+      this.checkOutcome();
     },
   },
   beforeDestroy() {
@@ -642,7 +680,7 @@ export default {
     opacity: 0.3 !important;
 
     // My draw offer to takBot stays lit, with nothing more to press
-    &.request-pending {
+    &.draw-offered {
       opacity: 0.7 !important;
     }
   }

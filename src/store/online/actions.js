@@ -689,12 +689,19 @@ export const OFFER_DRAW = (context) => askTakbot(context, "draw");
 export const RESIGN = async function (context) {
   const game = this.state.game;
 
+  // Each refusal is shown here, as the server's and takBot's are below
+  const refuse = (reason) => {
+    const error = new Error(reason);
+    notifyError(error);
+    throw error;
+  };
+
   if (!game || !game.config || !game.config.id) {
-    throw new Error("No active game");
+    refuse("No active game");
   }
 
   if (context.getters.hasEnded) {
-    throw new Error("Game has already ended");
+    refuse("Game has already ended");
   }
 
   if (context.getters.isMirrored) {

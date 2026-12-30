@@ -164,6 +164,15 @@ export const hasOpponent = (state, getters) => {
 export const canAct = (state, getters) =>
   Boolean(getters.isMirrored && getters.mySeat && !getters.hasEnded);
 
+// Whether the user holds both seats of the mirrored game they're playing
+export const playsBothSeats = (state, getters) => {
+  if (!getters.canAct) {
+    return false;
+  }
+  const [id1, id2] = state.currentGame.game.config.discordIds;
+  return id1 === id2;
+};
+
 // Whether takBot would take back my last move in a mirrored game: it was mine,
 // so the opponent hasn't answered it, and none of mine is waiting to be sent.
 // Playing both seats, the last move is always mine
@@ -171,8 +180,7 @@ export const canUndoMove = (state, getters) => {
   if (!getters.canAct || getters.unsentPly || !getters.syncedPlyCount) {
     return false;
   }
-  const [id1, id2] = state.currentGame.game.config.discordIds;
-  return id1 === id2 || !getters.isMyTurn;
+  return getters.playsBothSeats || !getters.isMyTurn;
 };
 
 // Who has a draw offer standing in a mirrored game I'm playing: "mine",
