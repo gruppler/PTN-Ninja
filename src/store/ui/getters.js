@@ -76,11 +76,16 @@ export const playerIcon =
   };
 
 // The icon of an online game: Discord's for a game mirrored from there that
-// the viewer holds no seat in, else the seat's
+// the viewer holds no seat in, both players' for one they play against
+// themselves, else their seat's
 export const onlineGameIcon = (state, getters) => (game) => {
   const config = (game && game.config) || {};
-  return (isMirrored(game) || isMirrored(config)) && !config.player
-    ? "discord"
+  if ((isMirrored(game) || isMirrored(config)) && !config.player) {
+    return "discord";
+  }
+  const ids = config.discordIds;
+  return config.player && Array.isArray(ids) && ids[0] && ids[0] === ids[1]
+    ? getters.playerIcon("tie")
     : getters.playerIcon(config.player, config.isPrivate);
 };
 

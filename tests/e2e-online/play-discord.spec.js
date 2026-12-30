@@ -635,6 +635,25 @@ test("a draw against myself ends the game, so it's confirmed first", async ({
   await expectRequest(id, "draw", 3);
 });
 
+test("a game against myself shows both players' icon, not one seat's", async ({
+  page,
+}) => {
+  await openAgainstMyself(page);
+  const icons = () =>
+    page.evaluate(() => {
+      const { state, getters } = window.app.$store;
+      return {
+        mine: getters["ui/onlineGameIcon"]({ config: state.game.config }),
+        both: getters["ui/playerIcon"]("tie"),
+        one: getters["ui/playerIcon"](state.game.config.player),
+      };
+    });
+  await expect
+    .poll(async () => (await icons()).mine)
+    .toBe((await icons()).both);
+  expect((await icons()).one).not.toBe((await icons()).both);
+});
+
 test("a game that ends while resigning is confirmed says so", async ({
   page,
 }) => {
