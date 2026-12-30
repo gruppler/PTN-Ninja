@@ -309,7 +309,7 @@
         >
           <div>{{ $t("hint.gameLockedSignIn") }}</div>
           <q-btn
-            @click="signInWithDiscord"
+            @click="signInWithDiscord()"
             :label="$t('Sign in with Discord')"
             icon="discord"
             color="primary"
@@ -1327,15 +1327,6 @@ export default {
       if (this.$store.state.game.list.length > 1) {
         this.$refs.gameSelector.select(1);
       }
-    },
-    signInWithDiscord() {
-      const start = () =>
-        this.$store
-          .dispatch("online/DISCORD_START", {
-            returnTo: this.$route.fullPath,
-          })
-          .catch(this.notifyError);
-      this.confirmLeavingGames(start);
     },
     // Mark the chat unread for a message that wasn't there when the game's
     // chat was first read from the server, unless the tab is open

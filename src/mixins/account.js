@@ -17,6 +17,14 @@ export default {
         proceed();
       }
     },
+    // Sign in with Discord, then come back to `returnTo`
+    signInWithDiscord(returnTo = this.$route.fullPath) {
+      this.confirmLeavingGames(() =>
+        this.$store
+          .dispatch("online/DISCORD_START", { returnTo })
+          .catch(this.notifyError)
+      );
+    },
     // An account that signed in with Discord may have no player name, which
     // joining a game needs. If so, go and choose one, then come back here
     sendToChooseName() {

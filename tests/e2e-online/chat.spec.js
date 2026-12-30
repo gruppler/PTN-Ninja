@@ -416,6 +416,8 @@ test("messages show who said them, edits and links", async ({ page }) => {
   await seed(2, { text: "Theirs", editedAt: new Date() });
   await seed(3, { text: "See https://ptn.ninja/g/1?a=b&c=d." });
   await seed(4, { text: "<b>bold</b>\nand a second line" });
+  await seed(5, { text: "Read https://en.wikipedia.org/wiki/Tak_(game)" });
+  await seed(6, { text: "(see https://example.com/a)" });
   await openGame(page, id);
   await openChat(page);
 
@@ -426,11 +428,24 @@ test("messages show who said them, edits and links", async ({ page }) => {
   await expect(message(page, "Theirs")).toContainText("edited");
   await expect(message(page, "Mine")).not.toContainText("edited");
 
-  const link = message(page, "See ").locator("a");
+  const link = message(page, "See https://ptn").locator("a");
   await expect(link).toHaveText("https://ptn.ninja/g/1?a=b&c=d");
   await expect(link).toHaveAttribute("href", "https://ptn.ninja/g/1?a=b&c=d");
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+  // A bracket is the URL's if it closes one of the URL's own
+  await expect(message(page, "Read ").locator("a")).toHaveAttribute(
+    "href",
+    "https://en.wikipedia.org/wiki/Tak_(game)"
+  );
+  await expect(message(page, "(see").locator("a")).toHaveAttribute(
+    "href",
+    "https://example.com/a"
+  );
+  await expect(message(page, "(see").locator(".chat-text")).toHaveText(
+    "(see https://example.com/a)"
+  );
 
   const markup = message(page, "bold").locator(".chat-text");
   await expect(markup).toHaveText("<b>bold</b>\nand a second line", {
@@ -604,6 +619,55 @@ test("a closed thread has no input", async ({ page }) => {
     timeout: TIMEOUT,
   });
   await expect(input(page)).toHaveCount(0);
+});
+
+test("a game another took over from has no input", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId, { nextGameId: "1234" });
+  await seedChat(id, { id: `${id}-1`, text: "Hello" });
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(message(page, "Hello")).toBeVisible({ timeout: TIMEOUT });
+  await expect(input(page)).toHaveCount(0);
+});
+
+test("a draft doesn't follow to another game", async ({ page }) => {
+  const { discordId } = await openOwnChat(page);
+  const other = await seedGame(discordId);
+  await input(page).fill("For the first game");
+
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  await waitForGame(page, other);
+  await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(input(page)).toHaveValue("");
+});
+
+test("a reply doesn't take focus to another game", async ({ page }) => {
+  const { id, discordId } = await openOwnChat(page);
+  const other = await seedGame(discordId);
+  await input(page).fill("Hello");
+  await input(page).press("Enter");
+  await expect(input(page)).toBeDisabled();
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  await waitForGame(page, other);
+  await expect(input(page)).toBeEnabled({ timeout: TIMEOUT });
+
+  let answered = false;
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id
+      ? { status: "done", apply: () => (answered = true) }
+      : null
+  );
+  await expect.poll(() => answered, { timeout: TIMEOUT }).toBe(true);
+  await page.waitForTimeout(2000);
+  await expect(input(page)).not.toBeFocused();
 });
 
 test("a message that arrives behind another tab marks Chat unread", async ({

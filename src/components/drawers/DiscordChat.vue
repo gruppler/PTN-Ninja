@@ -114,7 +114,7 @@
         <div>{{ $t(closedReason) }}</div>
         <q-btn
           v-if="closedReason === 'hint.discordChatSignIn'"
-          @click="signInWithDiscord"
+          @click="signInWithDiscord()"
           :label="$t('Sign in with Discord')"
           icon="discord"
           color="primary"
@@ -138,15 +138,44 @@ import { format, formatDistanceToNow } from "date-fns";
 const GROUP_MS = 3e4;
 // How near the end of the list still counts as reading its end
 const END_SLACK = 8;
-// An http(s) URL, without the punctuation that ends a sentence around it
-const URL_PATTERN = /(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]}])/i;
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
+const PUNCTUATION = /["'.,:;!?\]}]/;
+
+const countOf = (text, char) => text.split(char).length - 1;
+
+// A URL without the punctuation that ends a sentence around it. A closing
+// bracket is the URL's if it closes one of the URL's own
+const trimURL = (url) => {
+  let end = url.length;
+  while (
+    PUNCTUATION.test(url[end - 1]) ||
+    (url[end - 1] === ")" &&
+      countOf(url.slice(0, end), ")") > countOf(url.slice(0, end), "("))
+  ) {
+    end--;
+  }
+  return url.slice(0, end);
+};
 
 // Text as the parts that are URLs and the parts between them
-const splitLinks = (text) =>
+const splitLinks = (text) => {
+  const parts = [];
+  let plain = "";
   String(text || "")
     .split(URL_PATTERN)
-    .map((part, i) => (i % 2 ? { url: part } : { text: part }))
-    .filter((part) => part.url || part.text);
+    .forEach((part, i) => {
+      const url = i % 2 ? trimURL(part) : "";
+      // Not a scheme with nothing after it
+      if (/^https?:\/\/./i.test(url)) {
+        parts.push({ text: plain }, { url });
+        plain = part.slice(url.length);
+      } else {
+        plain += part;
+      }
+    });
+  parts.push({ text: plain });
+  return parts.filter((part) => part.url || part.text);
+};
 
 export default {
   name: "DiscordChat",
@@ -301,16 +330,11 @@ export default {
       if (this.sendingID === gameID) {
         this.sendingID = null;
       }
-      this.$nextTick(() => this.$refs.input && this.$refs.input.focus());
-    },
-    signInWithDiscord() {
-      this.confirmLeavingGames(() =>
-        this.$store
-          .dispatch("online/DISCORD_START", {
-            returnTo: this.$route.fullPath,
-          })
-          .catch(this.notifyError)
-      );
+      // Not to another game's input, or to a chat that has been left
+      const { showText, textTab } = this.$store.state.ui;
+      if (this.gameID === gameID && showText && textTab === "chat") {
+        this.$nextTick(() => this.$refs.input && this.$refs.input.focus());
+      }
     },
     onScroll() {
       const el = this.$refs.scroll;

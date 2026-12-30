@@ -197,7 +197,7 @@
                 <div v-else class="column q-gutter-y-md q-pa-md">
                   <div>{{ $t("hint.discordGameSignIn") }}</div>
                   <q-btn
-                    @click="signInWithDiscord"
+                    @click="signInWithDiscord('/add/new/discord')"
                     :label="$t('Sign in with Discord')"
                     icon="discord"
                     color="primary"
@@ -584,15 +584,6 @@ export default {
         }
         throw error;
       }
-    },
-    signInWithDiscord() {
-      this.confirmLeavingGames(() =>
-        this.$store
-          .dispatch("online/DISCORD_START", {
-            returnTo: "/add/new/discord",
-          })
-          .catch(this.notifyError)
-      );
     },
     ok() {
       if (this.tab === "new") {
