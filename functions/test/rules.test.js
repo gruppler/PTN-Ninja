@@ -434,6 +434,56 @@ test("mirrored games: signed-in users can list those of a Discord id", async () 
   }
 });
 
+// A mirrored game's Discord chat, written by takBot, and its staging copy
+const chatTables = ["chat", "staging_chat"];
+
+const chatMessage = () => ({
+  gameId: "g1",
+  channelId: "c1",
+  discordId: "222",
+  name: "bob",
+  avatar: null,
+  text: "gg",
+  createdAt: new Date(),
+  editedAt: null,
+  plyIndex: 4,
+  via: "discord",
+});
+
+test("chat: signed-in users can get one message and list a game's", async () => {
+  for (const table of chatTables) {
+    await seed((db) => db.doc(`${table}/m`).set(chatMessage()));
+    const query = (db) =>
+      db
+        .collection(table)
+        .where("gameId", "==", "g1")
+        .orderBy("createdAt", "desc")
+        .limit(200);
+    for (const db of [as("zed"), registeredAs("alice", "Alice")]) {
+      await assertSucceeds(db.doc(`${table}/m`).get());
+      await assertSucceeds(query(db).get());
+    }
+    await assertFails(noAuth().doc(`${table}/m`).get());
+    await assertFails(query(noAuth()).get());
+  }
+});
+
+test("chat: nobody can write a message", async () => {
+  for (const table of chatTables) {
+    await seed((db) => db.doc(`${table}/m`).set(chatMessage()));
+    for (const db of [
+      as("zed"),
+      registeredAs("alice", "Alice"),
+      connected("carol", "222"),
+      noAuth(),
+    ]) {
+      await assertFails(db.doc(`${table}/new`).set(chatMessage()));
+      await assertFails(db.doc(`${table}/m`).update({ text: "x" }));
+      await assertFails(db.doc(`${table}/m`).delete());
+    }
+  }
+});
+
 // Requests asking takBot to act in a game, and its staging copy of them
 const requestTables = ["requests", "staging_requests"];
 
@@ -454,6 +504,7 @@ const shapes = {
   draw: { gameId: "g1", payload: { plyIndex: 3 } },
   resign: { gameId: "g1", payload: { plyIndex: 3 } },
   rematch: { gameId: "g1", payload: {} },
+  chat: { gameId: "g1", payload: { text: "gg" } },
   // Everything AddGame's startDiscordGame can send
   newGame: {
     gameId: null,
@@ -559,6 +610,27 @@ test("requests: a rematch is bounded", async () => {
   ]);
 });
 
+test("requests: a chat message is bounded", async () => {
+  await assertAllowed([
+    shaped("chat"),
+    shaped("chat", { text: "a" }),
+    shaped("chat", { text: "a".repeat(2000) }),
+    shaped("chat", {}, { gameId: "g".repeat(64) }),
+  ]);
+  await assertDenied([
+    shaped("chat", { extra: 1 }),
+    without("chat", "text"),
+    shaped("chat", { text: "" }),
+    shaped("chat", { text: "a".repeat(2001) }),
+    shaped("chat", { text: 1 }),
+    shaped("chat", { text: null }),
+    shaped("chat", {}, { gameId: null }),
+    shaped("chat", {}, { gameId: "g".repeat(65) }),
+    shaped("chat", {}, { gameId: 1 }),
+    shaped("chat", {}, { discordId: null }),
+  ]);
+});
+
 test("requests: a new game is bounded", async () => {
   await assertAllowed([
     shaped("newGame"),
@@ -640,6 +712,7 @@ test("requests: only for the caller's own uid and Discord id", async () => {
       await assertFails(
         other.collection(table).add(request({ discordId: null }))
       );
+      await assertFails(other.collection(table).add(shaped("chat")));
     }
   }
 });
@@ -648,7 +721,7 @@ test("requests: refused when malformed", async () => {
   for (const table of requestTables) {
     const db = connected("carol", "111");
     for (const overrides of [
-      { type: "chat" },
+      { type: "kick" },
       { status: "done" },
       { extra: true },
       { createdAt: new Date() },

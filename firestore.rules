@@ -117,6 +117,18 @@ service cloud.firestore {
       allow read: if isSignedIn();
     }
 
+    // A mirrored game's Discord chat, and the takBot mirror's staging copy of
+    // it. Written by takBot; a client sends by creating a chat request.
+    match /chat/{id} {
+      allow get, list: if canReadPublic();
+      allow write: if false;
+    }
+
+    match /staging_chat/{id} {
+      allow get, list: if canReadPublic();
+      allow write: if false;
+    }
+
     // Requests asking takBot to act for a Discord-connected account. takBot
     // answers by updating them with the Admin SDK.
     function isShortString(value, max) {
@@ -160,6 +172,8 @@ service cloud.firestore {
           p.keys().hasOnly(['ply', 'plyIndex']) &&
           isShortString(p.ply, 500) && p.ply.size() > 0 && hasPlyIndex(p)
         : type == 'rematch' ? p.keys().hasOnly([])
+        : type == 'chat' ? p.keys().hasOnly(['text']) &&
+          isShortString(p.get('text', null), 2000) && p.text.size() > 0
         : p.keys().hasAll(['plyIndex']) && p.keys().hasOnly(['plyIndex']) &&
           hasPlyIndex(p);
     }
@@ -173,7 +187,8 @@ service cloud.firestore {
         data.keys().hasOnly(fields) &&
         data.discordId != null &&
         data.discordId == request.auth.token.get('discordId', null) &&
-        data.type in ['move', 'undo', 'draw', 'resign', 'rematch', 'newGame'] &&
+        data.type in ['move', 'undo', 'draw', 'resign', 'rematch', 'newGame',
+          'chat'] &&
         data.status == 'pending' &&
         data.createdAt == request.time &&
         data.payload is map &&
