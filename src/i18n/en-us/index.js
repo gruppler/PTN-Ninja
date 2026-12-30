@@ -698,6 +698,7 @@ export default {
     "Already joined": "You have already joined the game",
     "Bot unavailable": "The selected bot is currently unavailable",
     "Branch already exists": "That branch already exists.",
+    "Chat unavailable": "TakBot couldn't post that in the thread.",
     "Database not supported": "This browser doesn't support IndexedDB.",
     "Database outdated":
       "The local database is outdated. Please reload the page.",
@@ -772,6 +773,7 @@ export default {
       "Your opponent isn't in that game's Discord server.",
     "Out of sync": "Out of sync with the game. Please try again.",
     "Player exists": "That name is already taken",
+    "Slow down": "You're sending messages too quickly.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",

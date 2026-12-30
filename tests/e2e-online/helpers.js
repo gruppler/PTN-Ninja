@@ -306,6 +306,7 @@ const takbotGames = {};
  * `config` and `tags` are added to those the bot writes for a live game. `tps`
  * is the position the document gives, which isn't worked out from the plies. `drawOffer` is the
  * seat that has offered a draw, which a later write leaves out, as a move does.
+ * `nextGameId` is added to `discord`: the game that took over its thread.
  */
 async function seedTakbotGame(
   id,
@@ -319,9 +320,10 @@ async function seedTakbotGame(
     tags = {},
     tps = "x5/x5/x5/x5/x5 1 1",
     drawOffer = null,
+    nextGameId = null,
   } = {}
 ) {
-  takbotGames[id] = { discord, players, config, tags, tps };
+  takbotGames[id] = { discord, players, config, tags, tps, nextGameId };
   const [player1, player2] = players;
   const createdAt = new Date(Number(id.slice(0, 13)));
   const updatedAt = new Date();
@@ -353,7 +355,7 @@ async function seedTakbotGame(
       result,
       drawOffer,
     },
-    discord,
+    discord: nextGameId ? { ...discord, nextGameId } : discord,
     createdBy: null,
     updatedBy: null,
     createdAt,
@@ -375,6 +377,44 @@ async function seedTakbotGame(
 /** Rewrite a seeded takBot game with these plies, as takBot does */
 const setTakbotPlies = (id, plies, options = {}) =>
   seedTakbotGame(id, { ...takbotGames[id], plies, ...options });
+
+/** Write a chat message of a game's thread as takBot does, new or edited */
+const seedChat = (
+  gameId,
+  {
+    id,
+    discordId = "1",
+    name = "Someone",
+    text = "",
+    createdAt = new Date(),
+    plyIndex = null,
+    editedAt = null,
+    via = "discord",
+  }
+) =>
+  setDocument(`chat/${id}`, {
+    gameId,
+    channelId: "2",
+    discordId,
+    name,
+    avatar: null,
+    text,
+    createdAt,
+    editedAt,
+    plyIndex,
+    via,
+  });
+
+/** Delete a seeded chat message */
+async function deleteChat(id) {
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/chat/${id}`,
+    { method: "DELETE", headers: { Authorization: "Bearer owner" } }
+  );
+  if (!response.ok) {
+    throw new Error(`chat/${id} delete failed: ${await response.text()}`);
+  }
+}
 
 const fromValue = (value) => {
   if ("mapValue" in value) {
@@ -492,7 +532,9 @@ module.exports = {
   connectDiscord,
   createAccount,
   customToken,
+  deleteChat,
   deleteTakbotGame,
+  seedChat,
   seedProfile,
   seedTakbotGame,
   setDiscord,

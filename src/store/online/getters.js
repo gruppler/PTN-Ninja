@@ -73,6 +73,23 @@ export const discordUrl = (state, getters) => {
     : null;
 };
 
+export const chatMessages = (state) => state.chat?.messages || [];
+
+// The game that took over the current game's Discord thread, or null
+export const nextGameId = (state, getters) =>
+  (getters.isCurrentGame && state.currentGame.game?.discord?.nextGameId) ||
+  null;
+
+// Whether the user can post in the current game's thread through takBot: it's
+// there, no other game has taken it over, and they have a Discord account
+export const canChat = (state, getters) =>
+  Boolean(
+    getters.isMirrored &&
+      state.user?.discordId &&
+      getters.discordUrl &&
+      !getters.nextGameId
+  );
+
 // In a mirrored game, the seat of the user's Discord account (seatFor), known
 // once the game's document is here
 export const mySeat = (state, getters) => {

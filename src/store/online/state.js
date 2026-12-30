@@ -28,6 +28,9 @@ export default function () {
     // Send status of the current game's moves, by main-line ply index:
     // "sending" | "failed"
     sendStatus: {},
+    // The Discord chat of the current game, if it's mirrored: { gameId,
+    // messages }, oldest first
+    chat: null,
     // Discord avatar URLs by Discord id, null for an account without one
     avatars: {},
     // Whether takBot is being asked for a new game, until it opens or fails

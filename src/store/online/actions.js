@@ -22,6 +22,7 @@ export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
 const REQUESTS = `${process.env.GAMES_PREFIX || ""}requests`;
 const PROFILES = `${process.env.GAMES_PREFIX || ""}profiles`;
+const CHAT = `${process.env.GAMES_PREFIX || ""}chat`;
 if (process.env.GAMES_PREFIX) {
   console.info(`Public online games: ${GAMES_PUBLIC}`);
 }
@@ -1259,10 +1260,72 @@ export const LISTEN_GAME = async function (
 export const UNLISTEN_GAME = function ({ commit, dispatch, state }, id) {
   dispatch("UNLISTEN", `game:${id}`);
   dispatch("UNLISTEN", `root:${id}`);
+  dispatch("UNLISTEN", `chat:${id}`);
+  if (state.chat?.gameId === id) {
+    commit("SET_CHAT", null);
+  }
   if (state.currentGame && state.currentGame.id === id) {
     commit("CLEAR_CURRENT_GAME");
   }
 };
+
+//#region Chat
+
+// How many of a thread's latest messages are followed
+const CHAT_LIMIT = 200;
+
+const chatMessage = (doc) => {
+  const data = doc.data();
+  return {
+    id: doc.id,
+    discordId: data.discordId,
+    name: data.name,
+    avatar: data.avatar || null,
+    text: data.text,
+    createdAt: data.createdAt.toDate(),
+    editedAt: data.editedAt ? data.editedAt.toDate() : null,
+    plyIndex: data.plyIndex ?? null,
+    via: data.via,
+  };
+};
+
+// Follow a game's Discord chat, if it isn't already
+export const LISTEN_CHAT = function ({ commit, dispatch, state }, id) {
+  const key = `chat:${id}`;
+  if (state.listeners[key]) {
+    return;
+  }
+  const unsubscribe = db
+    .collection(CHAT)
+    .where("gameId", "==", id)
+    .orderBy("createdAt", "desc")
+    .limit(CHAT_LIMIT)
+    .onSnapshot(
+      (snapshot) =>
+        commit("SET_CHAT", {
+          gameId: id,
+          messages: snapshot.docs.map(chatMessage).reverse(),
+        }),
+      // Dropped, so the game's next snapshot tries again
+      (error) => {
+        console.error(error);
+        dispatch("UNLISTEN", key);
+      }
+    );
+  commit("LISTEN", { path: key, unsubscribe });
+};
+
+// Ask takBot to post in the current game's thread. The message arrives through
+// the listener
+export const SEND_CHAT = async ({ dispatch, state }, text) => {
+  await dispatch("REQUEST", {
+    type: "chat",
+    gameId: state.currentGame?.id,
+    payload: { text: text.trim() },
+  });
+};
+
+//#endregion
 
 //#region Background games
 
@@ -1385,6 +1448,11 @@ export const APPLY_REMOTE = function (
   const config = rootState.game.config;
   if (!config || !config.isOnline || config.id !== id) {
     return;
+  }
+
+  // The game on screen, once it's followed and known to be mirrored
+  if (!isPrivate && isMirrored(game) && state.listeners[`game:${id}`]) {
+    dispatch("LISTEN_CHAT", id);
   }
 
   let mirrored = false;

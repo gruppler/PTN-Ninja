@@ -94,6 +94,11 @@ export const REMOVE_PUBLIC_GAME = (state, id) => {
   Vue.delete(state.gamesPublic, id);
 };
 
+// A game's Discord chat ({ gameId, messages }), or null
+export const SET_CHAT = (state, chat) => {
+  state.chat = chat ? deepFreeze(chat) : null;
+};
+
 // Avatar URLs, or null, by Discord id
 export const SET_AVATARS = (state, avatars) => {
   Object.entries(avatars).forEach(([id, url]) => {
