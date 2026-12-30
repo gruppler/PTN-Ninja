@@ -350,6 +350,51 @@ test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
   ).toContainText("ago");
 });
 
+test("an author's avatar shows, or an identicon if it fails", async ({
+  page,
+}) => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64"
+  );
+  await page.route("https://cdn.test/**", (route) =>
+    route.request().url().endsWith("good.png")
+      ? route.fulfill({
+          body: png,
+          contentType: "image/png",
+          headers: { "Access-Control-Allow-Origin": "*" },
+        })
+      : route.fulfill({ status: 404 })
+  );
+  const id = await seedGame();
+  for (const [n, file] of ["good", "gone"].entries()) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n + 5),
+      avatar: `https://cdn.test/${file}.png`,
+      text: `Message ${file}`,
+      createdAt: new Date(Date.now() - 10000 + n * 1000),
+    });
+  }
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  const image = (text) => message(page, text).locator(".player-avatar img");
+  await expect(image("Message good")).toHaveAttribute(
+    "src",
+    "https://cdn.test/good.png",
+    { timeout: TIMEOUT }
+  );
+  await expect(image("Message good")).toHaveAttribute(
+    "crossorigin",
+    "anonymous"
+  );
+  await expect(image("Message gone")).toHaveAttribute("src", /^data:image/, {
+    timeout: TIMEOUT,
+  });
+});
+
 test("a native game without chat has no Chat tab", async ({ page }) => {
   await openApp(page);
   await showPanel(page);

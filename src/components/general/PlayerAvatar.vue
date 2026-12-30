@@ -37,6 +37,8 @@ export default {
     // Shows this Discord account's avatar, if it's known and loads, instead of
     // the identicon
     discordId: String,
+    // Or this URL, where the avatar's is already known
+    src: String,
     size: {
       type: [Number, String],
       default: 48,
@@ -49,6 +51,9 @@ export default {
   },
   computed: {
     url() {
+      if (this.src) {
+        return this.src;
+      }
       return this.discordId
         ? this.$store.state.online.avatars[this.discordId]
         : null;
