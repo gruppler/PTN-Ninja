@@ -576,23 +576,26 @@ test("Shift+Enter makes a new line and Esc blurs", async ({ page }) => {
   await expect(input(page)).not.toBeFocused();
 });
 
-test("a refused message stays in the input, with the reason", async ({
-  page,
-}) => {
-  const { id } = await openOwnChat(page);
-  stopTakbot = answerRequests((request) =>
-    request.gameId === id ? { status: "rejected", reason: "Slow down" } : null
-  );
-  await input(page).fill("Too fast");
-  await input(page).press("Enter");
-  await expect(
-    page.locator(".q-notification", {
-      hasText: "You're sending messages too quickly.",
-    })
-  ).toBeVisible({ timeout: TIMEOUT });
-  await expect(input(page)).toBeEnabled();
-  await expect(input(page)).toHaveValue("Too fast");
-});
+for (const [reason, shown] of [
+  ["Slow down", "You're sending messages too quickly."],
+  ["Not allowed to post", "You can't post in that Discord channel."],
+]) {
+  test(`a message refused as "${reason}" stays in the input`, async ({
+    page,
+  }) => {
+    const { id } = await openOwnChat(page);
+    stopTakbot = answerRequests((request) =>
+      request.gameId === id ? { status: "rejected", reason } : null
+    );
+    await input(page).fill("Too fast");
+    await input(page).press("Enter");
+    await expect(
+      page.locator(".q-notification", { hasText: shown })
+    ).toBeVisible({ timeout: TIMEOUT });
+    await expect(input(page)).toBeEnabled();
+    await expect(input(page)).toHaveValue("Too fast");
+  });
+}
 
 test("a guest is asked to sign in, and has no input", async ({ page }) => {
   const id = await seedGame();
@@ -621,16 +624,144 @@ test("a closed thread has no input", async ({ page }) => {
   await expect(input(page)).toHaveCount(0);
 });
 
-test("a game another took over from has no input", async ({ page }) => {
+//#region The next game in the thread
+
+const nextGameNotice = (page) =>
+  page.locator(".q-notification", {
+    hasText: "A new game has started in this thread.",
+  });
+const rematchNotice = (page) =>
+  page.locator(".q-notification", {
+    hasText: "The game is over. Play again?",
+  });
+const openButton = (scope) => scope.getByRole("button", { name: "Open" });
+const movedOn = (page) =>
+  chat(page).getByText("This thread has moved on to a new game.");
+
+/** Write a seeded game again, its thread taken over by `nextGameId` */
+const moveOn = (id, nextGameId, discordId = "1", options = {}) =>
+  seedTakbotGame(id, {
+    config: { discordIds: [discordId, "2"] },
+    discord: THREAD,
+    nextGameId,
+    ...options,
+  });
+
+const ENDED = { hasEnded: true, result: "1-0" };
+
+test("a new game in the thread is offered, and opens", async ({ page }) => {
+  await signInAsGuest(page);
+  const id = await seedGame();
+  const next = await seedGame();
+  await openGame(page, id);
+  await openChat(page);
+  await expect(movedOn(page)).toHaveCount(0);
+
+  await moveOn(id, next);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(movedOn(page)).toBeVisible();
+  await openButton(nextGameNotice(page)).click();
+  await waitForGame(page, next);
+  await expect(movedOn(page)).toHaveCount(0);
+  await expect(nextGameNotice(page)).toHaveCount(0);
+});
+
+test("a game another took over from has the next one to open, not an input", async ({
+  page,
+}) => {
   const discordId = await signInConnected(page);
-  const id = await seedGame(discordId, { nextGameId: "1234" });
+  const next = await seedGame(discordId);
+  const id = await seedGame(discordId, { nextGameId: next });
   await seedChat(id, { id: `${id}-1`, text: "Hello" });
   await openGame(page, id);
   await openChat(page);
 
   await expect(message(page, "Hello")).toBeVisible({ timeout: TIMEOUT });
+  await expect(movedOn(page)).toBeVisible();
   await expect(input(page)).toHaveCount(0);
+  await expect(nextGameNotice(page)).toHaveCount(0);
+
+  await openButton(chat(page)).click();
+  await waitForGame(page, next);
+  await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(movedOn(page)).toHaveCount(0);
 });
+
+test("a guest can open the next game from the chat", async ({ page }) => {
+  await signInAsGuest(page);
+  const next = await seedGame();
+  const id = await seedGame("1", { nextGameId: next });
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(movedOn(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(chat(page)).not.toContainText("Sign in with Discord to chat.");
+  await openButton(chat(page)).click();
+  await waitForGame(page, next);
+});
+
+test("the next game's notice is gone on switching games", async ({ page }) => {
+  await signInAsGuest(page);
+  const id = await seedGame();
+  const other = await seedGame();
+  await openGame(page, id);
+  await moveOn(id, await seedGame());
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  await waitForGame(page, other);
+  await expect(nextGameNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
+test("the next game's notice replaces the rematch notice", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  await openGame(page, id);
+  await moveOn(id, null, discordId, ENDED);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await moveOn(id, await seedGame(discordId), discordId, ENDED);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(rematchNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
+test("who asked for the rematch is taken to it, with no notice", async ({
+  page,
+}) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId, ENDED);
+  await openGame(page, id);
+  await openChat(page);
+  const next = takbotGameID();
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id
+      ? {
+          status: "done",
+          result: { gameId: next, channelId: THREAD.channelId },
+          // The thread moves on before takBot has answered
+          apply: () => moveOn(id, next, discordId, ENDED),
+        }
+      : null
+  );
+  await page.evaluate(() => {
+    window.app.$store.dispatch("online/REMATCH");
+  });
+
+  // The new game isn't there yet, so the old one is still on screen
+  await expect(movedOn(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(nextGameNotice(page)).toHaveCount(0);
+  await seedTakbotGame(next, {
+    config: { discordIds: [discordId, "2"] },
+    discord: THREAD,
+  });
+  await waitForGame(page, next);
+  await expect(nextGameNotice(page)).toHaveCount(0);
+});
+
+//#endregion
 
 test("a draft doesn't follow to another game", async ({ page }) => {
   const { discordId } = await openOwnChat(page);

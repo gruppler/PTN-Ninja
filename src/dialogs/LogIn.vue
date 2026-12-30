@@ -21,7 +21,7 @@
     <q-card>
       <q-card-section class="column no-wrap">
         <q-btn
-          @click="signInWithDiscord"
+          @click="signInWithDiscord('/account')"
           :label="$t('Sign in with Discord')"
           icon="discord"
           color="primary"
@@ -293,13 +293,6 @@ export default {
           },
         });
       }
-    },
-    signInWithDiscord() {
-      this.confirmLeavingGames(() =>
-        this.$store
-          .dispatch("online/DISCORD_START", { returnTo: "/account" })
-          .catch(this.notifyError)
-      );
     },
     submit() {
       if (this.tab === "register") {

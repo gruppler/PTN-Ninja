@@ -843,6 +843,27 @@ const offerRematch = (dispatch, id) =>
     ],
   });
 
+// What dismisses the notice that a game's thread has moved on, by game id and
+// per store (`this` in an action is the store)
+const nextGameNotices = new WeakMap();
+
+// Tell whoever has a game open that another has started in its thread, and
+// offer to open it. Returns what dismisses the notice
+const offerNextGame = (dispatch, nextGameId) =>
+  notifyHint("nextGameStarted", {
+    icon: "discord",
+    timeout: 1e4,
+    group: false,
+    actions: [
+      {
+        label: i18n.t("Open"),
+        handler: () =>
+          dispatch("OPEN_DISCORD_GAME", nextGameId).catch(notifyError),
+      },
+      { icon: "close" },
+    ],
+  });
+
 export const RESIGN = async function (context) {
   const game = this.state.game;
 
@@ -1258,6 +1279,8 @@ export const LISTEN_GAME = async function (
 };
 
 export const UNLISTEN_GAME = function ({ commit, dispatch, state }, id) {
+  // It's about the game being left
+  nextGameNotices.get(this)?.get(id)?.();
   dispatch("UNLISTEN", `game:${id}`);
   dispatch("UNLISTEN", `root:${id}`);
   dispatch("UNLISTEN", `chat:${id}`);
@@ -1453,6 +1476,16 @@ export const APPLY_REMOTE = function (
     return;
   }
 
+  // Another game has taken over its thread while it's open. Whoever asked for
+  // that rematch here is being taken to it
+  const nextGameId = game?.discord?.nextGameId;
+  const hasMovedOn = Boolean(
+    nextGameId &&
+      previous?.game &&
+      !previous.game.discord?.nextGameId &&
+      !rematches.get(this)?.has(id)
+  );
+
   // The game on screen, once it's followed and known to be mirrored
   if (!isPrivate && isMirrored(game) && state.listeners[`game:${id}`]) {
     dispatch("LISTEN_CHAT", id);
@@ -1503,6 +1536,15 @@ export const APPLY_REMOTE = function (
         mirrored = true;
       }
     }
+  }
+
+  // After the game is updated, which may have offered a rematch just now
+  if (hasMovedOn) {
+    rematchNotices.get(this)?.get(id)?.();
+    if (!nextGameNotices.has(this)) {
+      nextGameNotices.set(this, new Map());
+    }
+    nextGameNotices.get(this).set(id, offerNextGame(dispatch, nextGameId));
   }
 
   if (root && root.plies) {

@@ -113,6 +113,14 @@
       >
         <div>{{ $t(closedReason) }}</div>
         <q-btn
+          v-if="closedReason === 'hint.chatMovedOn'"
+          @click="openNextGame"
+          :label="$t('Open')"
+          icon="discord"
+          color="primary"
+          class="text-textDark"
+        />
+        <q-btn
           v-if="closedReason === 'hint.discordChatSignIn'"
           @click="signInWithDiscord()"
           :label="$t('Sign in with Discord')"
@@ -222,12 +230,19 @@ export default {
         ? this.theme[`player${this.seat}Dark`]
         : this.theme.isDark;
     },
+    nextGameId() {
+      return this.$store.getters["online/nextGameId"];
+    },
     // Why there's no input, or null
     closedReason() {
+      // Anyone can go on to the next game
+      if (this.nextGameId) {
+        return "hint.chatMovedOn";
+      }
       const game =
         this.$store.getters["online/isCurrentGame"] &&
         this.$store.state.online.currentGame.game;
-      if (!game || !this.user || this.$store.getters["online/nextGameId"]) {
+      if (!game || !this.user) {
         return null;
       }
       if (game.discord && game.discord.exists === false) {
@@ -306,6 +321,11 @@ export default {
     },
     absoluteTime(message) {
       return format(message.createdAt, this.$t("format.date-time-full"));
+    },
+    openNextGame() {
+      this.$store
+        .dispatch("online/OPEN_DISCORD_GAME", this.nextGameId)
+        .catch(this.notifyError);
     },
     async send(event) {
       // Enter also ends a composition, as of Japanese text
