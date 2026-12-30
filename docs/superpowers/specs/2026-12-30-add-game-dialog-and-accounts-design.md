@@ -46,6 +46,9 @@ no games of PTN Ninja's own there is nothing left for a guest account to do.
 - A menu or speed dial on the big button. Hover shortcuts on desktop may come
   later.
 - Merging Discord and PlayTak games into one mixed list.
+- Open games ("seeks") in takBot, and local bot play: each gets its own design.
+  This one leaves room for an Open filter on the Discord list and an Opponent
+  choice on the Local form.
 - Changing what a Discord game or its chat can do.
 
 ## Anti-goals (a failure even if it "works")
@@ -116,6 +119,11 @@ For guests, two:
   already share, with the filters each has today (Discord: Mine, Ongoing,
   Recent; PlayTak: as now, with its game ID field). Mine shows only when the
   account is connected to that place.
+- Under the switch, one line says what the chosen place is **(my call)**.
+  Discord: "Casual games played at your own pace in the Tak Discord server.
+  Unrated and untimed, with one chat open to everyone." PlayTak: "Live, timed
+  games on playtak.com, rated or unrated, with separate chats for players and
+  spectators."
 - **New Game** on the Online tab is a button beside the switch. It swaps the
   list for the Discord form (opponent, seat, options, reminder, flags), with a
   Back control to the list **(my call)**. Signed out or without Discord, the
@@ -147,6 +155,8 @@ For guests, two:
   and clean-up trigger, and the rule that let a creator delete an open public
   game. `gamesPublic` then holds mirrored games only, written only by takBot.
 - A `/p/:id` or `join` link shows the ordinary "game not found" notice.
+- A native game still stored in someone's browser opens as a local game, and
+  is never followed **(my call)**.
 - Tests for native games are deleted. Where a native spec is the only cover
   for behaviour mirrored games share (following a game, a locked board,
   background games, ended games), it is rewritten against a mirrored game
@@ -163,6 +173,9 @@ For guests, two:
 - A signed-out visitor who presses Sign in with Discord gets what a guest got:
   the account is made or signed in to. The step that used to carry a guest's
   identity over is removed.
+- For that, the server makes the account itself when a signed-out visitor
+  finishes Discord's sign-in, and signs a returning one in to the account they
+  have **(my call)**. Signing up with email makes an account directly.
 - Everything that asked "is this a guest?" now asks "is anyone signed in?".
 - `accountcleanup` stays exactly as it is (the owner's decision). It deletes
   an account with no verified email, no Discord link, no game seat and no
