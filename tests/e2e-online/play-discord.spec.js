@@ -655,3 +655,155 @@ test("the Undo shortcut removes only an unsent move", async ({ page }) => {
   await expectLocalPlies(page, PLIES);
   expect(await requestsFor(id)).toEqual([]);
 });
+
+// Rematch
+
+const THREAD = { guildId: "1", channelId: "2", parentId: "3", exists: true };
+const ENDED = { tps: BLACK_TO_MOVE, hasEnded: true, result: "1-0" };
+const PLAYING = "There's still a game in progress!";
+
+const rematchItem = (page) =>
+  page.locator(".q-menu .q-item", { hasText: "Rematch" });
+
+const rematchNotice = (page) =>
+  page.locator(".q-notification", {
+    hasText: "The game is over. Play again?",
+  });
+
+const openShareMenu = async (page) => {
+  await page.locator("#left-drawer .q-btn:has(.mdi-export)").first().click();
+  await expect(
+    page.locator(".q-menu .q-item", { hasText: "Copy" })
+  ).toBeVisible();
+};
+
+/** Write the game again as ended, its thread as given */
+const endGame = async (page, id, discord = THREAD) => {
+  await setTakbotPlies(id, PLIES, { ...ENDED, discord });
+  await page.waitForFunction(
+    () => window.app.$store.getters["online/hasEnded"],
+    null,
+    { timeout: TIMEOUT }
+  );
+};
+
+test("a player of an ended game with a thread has Rematch in Share", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setTakbotPlies(id, PLIES, { tps: BLACK_TO_MOVE, discord: THREAD });
+  await openShareMenu(page);
+  await expect(
+    page.locator(".q-menu .q-item", { hasText: "Open in Discord" })
+  ).toBeVisible({ timeout: TIMEOUT });
+  // Not while it's being played
+  await expect(rematchItem(page)).toHaveCount(0);
+
+  await endGame(page, id);
+  await expect(rematchItem(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await endGame(page, id, { ...THREAD, exists: false });
+  await expect(rematchItem(page)).toHaveCount(0, { timeout: TIMEOUT });
+});
+
+for (const [who, enter] of [
+  [
+    "a connected account that isn't playing",
+    async (page) => {
+      await signInAccount(page);
+      await connectDiscord(page, unique());
+    },
+  ],
+  ["an account without Discord", signInAccount],
+  ["a guest", signInAsGuest],
+]) {
+  test(`${who} has no rematch`, async ({ page }) => {
+    await enter(page);
+    const id = await openGame(page, ["1", "2"], { scratchboard: true });
+    await endGame(page, id);
+    await openShareMenu(page);
+    await expect(
+      page.locator(".q-menu .q-item", { hasText: "Open in Discord" })
+    ).toBeVisible({ timeout: TIMEOUT });
+    await expect(rematchItem(page)).toHaveCount(0);
+    await expect(rematchNotice(page)).toHaveCount(0);
+  });
+}
+
+test("a rematch is asked of takBot, and its game opens", async ({ page }) => {
+  const { id, uid, discordId } = await openAsPlayer(page);
+  await endGame(page, id);
+  const newID = takbotGameID();
+  let seeded = null;
+  const requests = takbot(id, () => {
+    // The mirror writes the new game after takBot has answered
+    seeded = new Promise((resolve, reject) =>
+      setTimeout(
+        () =>
+          seedTakbotGame(newID, {
+            config: { discordIds: [discordId, "1"] },
+            discord: THREAD,
+          }).then(resolve, reject),
+        2500
+      )
+    );
+    return { status: "done", result: { gameId: newID, channelId: "2" } };
+  });
+
+  await openShareMenu(page);
+  await rematchItem(page).click();
+  await page.waitForFunction(
+    (id) =>
+      window.app.$store.state.game.config.id === id &&
+      window.app.$store.state.online.currentGame?.id === id,
+    newID,
+    { timeout: TIMEOUT }
+  );
+  await seeded;
+  await expectLocalPlies(page, []);
+  await expect(notification(page)).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    type: "rematch",
+    gameId: id,
+    uid,
+    discordId,
+    payload: {},
+  });
+});
+
+test("the end of a player's open game offers a rematch", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  await expect(rematchNotice(page)).toHaveCount(0);
+  await endGame(page, id);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  // The opponent got there first
+  const requests = takbot(id, { status: "rejected", reason: PLAYING });
+  await rematchNotice(page).locator(".q-btn", { hasText: "Rematch" }).click();
+  await expect(notification(page)).toContainText(PLAYING, {
+    timeout: TIMEOUT,
+  });
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ type: "rematch", gameId: id });
+});
+
+test("a game that had already ended when opened offers no notice", async ({
+  page,
+}) => {
+  const discordId = unique();
+  await signInAccount(page);
+  await connectDiscord(page, discordId);
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    ...ENDED,
+    plies: PLIES,
+    config: { discordIds: ["1", discordId] },
+    discord: THREAD,
+  });
+  await page.goto(`/g/${id}`);
+  await expectLocalPlies(page, PLIES);
+  await openShareMenu(page);
+  await expect(rematchItem(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(rematchNotice(page)).toHaveCount(0);
+});

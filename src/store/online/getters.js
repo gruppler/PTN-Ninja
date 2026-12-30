@@ -164,6 +164,16 @@ export const hasOpponent = (state, getters) => {
 export const canAct = (state, getters) =>
   Boolean(getters.isMirrored && getters.mySeat && !getters.hasEnded);
 
+// Whether the user can ask takBot for a rematch: they played the current
+// mirrored game, it has ended, and its Discord thread is still there
+export const canRematch = (state, getters) =>
+  Boolean(
+    getters.isMirrored &&
+      getters.hasEnded &&
+      getters.discordUrl &&
+      getters.discordSeat
+  );
+
 // Whether the user holds both seats of the mirrored game they're playing
 export const playsBothSeats = (state, getters) => {
   if (!getters.canAct) {

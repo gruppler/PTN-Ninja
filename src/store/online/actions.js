@@ -1,4 +1,5 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
+import { i18n } from "../../boot/i18n";
 import { generateName, isDefaultName } from "../../Game/base";
 import { isMirrored, seatFor, turnOf } from "../../Game/online";
 import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
@@ -7,6 +8,7 @@ import { cloneDeep, isEqual, omit, pick } from "lodash";
 import {
   call,
   notifyError,
+  notifyHint,
   gameConverter,
   branchConverter,
   commentConverter,
@@ -686,6 +688,56 @@ export const UNDO_MOVE = (context) => askTakbot(context, "undo");
 // Offer a draw in a mirrored game, or accept the opponent's offer
 export const OFFER_DRAW = (context) => askTakbot(context, "draw");
 
+// The rematches being asked for, per store (`this` in an action is the store)
+const rematches = new WeakMap();
+
+// Ask takBot for a rematch of a finished mirrored game, by default the current
+// one, and open the new game. Asked again while that's under way, it's the same
+// request. A refusal is shown and rethrown.
+export const REMATCH = function (
+  { dispatch, state },
+  gameId = state.currentGame?.id
+) {
+  if (!rematches.has(this)) {
+    rematches.set(this, new Map());
+  }
+  const pending = rematches.get(this);
+  if (!pending.has(gameId)) {
+    const rematch = async () => {
+      try {
+        const result = await dispatch("REQUEST", {
+          type: "rematch",
+          gameId,
+          payload: {},
+        });
+        await dispatch("OPEN_DISCORD_GAME", result.gameId);
+      } catch (error) {
+        notifyError(error);
+        throw error;
+      } finally {
+        pending.delete(gameId);
+      }
+    };
+    pending.set(gameId, rematch());
+  }
+  return pending.get(gameId);
+};
+
+// Tell a player that their game has ended, and offer to play it again
+const offerRematch = (dispatch, id) =>
+  notifyHint("gameEndedRematch", {
+    icon: "discord",
+    timeout: 1e4,
+    actions: [
+      {
+        label: i18n.t("Rematch"),
+        // (REMATCH shows why it failed)
+        handler: () => dispatch("REMATCH", id).catch(() => {}),
+      },
+      { icon: "close" },
+    ],
+  });
+
 export const RESIGN = async function (context) {
   const game = this.state.game;
 
@@ -1022,6 +1074,31 @@ export const OPEN_GAME = async function (
   return { joinable };
 };
 
+// How long a game takBot has just started has to arrive, and how often it's
+// looked for
+const MIRROR_TIMEOUT = 10000;
+const MIRROR_RETRY = 1000;
+
+// Open a game that takBot says it has started. It answers before the game's
+// document is written, so a game that isn't there yet is waited for
+export const OPEN_DISCORD_GAME = async ({ dispatch }, id) => {
+  const deadline = Date.now() + MIRROR_TIMEOUT;
+  for (;;) {
+    try {
+      return await dispatch("OPEN_GAME", {
+        id,
+        isPrivate: false,
+        force: true,
+      });
+    } catch (error) {
+      if (error.message !== "Game unavailable" || Date.now() >= deadline) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, MIRROR_RETRY));
+    }
+  }
+};
+
 // Follow an online game's doc and its main line (the root branch)
 export const LISTEN_GAME = async function (
   { dispatch, state },
@@ -1175,7 +1252,7 @@ const isOlder = (doc, held) => {
 // current game, mirror players, tags and result onto the local game, and
 // append the server plies it hasn't synced yet.
 export const APPLY_REMOTE = function (
-  { commit, dispatch, state, rootState, rootGetters },
+  { commit, dispatch, getters, state, rootState, rootGetters },
   { id, isPrivate, game, root }
 ) {
   const previous =
@@ -1201,8 +1278,13 @@ export const APPLY_REMOTE = function (
   if (game) {
     const remoteConfig = getRemoteConfig(game, state.user);
     if (!isEqual(remoteConfig, pick(config, Object.keys(remoteConfig)))) {
+      // It was still being played when last seen
+      const hasJustEnded = config.hasEnded === false && remoteConfig.hasEnded;
       commit("game/SET_CONFIG", { ...config, ...remoteConfig }, { root: true });
       mirrored = true;
+      if (hasJustEnded && getters.canRematch) {
+        offerRematch(dispatch, id);
+      }
     }
 
     const localTags = (rootState.game.ptn && rootState.game.ptn.tags) || {};

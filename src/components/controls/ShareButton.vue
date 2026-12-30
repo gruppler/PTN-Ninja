@@ -266,6 +266,15 @@ export default {
           action: () => window.open(discordUrl, "_blank", "noopener"),
         });
       }
+      if (this.$store.getters["online/canRematch"]) {
+        actions.push({
+          id: "rematch",
+          label: this.$t("Rematch"),
+          icon: "round",
+          // (REMATCH shows why it failed)
+          action: () => this.$store.dispatch("online/REMATCH").catch(() => {}),
+        });
+      }
 
       return actions;
     },
