@@ -1301,9 +1301,12 @@ export const LISTEN_CHAT = function ({ commit, dispatch, state }, id) {
     .orderBy("createdAt", "desc")
     .limit(CHAT_LIMIT)
     .onSnapshot(
+      // So that it says when what was cached turns out to be all there is
+      { includeMetadataChanges: true },
       (snapshot) =>
         commit("SET_CHAT", {
           gameId: id,
+          isSynced: !snapshot.metadata.fromCache,
           messages: snapshot.docs.map(chatMessage).reverse(),
         }),
       // Dropped, so the game's next snapshot tries again

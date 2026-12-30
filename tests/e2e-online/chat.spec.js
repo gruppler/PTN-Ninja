@@ -7,6 +7,7 @@ const {
   connectDiscord,
   createAccount,
   deleteChat,
+  openApp,
   pendingRequests,
   seedChat,
   seedTakbotGame,
@@ -271,3 +272,368 @@ test("sending asks takBot, and a refusal is passed on", async ({ page }) => {
   // It would arrive through the listener, had takBot posted it
   expect(await chatTexts(page)).toEqual([]);
 });
+
+//#region The Chat tab
+
+const chat = (page) => page.locator('[data-test="discord-chat"]');
+const input = (page) => page.locator('textarea[data-test="chat-input"]');
+const message = (page, text) =>
+  chat(page).locator(".q-message", { hasText: text });
+const unreadDot = (page) => page.locator('[data-test="chat-unread"]');
+
+const showPanel = (page) =>
+  page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["showText", true])
+  );
+
+async function openChat(page) {
+  await showPanel(page);
+  await page.locator('#right-drawer [data-test="chat"]').click();
+  await expect(chat(page)).toBeVisible({ timeout: TIMEOUT });
+}
+
+const chatRequests = async (gameId) =>
+  (await pendingRequests()).filter((request) => request.gameId === gameId);
+
+/** A connected player's own game, with its chat open */
+async function openOwnChat(page) {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
+  return { id, discordId };
+}
+
+test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
+  const id = await seedGame();
+  const now = Date.now();
+  for (const [n, name] of [
+    [2, "Bob"],
+    [1, "Alice"],
+    [3, "Carol"],
+  ]) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      name,
+      text: `Message ${n}`,
+      createdAt: new Date(now - 100000 + n * 1000),
+    });
+  }
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(chat(page).locator(".q-message-name")).toHaveText(
+    ["Alice", "Bob", "Carol"],
+    { timeout: TIMEOUT }
+  );
+  await expect(chat(page).locator(".q-message-text")).toContainText([
+    "Message 1",
+    "Message 2",
+    "Message 3",
+  ]);
+  await expect(chat(page).locator(".player-avatar img")).toHaveCount(3);
+  // Seats take their colour, and anyone else is neutral
+  await expect(
+    message(page, "Message 1").locator(".q-message-text")
+  ).toHaveClass(/text-player1/);
+  await expect(
+    message(page, "Message 2").locator(".q-message-text")
+  ).toHaveClass(/text-player2/);
+  await expect(
+    message(page, "Message 3").locator(".q-message-text")
+  ).toHaveClass(/text-ui/);
+  await expect(
+    message(page, "Message 1").locator(".q-message-stamp")
+  ).toContainText("ago");
+});
+
+test("a native game without chat has no Chat tab", async ({ page }) => {
+  await openApp(page);
+  await showPanel(page);
+  await expect(page.locator("#right-drawer .q-tab")).not.toHaveCount(0);
+  await expect(page.locator('#right-drawer [data-test="chat"]')).toHaveCount(0);
+});
+
+test("messages show who said them, edits and links", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  const now = Date.now();
+  const seed = (n, data) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      createdAt: new Date(now - 500000 + n * 60000),
+      ...data,
+    });
+  await seed(1, { discordId, text: "Mine" });
+  await seed(2, { text: "Theirs", editedAt: new Date() });
+  await seed(3, { text: "See https://ptn.ninja/g/1?a=b&c=d." });
+  await seed(4, { text: "<b>bold</b>\nand a second line" });
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(message(page, "Mine")).toHaveClass(/q-message-sent/, {
+    timeout: TIMEOUT,
+  });
+  await expect(message(page, "Theirs")).toHaveClass(/q-message-received/);
+  await expect(message(page, "Theirs")).toContainText("edited");
+  await expect(message(page, "Mine")).not.toContainText("edited");
+
+  const link = message(page, "See ").locator("a");
+  await expect(link).toHaveText("https://ptn.ninja/g/1?a=b&c=d");
+  await expect(link).toHaveAttribute("href", "https://ptn.ninja/g/1?a=b&c=d");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+  const markup = message(page, "bold").locator(".chat-text");
+  await expect(markup).toHaveText("<b>bold</b>\nand a second line", {
+    useInnerText: true,
+  });
+  await expect(chat(page).locator("b")).toHaveCount(0);
+  // None of the template's own space, which would show
+  expect(await markup.evaluate((el) => el.textContent)).toBe(
+    "<b>bold</b>\nand a second line"
+  );
+});
+
+test("one author's messages in quick succession are grouped", async ({
+  page,
+}) => {
+  const id = await seedGame();
+  const now = Date.now();
+  for (const [n, seconds] of [
+    [1, 0],
+    [2, 10],
+    [3, 100],
+  ]) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      text: `Message ${n}`,
+      createdAt: new Date(now - 200000 + seconds * 1000),
+      editedAt: n === 1 ? new Date() : null,
+    });
+  }
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(chat(page).locator(".q-message-text")).toHaveCount(3, {
+    timeout: TIMEOUT,
+  });
+  await expect(chat(page).locator(".q-message")).toHaveCount(2);
+  // Every edited message says so, wherever it is in its group
+  await expect(
+    message(page, "Message 1").locator(".q-message-stamp", {
+      hasText: "edited",
+    })
+  ).toBeVisible();
+});
+
+test("a separator shows the move made between messages", async ({ page }) => {
+  const id = await seedGame("1", { plies: ["a1", "e5", "c3"] });
+  const now = Date.now();
+  for (const [n, plyIndex] of [null, null, 1, 1, 2].entries()) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      text: `Message ${n}`,
+      plyIndex,
+      createdAt: new Date(now - 100000 + n * 1000),
+    });
+  }
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  const separator = chat(page).locator('[data-test="chat-move"]');
+  await expect(separator).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(separator.locator(".ptn.ply[data-ply-text]")).toHaveAttribute(
+    "data-ply-text",
+    "e5"
+  );
+  await expect(separator.locator(".ptn.linenum")).toContainText("1.");
+  // Just before the first message said after it
+  expect(
+    await chat(page)
+      .locator('[data-test="chat-move"], .q-message')
+      .evaluateAll((elements) =>
+        elements.map((el) => (el.matches(".q-message") ? "message" : "move"))
+      )
+  ).toEqual(["message", "message", "message", "message", "move", "message"]);
+});
+
+test("Enter sends, and the message arrives", async ({ page }) => {
+  const { id, discordId } = await openOwnChat(page);
+  await expect(chat(page)).toContainText("Nothing has been said yet.");
+
+  await input(page).fill("Hello there");
+  await input(page).press("Enter");
+  await expect
+    .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+    .toBe(1);
+  expect((await chatRequests(id))[0]).toMatchObject({
+    type: "chat",
+    payload: { text: "Hello there" },
+  });
+  await expect(input(page)).toBeDisabled();
+
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id
+      ? {
+          status: "done",
+          apply: () =>
+            seedChat(id, {
+              id: `${id}-1`,
+              discordId,
+              text: "Hello there",
+              via: "app",
+            }),
+        }
+      : null
+  );
+  await expect(input(page)).toBeEnabled({ timeout: TIMEOUT });
+  await expect(input(page)).toHaveValue("");
+  await expect(message(page, "Hello there")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  await expect(chat(page)).not.toContainText("Nothing has been said yet.");
+});
+
+test("Shift+Enter makes a new line and Esc blurs", async ({ page }) => {
+  const { id } = await openOwnChat(page);
+  await expect(input(page)).toHaveAttribute("maxlength", "2000");
+
+  await input(page).fill("One");
+  await input(page).press("Shift+Enter");
+  await input(page).pressSequentially("Two");
+  await expect(input(page)).toHaveValue("One\nTwo");
+  await page.waitForTimeout(1000);
+  expect(await chatRequests(id)).toEqual([]);
+
+  await input(page).press("Escape");
+  await expect(input(page)).not.toBeFocused();
+});
+
+test("a refused message stays in the input, with the reason", async ({
+  page,
+}) => {
+  const { id } = await openOwnChat(page);
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id ? { status: "rejected", reason: "Slow down" } : null
+  );
+  await input(page).fill("Too fast");
+  await input(page).press("Enter");
+  await expect(
+    page.locator(".q-notification", {
+      hasText: "You're sending messages too quickly.",
+    })
+  ).toBeVisible({ timeout: TIMEOUT });
+  await expect(input(page)).toBeEnabled();
+  await expect(input(page)).toHaveValue("Too fast");
+});
+
+test("a guest is asked to sign in, and has no input", async ({ page }) => {
+  const id = await seedGame();
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(chat(page)).toContainText("Sign in with Discord to chat.");
+  await expect(
+    chat(page).getByRole("button", { name: "Sign in with Discord" })
+  ).toBeVisible();
+  await expect(input(page)).toHaveCount(0);
+});
+
+test("a closed thread has no input", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId, {
+    discord: { ...THREAD, exists: false },
+  });
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(chat(page)).toContainText("This thread has closed.", {
+    timeout: TIMEOUT,
+  });
+  await expect(input(page)).toHaveCount(0);
+});
+
+test("a message that arrives behind another tab marks Chat unread", async ({
+  page,
+}) => {
+  const id = await seedGame();
+  await seedMessages(id);
+  const other = await seedGame();
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await showPanel(page);
+  await page.locator('#right-drawer [data-test="openings"]').click();
+  await expectChat(page, ["Message 1", "Message 2", "Message 3"]);
+  await expect(unreadDot(page)).toHaveCount(0);
+
+  await seedChat(id, { id: `${id}-4`, text: "Message 4" });
+  await expect(unreadDot(page)).toBeVisible({ timeout: TIMEOUT });
+  await openChat(page);
+  await expect(unreadDot(page)).toHaveCount(0);
+
+  // Nor does one that arrives while it's open, once it's left
+  await seedChat(id, { id: `${id}-5`, text: "Message 5" });
+  await expect(message(page, "Message 5")).toBeVisible({ timeout: TIMEOUT });
+  await page.locator('#right-drawer [data-test="openings"]').click();
+  await expect(unreadDot(page)).toHaveCount(0);
+
+  // Switching games clears it
+  await seedChat(id, { id: `${id}-6`, text: "Message 6" });
+  await expect(unreadDot(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  await waitForGame(page, other);
+  await expect(unreadDot(page)).toHaveCount(0);
+});
+
+test("the list stays at its end, unless the reader scrolled up", async ({
+  page,
+}) => {
+  const id = await seedGame();
+  const now = Date.now();
+  const seed = (n) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      text: `Message ${n}`,
+      createdAt: new Date(now - 100000 + n * 1000),
+    });
+  for (let n = 10; n < 30; n++) {
+    await seed(n);
+  }
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  const list = chat(page).locator(".scroll");
+  const fromEnd = () =>
+    list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(message(page, "Message 29")).toBeInViewport({
+    timeout: TIMEOUT,
+  });
+  await seed(30);
+  await expect(message(page, "Message 30")).toBeInViewport({
+    timeout: TIMEOUT,
+  });
+
+  await list.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(200);
+  await seed(31);
+  await expect(message(page, "Message 31")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await fromEnd()).toBeGreaterThan(100);
+});
+
+//#endregion

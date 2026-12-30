@@ -29,7 +29,7 @@ export default function () {
     // "sending" | "failed"
     sendStatus: {},
     // The Discord chat of the current game, if it's mirrored: { gameId,
-    // messages }, oldest first
+    // messages, isSynced }, oldest first
     chat: null,
     // Discord avatar URLs by Discord id, null for an account without one
     avatars: {},

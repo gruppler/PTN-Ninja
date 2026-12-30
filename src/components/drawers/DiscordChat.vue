@@ -1,0 +1,390 @@
+<template>
+  <div class="discord-chat column no-wrap" data-test="discord-chat">
+    <recess class="col-grow">
+      <div ref="scroll" class="absolute-fit scroll" @scroll="onScroll">
+        <div class="q-px-md q-py-sm">
+          <div v-if="isEmpty" class="text-center q-pa-md">
+            {{ $t("hint.noChat") }}
+          </div>
+          <template v-for="row in rows">
+            <div
+              v-if="row.ply"
+              :key="row.key"
+              class="fullwidth-padded-md q-py-xs q-my-md"
+              data-test="chat-move"
+            >
+              <q-separator class="q-mb-xs" />
+              <Linenum
+                v-if="row.ply.linenum"
+                :linenum="row.ply.linenum"
+                no-branch
+              />
+              <Ply class="text-no-wrap" :ply="row.ply" no-branches />
+            </div>
+            <q-chat-message
+              v-else
+              :key="row.key"
+              :name="row.name"
+              :sent="row.isSent"
+              :bg-color="row.bgColor"
+              :text-color="row.textColor"
+              name-sanitize
+            >
+              <template v-slot:avatar>
+                <PlayerAvatar
+                  class="q-message-avatar"
+                  :class="`q-message-avatar--${
+                    row.isSent ? 'sent' : 'received'
+                  }`"
+                  :value="row.name"
+                  :src="row.avatar"
+                  size="md"
+                />
+              </template>
+              <div
+                v-for="message in row.messages"
+                :key="message.id"
+                :title="absoluteTime(message)"
+              >
+                <div class="chat-text">
+                  <template v-for="(part, i) in message.parts">
+                    <a
+                      v-if="part.url"
+                      :key="i"
+                      :href="part.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >{{ part.url }}</a
+                    >
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </div>
+                <div
+                  class="q-message-stamp"
+                  :class="{ edited: message.editedAt }"
+                >
+                  {{ relativeTime(message) }}
+                  <span v-if="message.editedAt">
+                    &middot; {{ $t("hint.edited") }}
+                  </span>
+                </div>
+              </div>
+            </q-chat-message>
+          </template>
+        </div>
+      </div>
+      <q-resize-observer @resize="stayAtEnd" />
+    </recess>
+    <div>
+      <q-input
+        ref="input"
+        v-if="canChat"
+        v-model="draft"
+        @keydown.enter.exact.prevent="send"
+        @keydown.esc="$refs.input.blur()"
+        class="footer-toolbar bg-ui col-grow q-pa-sm items-end"
+        data-test="chat-input"
+        :placeholder="$t('Message')"
+        :disable="isSending"
+        maxlength="2000"
+        :dark="isInputDark"
+        :bg-color="seat ? `player${seat}` : 'ui'"
+        dense
+        rounded
+        autogrow
+        outlined
+      >
+        <template v-slot:append>
+          <q-btn
+            @click="send"
+            icon="send"
+            :color="seat ? `player${3 - seat}` : 'primary'"
+            :disable="isSending || !draft.trim()"
+            :loading="isSending"
+            flat
+            dense
+            round
+          />
+        </template>
+      </q-input>
+      <div
+        v-else-if="closedReason"
+        class="column items-center q-gutter-y-sm bg-ui q-pa-sm text-center"
+      >
+        <div>{{ $t(closedReason) }}</div>
+        <q-btn
+          v-if="closedReason === 'hint.discordChatSignIn'"
+          @click="signInWithDiscord"
+          :label="$t('Sign in with Discord')"
+          icon="discord"
+          color="primary"
+          class="text-textDark"
+        />
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import Linenum from "../PTN/Linenum";
+import Ply from "../PTN/Ply";
+import PlayerAvatar from "../general/PlayerAvatar";
+
+import account from "../../mixins/account";
+
+import { format, formatDistanceToNow } from "date-fns";
+
+// Messages of one author this close together share a group
+const GROUP_MS = 3e4;
+// How near the end of the list still counts as reading its end
+const END_SLACK = 8;
+// An http(s) URL, without the punctuation that ends a sentence around it
+const URL_PATTERN = /(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]}])/i;
+
+// Text as the parts that are URLs and the parts between them
+const splitLinks = (text) =>
+  String(text || "")
+    .split(URL_PATTERN)
+    .map((part, i) => (i % 2 ? { url: part } : { text: part }))
+    .filter((part) => part.url || part.text);
+
+export default {
+  name: "DiscordChat",
+  components: { Linenum, Ply, PlayerAvatar },
+  mixins: [account],
+  data() {
+    return {
+      draft: "",
+      // The game whose message is being sent
+      sendingID: null,
+      timer: null,
+    };
+  },
+  computed: {
+    gameID() {
+      return this.$store.state.game.config.id;
+    },
+    user() {
+      return this.$store.state.online.user;
+    },
+    theme() {
+      return this.$store.state.ui.theme;
+    },
+    messages() {
+      return this.$store.getters["online/chatMessages"];
+    },
+    isEmpty() {
+      return Boolean(this.$store.state.online.chat) && !this.messages.length;
+    },
+    canChat() {
+      return this.$store.getters["online/canChat"];
+    },
+    isSending() {
+      return this.sendingID === this.gameID;
+    },
+    discordIds() {
+      return this.$store.state.game.config.discordIds || [];
+    },
+    seat() {
+      return this.seatOf(this.user && this.user.discordId);
+    },
+    isInputDark() {
+      return this.seat
+        ? this.theme[`player${this.seat}Dark`]
+        : this.theme.isDark;
+    },
+    // Why there's no input, or null
+    closedReason() {
+      const game =
+        this.$store.getters["online/isCurrentGame"] &&
+        this.$store.state.online.currentGame.game;
+      if (!game || !this.user || this.$store.getters["online/nextGameId"]) {
+        return null;
+      }
+      if (game.discord && game.discord.exists === false) {
+        return "hint.chatClosed";
+      }
+      return this.user.discordId ? null : "hint.discordChatSignIn";
+    },
+    // The main line's plies, by how many moves in they are
+    mainLine() {
+      const plies = [];
+      const ptn = this.$store.state.game.ptn;
+      (ptn ? ptn.allPlies : []).forEach((ply) => {
+        if (ply && !ply.branch) {
+          plies[ply.index] = ply;
+        }
+      });
+      return plies;
+    },
+    // Groups of messages, and between them the moves made since
+    rows() {
+      const rows = [];
+      let group = null;
+      let previous = null;
+      let plyIndex = null;
+      this.messages.forEach((message) => {
+        // A message caught up later doesn't say when it was, in moves
+        if (message.plyIndex !== null) {
+          if (plyIndex !== null && message.plyIndex > plyIndex) {
+            const ply = this.mainLine[message.plyIndex - 1];
+            if (ply) {
+              rows.push({ key: `move:${message.id}`, ply });
+              group = null;
+            }
+          }
+          plyIndex = message.plyIndex;
+        }
+        if (
+          !group ||
+          message.discordId !== previous.discordId ||
+          message.createdAt - previous.createdAt >= GROUP_MS
+        ) {
+          group = this.group(message);
+          rows.push(group);
+        }
+        group.messages.push({ ...message, parts: splitLinks(message.text) });
+        previous = message;
+      });
+      return rows;
+    },
+  },
+  methods: {
+    seatOf(discordId) {
+      return discordId ? this.discordIds.indexOf(discordId) + 1 : 0;
+    },
+    group({ id, discordId, name, avatar }) {
+      const seat = this.seatOf(discordId);
+      const isDark = seat ? this.theme[`player${seat}Dark`] : this.theme.isDark;
+      return {
+        key: id,
+        name,
+        avatar,
+        isSent: Boolean(this.user && this.user.discordId === discordId),
+        bgColor: seat ? `player${seat}` : "ui",
+        textColor: seat
+          ? isDark
+            ? "white"
+            : "black"
+          : isDark
+          ? "textLight"
+          : "textDark",
+        messages: [],
+      };
+    },
+    relativeTime(message) {
+      return formatDistanceToNow(message.createdAt, { addSuffix: true });
+    },
+    absoluteTime(message) {
+      return format(message.createdAt, this.$t("format.date-time-full"));
+    },
+    async send(event) {
+      // Enter also ends a composition, as of Japanese text
+      if (event && event.isComposing) {
+        return;
+      }
+      const text = this.draft;
+      const gameID = this.gameID;
+      if (!this.canChat || this.isSending || !text.trim()) {
+        return;
+      }
+      this.sendingID = gameID;
+      this.isAtEnd = true;
+      try {
+        await this.$store.dispatch("online/SEND_CHAT", text);
+        if (this.gameID === gameID) {
+          this.draft = "";
+        }
+      } catch (error) {
+        this.notifyError(error);
+      }
+      if (this.sendingID === gameID) {
+        this.sendingID = null;
+      }
+      this.$nextTick(() => this.$refs.input && this.$refs.input.focus());
+    },
+    signInWithDiscord() {
+      this.confirmLeavingGames(() =>
+        this.$store
+          .dispatch("online/DISCORD_START", {
+            returnTo: this.$route.fullPath,
+          })
+          .catch(this.notifyError)
+      );
+    },
+    onScroll() {
+      const el = this.$refs.scroll;
+      // A list that isn't laid out says nothing about where the reader is
+      if (el.clientHeight) {
+        this.isAtEnd =
+          el.scrollHeight - el.scrollTop - el.clientHeight <= END_SLACK;
+      }
+    },
+    stayAtEnd() {
+      const el = this.$refs.scroll;
+      if (el && this.isAtEnd) {
+        el.scrollTop = el.scrollHeight;
+      }
+    },
+    updateTimer() {
+      this.timer = window.setTimeout(() => {
+        this.$forceUpdate();
+        this.updateTimer();
+      }, 3e4);
+    },
+  },
+  watch: {
+    // A draft belongs to the thread it was written for
+    gameID() {
+      this.draft = "";
+      this.isAtEnd = true;
+    },
+  },
+  created() {
+    this.isAtEnd = true;
+  },
+  mounted() {
+    this.stayAtEnd();
+    this.updateTimer();
+  },
+  // A kept-alive tab panel comes back scrolled to its start
+  activated() {
+    this.$nextTick(this.stayAtEnd);
+  },
+  updated() {
+    this.stayAtEnd();
+  },
+  beforeDestroy() {
+    window.clearTimeout(this.timer);
+  },
+};
+</script>
+
+<style lang="scss">
+.discord-chat {
+  .chat-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    a {
+      color: inherit;
+    }
+  }
+  // Quasar shows only a group's last stamp
+  .q-message-stamp {
+    white-space: nowrap;
+    &.edited {
+      display: block;
+    }
+  }
+  // As high as the avatar, which is smaller than Quasar's
+  .q-message-text:last-child {
+    min-height: 32px;
+  }
+  .q-message-avatar.player-avatar {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    font-size: 32px;
+  }
+}
+</style>

@@ -197,9 +197,17 @@
               </smooth-reflow>
             </div>
           </q-tab>
-          <q-tab v-if="hasChat" name="chat">
+          <q-tab v-if="hasChat" name="chat" data-test="chat">
             <div class="row no-wrap items-center">
-              <q-icon name="chat" class="q-tab__icon" />
+              <q-icon name="chat" class="q-tab__icon">
+                <q-badge
+                  v-if="chatUnread"
+                  color="primary"
+                  data-test="chat-unread"
+                  floating
+                  rounded
+                />
+              </q-icon>
               <span
                 v-if="textTab === 'chat' && showTabLabel"
                 class="q-tab__label q-ml-sm"
@@ -336,7 +344,8 @@
             <Notes ref="notes" class="fit" :notes-only="!hasAnalysis" recess />
           </q-tab-panel>
           <q-tab-panel v-if="hasChat" name="chat">
-            <Chat ref="chat" class="fit" recess />
+            <DiscordChat v-if="isMirrored" ref="chat" class="fit" />
+            <Chat v-else ref="chat" class="fit" recess />
           </q-tab-panel>
         </q-tab-panels>
       </div>
@@ -423,6 +432,7 @@ import MainMenu from "../components/controls/MainMenu";
 import AnnotationControls from "../components/controls/AnnotationControls";
 import PieceSelector from "../components/controls/PieceSelector";
 import Chat from "../components/drawers/Chat";
+import DiscordChat from "../components/drawers/DiscordChat";
 import OpeningsFilterIcons from "../components/drawers/OpeningsFilterIcons";
 
 import Game from "../Game";
@@ -479,6 +489,7 @@ export default {
     BoardToggles,
     ShareButton,
     Chat,
+    DiscordChat,
     ToolbarAnalysis,
     GameSelector,
     MainMenu,
@@ -495,6 +506,8 @@ export default {
       singleWidth: this.$q.screen.sizes.sm,
       showTabSettings: false,
       changelogChecked: false,
+      // Whether the game's chat has had a message since its tab was open
+      chatUnread: false,
     };
   },
   computed: {
@@ -566,12 +579,20 @@ export default {
         ? { icon: "chat", show: "Show Chat", hide: "Hide Chat" }
         : { icon: "notes", show: "Show Notes", hide: "Hide Notes" };
     },
-    // Sending isn't built yet, so the tab shows only for a game that has chat
+    isMirrored() {
+      return this.gameExists && this.$store.getters["online/isMirrored"];
+    },
+    // A mirrored game's thread can be read and written to. Nothing else sends
+    // yet, so another game's tab shows only if it has chat
     hasChat() {
       return Boolean(
-        this.$store.state.game.comments &&
-          Object.keys(this.$store.state.game.comments.chatlog).length
+        this.isMirrored ||
+          (this.$store.state.game.comments &&
+            Object.keys(this.$store.state.game.comments.chatlog).length)
       );
+    },
+    isChatOpen() {
+      return this.showText && this.textTab === "chat";
     },
     // The open tab's label fits beside the icons of up to two other tabs
     showTabLabel() {
@@ -693,10 +714,12 @@ export default {
         (this.$store.state.game.comments &&
           this.$store.state.game.comments.chatlog) ||
         {};
-      const count = Object.values(chatlog).reduce(
-        (total, messages) => total + messages.length,
-        0
-      );
+      const count = this.isMirrored
+        ? this.$store.getters["online/chatMessages"].length
+        : Object.values(chatlog).reduce(
+            (total, messages) => total + messages.length,
+            0
+          );
       return this.$tc("n_messages", count, { count: this.$n(count, "n0") });
     },
     tabStatsNotes() {
@@ -1314,6 +1337,34 @@ export default {
           .catch(this.notifyError);
       this.confirmLeavingGames(start);
     },
+    // Mark the chat unread for a message that wasn't there when the game's
+    // chat was first read from the server, unless the tab is open
+    followChat(chat) {
+      if (!chat || chat.gameId !== this.chatSeen?.gameId) {
+        this.chatSeen = chat ? { gameId: chat.gameId, ids: null } : null;
+        this.chatUnread = false;
+      }
+      if (!chat) {
+        return;
+      }
+      const { ids, newest } = this.chatSeen;
+      // What was cached may be short of what the server has
+      if (!ids && !chat.isSynced) {
+        return;
+      }
+      if (
+        ids &&
+        !this.isChatOpen &&
+        chat.messages.some(
+          (message) => !ids.has(message.id) && message.createdAt >= newest
+        )
+      ) {
+        this.chatUnread = true;
+      }
+      const last = chat.messages[chat.messages.length - 1];
+      this.chatSeen.ids = new Set(chat.messages.map(({ id }) => id));
+      this.chatSeen.newest = last ? last.createdAt : 0;
+    },
     showTextTab(value) {
       if (value !== this.textTab) {
         this.showTabSettings = false;
@@ -1362,6 +1413,21 @@ export default {
     },
     gamesInitialized() {
       this.init();
+    },
+    "$store.state.online.chat": {
+      immediate: true,
+      handler(chat) {
+        this.followChat(chat);
+      },
+    },
+    // Also before the other game's chat has arrived
+    "$store.state.game.config.id"() {
+      this.chatUnread = false;
+    },
+    isChatOpen(isChatOpen) {
+      if (isChatOpen) {
+        this.chatUnread = false;
+      }
     },
     hasChat(hasChat) {
       if (!hasChat && this.textTab === "chat") {
