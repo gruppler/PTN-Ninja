@@ -192,6 +192,49 @@ test("with Auto-send off, nothing is asked until Send is pressed", async ({
   });
 });
 
+test("a note written on a move goes with it, and comes back once", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  // As the note input writes them, and an engine's saved analysis, which
+  // stays here
+  for (const message of ["+0.5/8 pv b2", "*good move", "*two\nlines"]) {
+    await page.evaluate(
+      (message) =>
+        window.app.$store.dispatch("game/ADD_NOTE", { message, plyID: 3 }),
+      message
+    );
+  }
+  await submitButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload).toEqual({
+    ply: "d4 {good move} {two lines}",
+    plyIndex: 3,
+  });
+
+  takbot(id, {
+    status: "done",
+    apply: () =>
+      setTakbotPlies(
+        id,
+        [...PLIES, { ply: "d4", comments: ["good move", "two lines"] }],
+        { tps: AFTER_D4 }
+      ),
+  });
+  await expect
+    .poll(() => sendState(page), { timeout: TIMEOUT })
+    .toEqual({ synced: 4, isSending: false, unsent: false });
+  await page.waitForTimeout(500);
+  expect(
+    await page.evaluate(() =>
+      window.app.$store.state.game.comments.notes[3].map((note) => note.message)
+    )
+  ).toEqual(["*good move", "*two\nlines", "+0.5/8 pv b2"]);
+});
+
 for (const [game, reason, shown, config] of [
   [
     "a game",

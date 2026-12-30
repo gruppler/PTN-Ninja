@@ -1,7 +1,7 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { i18n } from "../../boot/i18n";
 import { generateName, isDefaultName } from "../../Game/base";
-import { isMirrored, seatFor, turnOf } from "../../Game/online";
+import { isMirrored, plyWithNotes, seatFor, turnOf } from "../../Game/online";
 import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
 import Tag from "../../Game/PTN/Tag";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
@@ -679,7 +679,13 @@ export const REQUEST = async (
 // current line. In a mirrored game takBot is asked to make it (REQUEST). It's
 // "sending" until the server's main line reaches it. If the server or takBot
 // refuses it, it's removed; if it can't be sent, it's "failed", to be retried.
-export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
+export const SEND_PLY = async ({
+  commit,
+  dispatch,
+  getters,
+  rootState,
+  state,
+}) => {
   const ply = getters.unsentPly;
   const current = state.currentGame;
   if (!ply || !current) {
@@ -694,12 +700,16 @@ export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
   commit("SET_SEND_STATUS", { ...sent, status: "sending" });
   try {
     if (isMirrored) {
-      // takBot records the move's marks (', ", ?, !) with it
+      // takBot records the move's marks (', ", ?, !) with it, and the notes
+      // written on it. Engines' analyses and drawings aren't for Discord
       const marks = ply.evaluation ? ply.evaluation.text : "";
+      const notes = (rootState.game.comments.notes[ply.id] || [])
+        .filter((note) => note.isUserNote)
+        .map((note) => note.displayMessage);
       await dispatch("REQUEST", {
         type: "move",
         gameId: current.id,
-        payload: { ply: ply.text + marks, plyIndex },
+        payload: { ply: plyWithNotes(ply.text + marks, notes), plyIndex },
       });
     } else {
       await call("insertPly", {

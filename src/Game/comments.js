@@ -5,6 +5,7 @@ import Comment, {
 } from "./PTN/Comment";
 import Evaluation from "./PTN/Evaluation";
 import Ply, { pliesEqual } from "./PTN/Ply";
+import { toPlyNote } from "./plyNotes";
 import { inverseBoardTransform } from "../utils/boardTransform";
 
 import { isFunction, omit } from "lodash";
@@ -12,6 +13,14 @@ import { isFunction, omit } from "lodash";
 // The plies of a game's main line, without placeholders
 const getMainline = (game) =>
   game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+
+// Whether a note says what a server's note does. One written here may have line
+// breaks or braces, which it went to the server without
+const isSameNote = (note, serverNote) =>
+  note.isUserNote === serverNote.isUserNote &&
+  (note.isUserNote
+    ? toPlyNote(note.displayMessage) === toPlyNote(serverNote.displayMessage)
+    : note.message === serverNote.message);
 
 const isEmptyAnnotation = (annotation) =>
   !annotation ||
@@ -350,18 +359,20 @@ export default class GameComments {
         continue;
       }
       const { id } = plies[i];
-      const own = this.notes[id] || [];
+      const own = [...(this.notes[id] || [])];
       this.notes = omit(this.notes, id);
-      messages.forEach((message) => this._addComment("notes", message, id));
-      // Redoing a move the server took back brings its notes back too, so some
-      // or all of them may lead the move's own when the server has it again
-      let known = 0;
-      this.notes[id].forEach(({ message }) => {
-        if (own[known] && own[known].message === message) {
-          known++;
+      // The move may have some of them already: those sent with it from here,
+      // or brought back by redoing it after the server took it back. Those are
+      // kept as they're written here, in the server's order
+      messages.forEach((message) => {
+        const added = this._addComment("notes", message, id);
+        const index = own.findIndex((note) => isSameNote(note, added));
+        if (index >= 0) {
+          const notes = this.notes[id];
+          notes[notes.length - 1] = own.splice(index, 1)[0];
         }
       });
-      this.notes[id].push(...own.slice(known));
+      this.notes[id].push(...own);
       hasAdded = true;
     }
     return hasAdded;

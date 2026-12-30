@@ -10,6 +10,8 @@ import Tag from "./PTN/Tag";
 import { each, map, omit, pick, zipObject } from "lodash";
 import { parseTPS } from "tps-ninja/src/Board.js";
 
+export { plyWithNotes } from "./plyNotes";
+
 export const getPlayer = (game, uid) => {
   return game && game.config && game.config.players
     ? game.config.players.indexOf(uid) + 1
