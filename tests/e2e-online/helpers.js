@@ -3,6 +3,8 @@
  * Helpers for online-play E2E specs. Assumes the Firebase emulators
  * (`yarn emulate`) and the dev server are running.
  */
+const { expect } = require("@playwright/test");
+
 const AUTH = "http://localhost:9199";
 const FIRESTORE = "http://localhost:4989";
 const PROJECT = "ptn-ninja";
@@ -200,7 +202,10 @@ async function connectDiscord(page, id) {
   });
   // Auth resolves before it has stored the new token, and a page loaded before
   // then would sign in with the old one, without the claim
-  await page.waitForFunction(hasStoredDiscordId, id);
+  // (not waitForFunction, which takes a predicate's Promise as true)
+  await expect
+    .poll(() => page.evaluate(hasStoredDiscordId, id), { timeout: 10000 })
+    .toBe(true);
 }
 
 /** Whether the token Auth has stored claims this Discord account */
