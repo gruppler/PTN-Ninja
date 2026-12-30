@@ -1992,7 +1992,7 @@ test.describe("gear panels", () => {
         row(p, "analysis:showContinuation").getByText("Show Continuation")
       ).toBeVisible();
       await expect(
-        row(p, "analysis:showFullPVs").getByText("Show Full Suggestion")
+        row(p, "analysis:showFullPVs").getByText("Show Full Continuation")
       ).toBeVisible();
       // The child sits under its parent
       const boxes = await Promise.all(

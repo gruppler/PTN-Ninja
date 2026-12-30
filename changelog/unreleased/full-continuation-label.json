@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "`Show Full Suggestion` is now called `Show Full Continuation`."
+    }
+  ]
+}

@@ -640,7 +640,7 @@ export const SETTINGS = [
     sync: "always",
   }),
   analysis("showFullPVs", {
-    label: "analysis.showFullSuggestion",
+    label: "analysis.showFullContinuation",
     category: "analysis",
     section: "suggestions",
     dependsOn: "analysis:showContinuation",
