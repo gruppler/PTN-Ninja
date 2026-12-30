@@ -76,7 +76,8 @@ no games of PTN Ninja's own there is nothing left for a guest account to do.
 - **Guests**: the app signs every visitor in anonymously, because the rules
   let only a signed-in account read games, branches, chat, profiles and names.
   About twenty places in the client ask `user.isAnonymous`. A scheduled
-  function, `accountcleanup`, deletes guests that go unused.
+  function, `accountcleanup`, deletes idle accounts that hold nothing, guests
+  among them.
 - **Tests**: seventeen specs under `tests/e2e-online`. Roughly half exercise
   native games (`flow`, `requests`, `send`, `end`, `lists`, `links`, `sync`,
   `store`, `trim`, parts of `locked` and `background`).
@@ -120,6 +121,15 @@ For guests, two:
   Back control to the list **(my call)**. Signed out or without Discord, the
   form's place holds the sign-in line and button, as now. With PlayTak
   selected the button isn't shown.
+- **A click on a row opens that game** and closes the dialog. Opening several
+  at once stays possible, as it is in the released PlayTak list:
+  - a long press on a row, or a "select several" button in the list's header,
+    puts the list in selection mode: every row shows a checkbox, a tap ticks
+    or unticks, and an **Open N** button appears. Unticking the last row, or
+    the header button again, leaves the mode.
+  - with a keyboard, Ctrl-click and Shift-click tick rows the same way.
+  - PlayTak's game ID field still takes several IDs and has its own Open
+    button; it no longer fills from the rows.
 - `LoadOnline.vue` and `PlayTakGame.vue` stop being dialogs of their own; what
   they show moves into the Online tab. Their routes (`load-online`,
   `play-online`, and the PlayTak one) redirect into `/add/online/...`. Links
@@ -154,9 +164,11 @@ For guests, two:
   the account is made or signed in to. The step that used to carry a guest's
   identity over is removed.
 - Everything that asked "is this a guest?" now asks "is anyone signed in?".
-- `accountcleanup` is run one last time to clear the guests that exist, then
-  removed **(my call)**. Guests it misses are harmless: they can't be signed
-  in to again.
+- `accountcleanup` stays exactly as it is (the owner's decision). It deletes
+  an account with no verified email, no Discord link, no game seat and no
+  activity for 21 days, so the guests that exist clear themselves within three
+  weeks, and abandoned unverified sign-ups keep being tidied. No one-off sweep
+  is run.
 
 ### Order of work
 
