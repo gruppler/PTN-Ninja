@@ -44,6 +44,7 @@ export default {
   "Board Transform Button": "Board Transform Button",
   "Board Style": "Board Style",
   "Board View": "Board View",
+  "Both Players": "Both Players",
   Bottom: "Bottom",
   Branches: "Branches",
   "Buried Piece Opacity": "Buried Piece Opacity",

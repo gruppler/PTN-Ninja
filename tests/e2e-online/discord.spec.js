@@ -312,6 +312,17 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
     .toBe("mine");
   await expectRows(page, [ongoing, ended]);
 
+  // Each says which seat is mine, by my Discord account
+  const roles = () =>
+    page.evaluate(() => {
+      const table = document.querySelector(".game-table").__vue__;
+      const role = table.columns.find(({ name }) => name === "role");
+      return table.data.map((game) => role.field(game).label);
+    });
+  await expect
+    .poll(roles, { timeout: TIMEOUT })
+    .toEqual(["Player 1", "Player 2"]);
+
   // A move made in Discord shows without reopening the list
   const tps = "x5/x5/x5/x5/1,x4 2 1";
   await setTakbotPlies(ongoing, ["a1", "e5"], { tps });

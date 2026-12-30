@@ -145,7 +145,7 @@ import GameSelectorOption from "./GameSelectorOption.vue";
 import GameThumbnail from "./GameThumbnail.vue";
 import Result from "../PTN/Result";
 
-import { isMirrored } from "../../Game/online";
+import { isMirrored, seatFor, turnOf } from "../../Game/online";
 import { uiOptions } from "../../dialogs/GameInfo";
 import { compact, sortBy, uniqBy, without } from "lodash";
 
@@ -202,11 +202,20 @@ export default {
           icon: "account",
           field: (game) => {
             let isRandom = game.config.playerSeat === "random";
+            const seat = this.seatOf(game);
+            const ids = game.config.discordIds || [];
             return {
-              label: isRandom ? "?" : this.roleText(game.config.player),
+              label: isRandom
+                ? "?"
+                : seat && ids[0] === ids[1]
+                ? this.$t("Both Players")
+                : this.roleText(seat),
               icon: isRandom
                 ? this.playerIcon("random")
-                : this.$store.getters["ui/onlineGameIcon"](game),
+                : this.$store.getters["ui/onlineGameIcon"]({
+                    ...game,
+                    config: { ...game.config, player: seat },
+                  }),
             };
           },
           align: "center",
@@ -437,6 +446,13 @@ export default {
     },
     playerIcon(player, isPrivate) {
       return this.$store.getters["ui/playerIcon"](player, isPrivate);
+    },
+    // The viewer's seat in a listed game. A mirrored game's is by their
+    // Discord account, which the list's own data knows nothing of
+    seatOf(game) {
+      return isMirrored(game)
+        ? seatFor(game.config, this.user, turnOf(game.state && game.state.tps))
+        : game.config.player;
     },
     roleText(player) {
       return player !== undefined
