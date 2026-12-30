@@ -985,7 +985,7 @@ export default {
       return colors;
     },
     canShare() {
-      return this.$store.state.nativeSharing;
+      return this.$store.state.ui.nativeSharing;
     },
   },
   methods: {

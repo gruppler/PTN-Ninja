@@ -733,6 +733,39 @@ test.describe("an editor closed in the other's place, with unsaved changes", () 
   });
 });
 
+test("every code button says Share where sharing is native, else Copy", async ({
+  page,
+}) => {
+  const native = await store(page, "state.ui.nativeSharing");
+  try {
+    for (const [on, label] of [
+      [true, "Share"],
+      [false, "Copy"],
+    ]) {
+      await setUI(page, "nativeSharing", on);
+      await openBoth(page);
+      await expect(
+        themeCard(page).locator("[data-theme-code]")
+      ).toHaveAttribute("aria-label", label);
+      await expect(
+        materialsCard(page).locator("[data-materials-code]")
+      ).toHaveAttribute("aria-label", label);
+      await closeMaterials(page);
+      await cancelTheme(page, "closes");
+      await go(page, "/embed");
+      await expect(
+        page
+          .locator(".q-dialog")
+          .getByRole("button", { name: label, exact: true })
+      ).toBeVisible();
+      await go(page, "/");
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+    }
+  } finally {
+    await setUI(page, "nativeSharing", native);
+  }
+});
+
 test("Back closes the editor opened last; reload opens what the address says", async ({
   page,
 }) => {

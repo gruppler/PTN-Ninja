@@ -295,7 +295,7 @@ export default {
       return this.game.ptn.branchPlies;
     },
     canShare() {
-      return this.$store.state.nativeSharing;
+      return this.$store.state.ui.nativeSharing;
     },
     wideLayout() {
       return this.$q.screen.width >= 800;
