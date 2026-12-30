@@ -220,7 +220,7 @@
 
         <!-- Send Button: sends the move that is waiting, and is lit while
              one is. Otherwise it switches Auto-send on or off, as does a
-             right-click or long-press. -->
+             right-click or long-press, and its icon says which it is. -->
         <q-btn
           class="submit-button"
           :class="{
@@ -234,7 +234,8 @@
           v-ripple="false"
           :loading="isSending"
           :color="canSubmit || isSending ? 'primary' : undefined"
-          :icon="!canSubmit && isAutoSend ? 'auto_send' : 'send'"
+          :text-color="canSubmit || isSending ? undefined : 'primary'"
+          :icon="sendIcon"
         >
           <hint v-if="isSending">{{ $t("Sending") }}</hint>
           <hint v-else-if="canSubmit">{{ $t("Send Move") }}</hint>
@@ -304,6 +305,14 @@ export default {
         (!this.position.nextPly && this.position.plyIsDone) ||
         !this.position.ply
       );
+    },
+    // A move to send, or else how the next one will go: by itself, or held
+    // until it's sent by hand
+    sendIcon() {
+      if (this.canSubmit || this.isSending) {
+        return "send";
+      }
+      return this.isAutoSend ? "auto_send" : "send_later";
     },
     isAutoSend() {
       return this.sendMode !== "submit";
@@ -617,7 +626,7 @@ export default {
       ]);
       this.$store.dispatch("ui/NOTIFY", {
         id: "send-mode",
-        icon: isAutoSend ? "auto_send" : "send",
+        icon: isAutoSend ? "auto_send" : "send_later",
         message: `${this.$t("Auto-send")}: ${this.$t(
           isAutoSend ? "On" : "Off"
         )}`,
