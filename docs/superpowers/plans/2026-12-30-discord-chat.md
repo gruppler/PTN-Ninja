@@ -293,7 +293,7 @@ When the move comes back through the mirror, its comments are the notes just sen
 
 ## Not in this plan
 
-- Notifications of any kind for chat, and push notifications for games (plan 6).
+- Push notifications (plan 6). The owner decided on 2026-12-30 that chat messages are notified too, with a reply action, and that several messages in a row show as one notification with their text combined; this overrides the spec's non-goal.
 - Chat history of finished games and of the older per-game channels before rollout.
 - Carrying edits and deletions made while takBot was down.
 - Replies shown as replies, reactions, stickers, embeds.
