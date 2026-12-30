@@ -2,16 +2,21 @@
 // itself: by road, on flats, or drawn.
 //
 // A line that ends in a road isn't always a road win. A road is forced only if
-// the loser couldn't have stopped it. If they could have, but only by losing
-// on flats instead, the road is there because of the flat win (a gaelet), not
-// the other way round. That the winner had a flat win too doesn't matter: a
-// road nothing stops is a road win, even with the last piece or on the last
-// square.
+// the loser couldn't have stopped it. If they could have, but only to lose on
+// flats to the winner's next move, the road is there because of the flat win
+// (a gaelet), not the other way round. That the winner had a flat win too
+// doesn't matter: a road nothing stops is a road win, even with the last piece
+// or on the last square.
+//
+// Nor does it matter that the loser could have ended the game on flats
+// themselves, with their last piece or on the last square. That loses on the
+// spot, sooner than the road, so it's no defense, and the Tinuë Solver doesn't
+// count it as one either.
 //
 // So every move the loser had is tried in place of their last one, whether
 // that one let the road through or made it for the winner. The line counts as
 // a flat win if any of them leaves the winner no road at once and loses on
-// flats, there and then or to the winner's next move.
+// flats to the winner's next move.
 //
 // It's a reading of the end of one line, not a proof: an earlier defense
 // could still have turned the road into a flat win.

@@ -93,16 +93,24 @@ test("a road nothing could stop is a road win, whatever the flats", async ({
   ).toBe("R2");
 });
 
-test("a road the loser makes for the winner to put off a flat loss is a flat win", async ({
+test("a road is a road win when the loser could only end the game on flats", async ({
   page,
 }) => {
-  // Filling d4 loses on flats, so black uncovers white's road instead
+  // A tinue by material extortion: white's last piece would block a2, but it
+  // ends the game on flats there and then
   expect(
-    await scoreText(page, "2,x,2,x/1,2,1,2/1,1,2,1/1,1,12,1 1 9", ["b4", "c1+"])
-  ).toBe("F2");
+    await scoreText(
+      page,
+      "2,x3,21S,x/2,x2,12,1,x/2,2,2S,x,1111121C,x/2,2S,211121S,x,2,1112S/1S,x,1212S,221,11,112S/12C,1,x,1112,x,1 2 53",
+      ["a1+*", "3d2-", "2a2-", "6e4-114", "a2"],
+      "W3"
+    )
+  ).toBe("R3");
+  // Filling d4 loses on flats at once, so uncovering white's road instead
+  // puts nothing off
   expect(
     await scoreText(page, "2,1,2,x/1,2,1,2/1,1,2,1/1,1,12,1 2 9", ["c1+"], "L1")
-  ).toBe("F1");
+  ).toBe("R1");
   // With the board still open, it's only a blunder
   expect(await scoreText(page, "x4/x4/x4/1,1,12,1 2 5", ["c1+"], "L1")).toBe(
     "R1"
