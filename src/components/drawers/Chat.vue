@@ -47,7 +47,7 @@
       <q-input
         ref="input"
         v-if="player"
-        @keydown.shift.enter.prevent="send"
+        @keydown.enter.exact.prevent="send"
         @keydown.esc="$refs.input.blur()"
         debounce="50"
         class="footer-toolbar bg-ui col-grow q-pa-sm items-end"

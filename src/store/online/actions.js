@@ -693,10 +693,12 @@ export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
   commit("SET_SEND_STATUS", { ...sent, status: "sending" });
   try {
     if (isMirrored) {
+      // takBot records the move's marks (', ", ?, !) with it
+      const marks = ply.evaluation ? ply.evaluation.text : "";
       await dispatch("REQUEST", {
         type: "move",
         gameId: current.id,
-        payload: { ply: ply.text, plyIndex },
+        payload: { ply: ply.text + marks, plyIndex },
       });
     } else {
       await call("insertPly", {

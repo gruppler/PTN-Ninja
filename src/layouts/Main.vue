@@ -163,7 +163,7 @@
               <q-icon name="opening" class="q-tab__icon" />
               <smooth-reflow width-only>
                 <span
-                  v-if="textTab === 'openings' && $q.screen.gt.xs"
+                  v-if="textTab === 'openings' && showTabLabel"
                   class="q-tab__label q-ml-sm"
                   >{{ $t("Openings") }}</span
                 >
@@ -175,7 +175,7 @@
               <q-icon name="engine" class="q-tab__icon" />
               <smooth-reflow width-only>
                 <span
-                  v-if="textTab === 'engines' && $q.screen.gt.xs"
+                  v-if="textTab === 'engines' && showTabLabel"
                   class="q-tab__label q-ml-sm"
                   >{{ $t("Engines") }}</span
                 >
@@ -190,7 +190,7 @@
               />
               <smooth-reflow width-only>
                 <span
-                  v-if="textTab === 'notes' && $q.screen.gt.xs"
+                  v-if="textTab === 'notes' && showTabLabel"
                   class="q-tab__label q-ml-sm"
                   >{{ $t(hasAnalysis ? "Saved" : "Notes") }}</span
                 >
@@ -201,7 +201,7 @@
             <div class="row no-wrap items-center">
               <q-icon name="chat" class="q-tab__icon" />
               <span
-                v-if="textTab === 'chat' && $q.screen.gt.xs"
+                v-if="textTab === 'chat' && showTabLabel"
                 class="q-tab__label q-ml-sm"
                 >{{ $t("Chat") }}</span
               >
@@ -566,12 +566,17 @@ export default {
         ? { icon: "chat", show: "Show Chat", hide: "Hide Chat" }
         : { icon: "notes", show: "Show Notes", hide: "Hide Notes" };
     },
+    // Sending isn't built yet, so the tab shows only for a game that has chat
     hasChat() {
-      return (
-        this.isOnline ||
-        (this.$store.state.game.comments &&
-          Object.keys(this.$store.state.game.comments.chatlog).length)
+      return Boolean(
+        this.$store.state.game.comments &&
+          Object.keys(this.$store.state.game.comments.chatlog).length
       );
+    },
+    // The open tab's label fits beside the icons of up to two other tabs
+    showTabLabel() {
+      const tabs = (this.hasAnalysis ? 2 : 0) + 1 + (this.hasChat ? 1 : 0);
+      return tabs <= 3 && this.$q.screen.gt.xs;
     },
     showPTN: {
       get() {
