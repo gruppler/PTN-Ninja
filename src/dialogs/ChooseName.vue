@@ -11,7 +11,11 @@
     <template v-slot:header>
       <dialog-header no-close-btn>
         <template v-slot:icon>
-          <PlayerAvatar v-if="playerName" :value="playerName" />
+          <PlayerAvatar
+            v-if="playerName"
+            :value="playerName"
+            :discord-id="user && user.discordId"
+          />
           <q-icon v-else name="account" size="md" />
         </template>
         {{ $t("Choose a name") }}

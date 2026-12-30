@@ -1,7 +1,12 @@
 <template>
   <q-btn :to="route" v-bind="$attrs" :no-caps="user && !user.isAnonymous">
     <template v-if="user && !user.isAnonymous">
-      <PlayerAvatar :value="user.displayName" size="md" class="on-left" />
+      <PlayerAvatar
+        :value="user.displayName"
+        :discord-id="user.discordId"
+        size="md"
+        class="on-left"
+      />
       <span class="ellipsis">{{ user.displayName }}</span>
       <hint>{{ $t("Account") }}</hint>
     </template>

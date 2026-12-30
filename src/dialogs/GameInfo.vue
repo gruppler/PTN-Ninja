@@ -62,7 +62,15 @@
       <!-- Player 1 -->
       <q-item v-if="tags.player1">
         <q-item-section side>
+          <PlayerAvatar
+            v-if="discordIds"
+            :value="String(tags.player1)"
+            :discord-id="discordIds[0]"
+            size="md"
+            style="font-size: 32px"
+          />
           <q-icon
+            v-else
             :name="$store.getters['ui/playerIcon'](1, game.config.isPrivate)"
           />
         </q-item-section>
@@ -90,7 +98,15 @@
       <q-item v-if="tags.player2">
         <!-- Player 2 -->
         <q-item-section side>
+          <PlayerAvatar
+            v-if="discordIds"
+            :value="String(tags.player2)"
+            :discord-id="discordIds[1]"
+            size="md"
+            style="font-size: 32px"
+          />
           <q-icon
+            v-else
             :name="$store.getters['ui/playerIcon'](2, game.config.isPrivate)"
           />
         </q-item-section>
@@ -360,6 +376,8 @@
 <script>
 import PlyPreview from "../components/controls/PlyPreview";
 import Result from "../components/PTN/Result";
+import PlayerAvatar from "../components/general/PlayerAvatar";
+import { isMirrored } from "../Game/online";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -393,7 +411,7 @@ export const uiOptions = [
 
 export default {
   name: "GameInfo",
-  components: { PlyPreview, Result },
+  components: { PlayerAvatar, PlyPreview, Result },
   props: {
     value: {
       type: Boolean,
@@ -477,6 +495,13 @@ export default {
     },
     tags() {
       return this.game.ptn.tags;
+    },
+    // Who plays a game mirrored from Discord, to show their avatars
+    discordIds() {
+      const { config } = this.game;
+      // An embed signs in to nothing, so it can't read profiles
+      const isShown = !this.$store.state.ui.embed && isMirrored(config);
+      return (isShown && config.discordIds) || null;
     },
     hasPieceCounts() {
       return this.game.config.hasCustomPieceCount;

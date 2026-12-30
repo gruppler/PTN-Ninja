@@ -3,7 +3,10 @@
     <template v-slot:header>
       <dialog-header>
         <template v-slot:icon>
-          <PlayerAvatar :value="username" />
+          <PlayerAvatar
+            :value="username"
+            :discord-id="user && user.discordId"
+          />
         </template>
         {{ $t("Account") }}
       </dialog-header>

@@ -1116,3 +1116,65 @@ test("komi beyond takBot's range can't be submitted", async ({ page }) => {
 });
 
 //#endregion
+//#region Discord avatars
+
+const accountAvatar = (page) =>
+  page.locator(".q-dialog .player-avatar img").first();
+
+const isIdenticon = (img) => expect(img).toHaveAttribute("src", /^data:/);
+
+async function openAccount(page, profile, serve) {
+  const id = unique();
+  if (profile) {
+    await seedProfile(id, { name: `Me ${id}`, avatar: avatarURL(id) });
+  }
+  await serveAvatars(page, serve);
+  await signInAccount(page);
+  await connectDiscord(page, id);
+  await go(page, "/account");
+  return id;
+}
+
+test("a connected account shows its Discord avatar", async ({ page }) => {
+  const id = await openAccount(page, true);
+  await expect(accountAvatar(page)).toHaveAttribute("src", avatarURL(id));
+  await expect
+    .poll(() => accountAvatar(page).evaluate((el) => el.naturalWidth))
+    .toBe(1);
+});
+
+test("an account without an avatar keeps the identicon", async ({ page }) => {
+  await openAccount(page, false);
+  await isIdenticon(accountAvatar(page));
+});
+
+test("an avatar that fails to load falls back to the identicon", async ({
+  page,
+}) => {
+  const failed = page.waitForEvent("requestfailed", (request) =>
+    request.url().startsWith("https://cdn.discordapp.com/")
+  );
+  await openAccount(page, true, { fail: true });
+  await failed;
+  await isIdenticon(accountAvatar(page));
+});
+
+test("a Discord game shows each player's avatar, or identicon", async ({
+  page,
+}) => {
+  const me = unique();
+  const them = unique();
+  await seedProfile(them, { name: `Them ${them}`, avatar: avatarURL(them) });
+  await serveAvatars(page);
+  await signInAccount(page);
+  await connectDiscord(page, me);
+  await openGame(page, [them, me]);
+  await go(page, "/info");
+
+  const player = (name) =>
+    page.locator(".q-dialog .q-item", { hasText: name }).locator("img");
+  await expect(player("Player 1")).toHaveAttribute("src", avatarURL(them));
+  await isIdenticon(player("Player 2"));
+});
+
+//#endregion

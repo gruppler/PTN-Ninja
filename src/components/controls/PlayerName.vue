@@ -16,6 +16,7 @@
           <PlayerAvatar
             v-if="!isGuestName && username"
             :value="username"
+            :discord-id="user.discordId"
             size="sm"
           />
           <q-icon
