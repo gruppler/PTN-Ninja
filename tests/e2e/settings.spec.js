@@ -1296,6 +1296,47 @@ test.describe("settings dialog", () => {
       ).toHaveCount(0);
     });
 
+    // (iOS has no vibration in any browser)
+    test("haptic feedback is offered only where the device can vibrate", async ({
+      page,
+    }) => {
+      const haptic = row(page, "ui:hapticNavControls");
+      const open = async () => {
+        await openSettings(page, "/settings/navigation");
+        await expect(row(page, "ui:showPlayButton")).toBeVisible();
+      };
+      const close = async () => {
+        await page.evaluate(async () => {
+          await window.app.$router.push("/").catch(() => {});
+        });
+        await expect(page.locator(".settings-dialog")).toHaveCount(0);
+      };
+      const setVibrate = (supported) =>
+        page.evaluate((supported) => {
+          Object.defineProperty(navigator, "vibrate", {
+            value: supported ? () => true : undefined,
+            configurable: true,
+          });
+        }, supported);
+      try {
+        await setVibrate(true);
+        await open();
+        await expect(haptic).toBeVisible();
+        await close();
+
+        await setVibrate(false);
+        await open();
+        await expect(haptic).toHaveCount(0);
+        await search(page).fill("haptic");
+        await expect(page.locator(".settings-dialog")).toContainText(
+          'No settings match "haptic"'
+        );
+      } finally {
+        // (the browser's own again)
+        await page.evaluate(() => delete navigator.vibrate);
+      }
+    });
+
     test("clearing returns to the category", async ({ page }) => {
       await openSettings(page, "/settings/navigation");
       await search(page).fill("roads");
@@ -1633,8 +1674,21 @@ test.describe("board menu", () => {
       await expect(
         section(page, id).locator(".setting-buttons").first()
       ).toBeVisible();
-      // After the menu's width has eased to the open section's
-      await page.waitForTimeout(600);
+      // Once the menu's width has eased to the open section's: the same,
+      // to the subpixel, 100ms or more apart
+      let width = null;
+      await expect
+        .poll(
+          async () => {
+            const was = width;
+            width = await page
+              .locator(".q-menu")
+              .evaluate((el) => el.getBoundingClientRect().width);
+            return width === was;
+          },
+          { intervals: [100] }
+        )
+        .toBe(true);
       for (const fit of await buttonRowsFit(page.locator(".q-menu"))) {
         seen.push(fit.id);
         expect(fit, fit.id).toEqual({

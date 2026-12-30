@@ -28,6 +28,8 @@
  *   forcedValue?  the value shown while disabledWhen is true
  *   disabledHint? i18n key explaining why it is disabled, or
  *                 (rootState) => that key, where the reason varies
+ *   unsupported?  () => boolean: this device can't do it, so its row is
+ *                 hidden (its value is kept, and backed up, all the same)
  *   warningWhen?  (rootState) => boolean: the row works, but what it sets
  *                 isn't seen now; while true its warningHint shows under it
  *                 as a warning
@@ -755,6 +757,8 @@ export const SETTINGS = [
     category: "navigation",
     section: "controls",
     dependsOn: "ui:showControls",
+    // (no browser on iOS has it, nor Safari or Firefox on a computer)
+    unsupported: () => !navigator.vibrate,
     sync: "input",
   }),
   ui("showPlayButton", {
@@ -1065,7 +1069,8 @@ export const getValue = (rootState, entry) =>
  * - locked: disabledWhen is true, so disabledHint applies.
  * - disabled: the game disables it, it's locked, or its parent is off or
  *   disabled, recursively.
- * - hidden: it's disabled by the game in an embed, or its parent is hidden.
+ * - hidden: this device can't do it (unsupported), it's disabled by the game
+ *   in an embed, or its parent is hidden.
  *   A row whose parent is off stays visible, disabled.
  *
  * `disabledOptions` is getters["game/disabledOptions"]. `lookup` finds the
@@ -1104,7 +1109,9 @@ export const entryState = (
       gameDisabled || locked || (parent && (parent.disabled || parentOff))
     ),
     hidden: Boolean(
-      (parent && parent.hidden) || (gameDisabled && rootState.ui.embed)
+      (parent && parent.hidden) ||
+        (gameDisabled && rootState.ui.embed) ||
+        (entry.unsupported && entry.unsupported())
     ),
   };
 };
