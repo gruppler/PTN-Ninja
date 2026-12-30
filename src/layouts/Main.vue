@@ -344,7 +344,12 @@
             <Notes ref="notes" class="fit" :notes-only="!hasAnalysis" recess />
           </q-tab-panel>
           <q-tab-panel v-if="hasChat" name="chat">
-            <DiscordChat v-if="isMirrored" ref="chat" class="fit" />
+            <DiscordChat
+              v-if="isMirrored"
+              ref="chat"
+              class="fit"
+              :no-sign-in="offersDiscordSignIn"
+            />
             <Chat v-else ref="chat" class="fit" recess />
           </q-tab-panel>
         </q-tab-panels>

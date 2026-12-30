@@ -610,6 +610,27 @@ test("a guest is asked to sign in, and has no input", async ({ page }) => {
   await expect(input(page)).toHaveCount(0);
 });
 
+test("a locked game offers one sign-in, above its chat", async ({ page }) => {
+  const id = await seedGame("1", {
+    config: { discordIds: ["1", "2"], scratchboard: false },
+  });
+  await seedChat(id, { id: `${id}-1`, text: "Still readable" });
+  await signInAsGuest(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  await expect(message(page, "Still readable")).toBeVisible({
+    timeout: TIMEOUT,
+  });
+  await expect(
+    page
+      .locator("#right-drawer")
+      .getByRole("button", { name: "Sign in with Discord" })
+  ).toHaveCount(1);
+  await expect(chat(page)).not.toContainText("Sign in with Discord");
+  await expect(input(page)).toHaveCount(0);
+});
+
 test("a closed thread has no input", async ({ page }) => {
   const discordId = await signInConnected(page);
   const id = await seedGame(discordId, {

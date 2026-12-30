@@ -189,6 +189,10 @@ export default {
   name: "DiscordChat",
   components: { Linenum, Ply, PlayerAvatar },
   mixins: [account],
+  props: {
+    // The layout already offers Discord sign-in beside the chat
+    noSignIn: Boolean,
+  },
   data() {
     return {
       draft: "",
@@ -248,7 +252,9 @@ export default {
       if (game.discord && game.discord.exists === false) {
         return "hint.chatClosed";
       }
-      return this.user.discordId ? null : "hint.discordChatSignIn";
+      return this.user.discordId || this.noSignIn
+        ? null
+        : "hint.discordChatSignIn";
     },
     // The main line's plies, by how many moves in they are
     mainLine() {
