@@ -31,6 +31,12 @@
       <q-icon v-else name="account" class="q-mx-xs" />
     </template>
 
+    <template v-slot:no-option>
+      <q-item>
+        <q-item-section>{{ $t("analysis.noResults") }}</q-item-section>
+      </q-item>
+    </template>
+
     <template v-slot:option="scope">
       <q-item v-bind="scope.itemProps" v-on="scope.itemEvents">
         <q-item-section avatar>

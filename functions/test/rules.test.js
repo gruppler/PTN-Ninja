@@ -447,13 +447,166 @@ const connected = (uid, discordId, provider = "custom") =>
     })
     .firestore();
 
+// Each type of request as the app sends it
+const shapes = {
+  move: { gameId: "g1", payload: { ply: "a1", plyIndex: 0 } },
+  undo: { gameId: "g1", payload: { plyIndex: 4 } },
+  draw: { gameId: "g1", payload: { plyIndex: 3 } },
+  resign: { gameId: "g1", payload: { plyIndex: 3 } },
+  rematch: { gameId: "g1", payload: {} },
+  // Everything AddGame's startDiscordGame can send
+  newGame: {
+    gameId: null,
+    payload: {
+      opponentId: "222",
+      color: "random",
+      inactiveInterval: -1,
+      scratchboard: true,
+      showRoads: false,
+      flatCounts: true,
+      stackCounts: false,
+      size: 6,
+      komi: -4.5,
+      opening: "no-swap",
+      tps: "x6/x6/x6/x6/x6/x6 1 1",
+      flats: 30,
+      caps: 1,
+      flats1: 30,
+      caps1: 1,
+      flats2: 30,
+      caps2: 1,
+    },
+  },
+};
+
+const shaped = (type, payload, overrides = {}) =>
+  request({
+    type,
+    ...shapes[type],
+    payload: { ...shapes[type].payload, ...payload },
+    ...overrides,
+  });
+
+const without = (type, key) => {
+  const data = shaped(type);
+  delete data.payload[key];
+  return data;
+};
+
+async function assertDenied(all) {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    for (const data of all) {
+      await assertFails(db.collection(table).add(data));
+    }
+  }
+}
+
+async function assertAllowed(all) {
+  for (const table of requestTables) {
+    const db = connected("carol", "111");
+    for (const data of all) {
+      await assertSucceeds(db.collection(table).add(data));
+    }
+  }
+}
+
+test("requests: a move is bounded", async () => {
+  await assertAllowed([
+    shaped("move"),
+    shaped("move", { ply: "a".repeat(500), plyIndex: 1000 }),
+    shaped("move", {}, { gameId: "g".repeat(64) }),
+  ]);
+  await assertDenied([
+    shaped("move", { extra: 1 }),
+    without("move", "ply"),
+    without("move", "plyIndex"),
+    shaped("move", { ply: "" }),
+    shaped("move", { ply: "a".repeat(501) }),
+    shaped("move", { ply: 1 }),
+    shaped("move", { plyIndex: "3" }),
+    shaped("move", { plyIndex: -1 }),
+    shaped("move", { plyIndex: 1.5 }),
+    shaped("move", {}, { gameId: null }),
+    shaped("move", {}, { gameId: "g".repeat(65) }),
+    shaped("move", {}, { gameId: 1 }),
+  ]);
+});
+
+for (const type of ["undo", "draw", "resign"]) {
+  test(`requests: ${type} is bounded`, async () => {
+    await assertAllowed([shaped(type)]);
+    await assertDenied([
+      shaped(type, { extra: 1 }),
+      without(type, "plyIndex"),
+      shaped(type, { plyIndex: "3" }),
+      shaped(type, { plyIndex: -1 }),
+      shaped(type, {}, { gameId: null }),
+      shaped(type, {}, { gameId: "g".repeat(65) }),
+      shaped(type, {}, { gameId: 1 }),
+    ]);
+  });
+}
+
+test("requests: a rematch is bounded", async () => {
+  await assertAllowed([shaped("rematch")]);
+  await assertDenied([
+    shaped("rematch", { plyIndex: 1 }),
+    shaped("rematch", { extra: "x".repeat(1000) }),
+    shaped("rematch", {}, { gameId: null }),
+    shaped("rematch", {}, { gameId: "g".repeat(65) }),
+    shaped("rematch", {}, { gameId: 1 }),
+  ]);
+});
+
+test("requests: a new game is bounded", async () => {
+  await assertAllowed([
+    shaped("newGame"),
+    // Only the opponent is required
+    request({
+      type: "newGame",
+      gameId: null,
+      payload: { opponentId: "2".repeat(32) },
+    }),
+    shaped("newGame", { tps: "x".repeat(1000), highlight: "x".repeat(64) }),
+  ]);
+  const wrong = {
+    opponentId: ["2".repeat(33), 222, null],
+    color: ["x".repeat(65), 1],
+    opening: ["x".repeat(65), true],
+    highlight: ["x".repeat(65), 1],
+    tps: ["x".repeat(1001), 1],
+    size: ["6", null, [6], { a: 1 }],
+    komi: ["2"],
+    caps: ["1"],
+    flats: ["x".repeat(65)],
+    caps1: ["1"],
+    flats1: ["1"],
+    caps2: ["1"],
+    flats2: ["1"],
+    inactiveInterval: ["1"],
+    flatCounts: ["true", 1],
+    stackCounts: [1],
+    showRoads: [1],
+    scratchboard: [1],
+  };
+  await assertDenied([
+    shaped("newGame", { extra: 1 }),
+    without("newGame", "opponentId"),
+    ...Object.entries(wrong).flatMap(([key, values]) =>
+      values.map((value) => shaped("newGame", { [key]: value }))
+    ),
+    shaped("newGame", {}, { gameId: "g1" }),
+  ]);
+});
+
 function request(overrides = {}) {
   return {
     type: "move",
     uid: "carol",
     discordId: "111",
     gameId: "g1",
-    payload: { ptn: "a1" },
+    payload: { ply: "a1", plyIndex: 0 },
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     status: "pending",
     ...overrides,
@@ -467,12 +620,9 @@ test("requests: a Discord-connected account can create one", async () => {
       await assertSucceeds(db.collection(table).add(request()));
     }
     const db = connected("carol", "111");
-    for (const type of ["undo", "draw", "resign", "rematch", "newGame"]) {
-      await assertSucceeds(db.collection(table).add(request({ type })));
+    for (const type of Object.keys(shapes)) {
+      await assertSucceeds(db.collection(table).add(shaped(type)));
     }
-    await assertSucceeds(
-      db.collection(table).add(request({ gameId: null, payload: {} }))
-    );
   }
 });
 

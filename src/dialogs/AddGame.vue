@@ -206,7 +206,7 @@
                 </div>
               </div>
             </q-card-section>
-            <q-inner-loading :showing="loading" />
+            <q-inner-loading :showing="isNewDiscord && isStarting" />
           </q-tab-panel>
         </q-tab-panels>
       </smooth-reflow>
@@ -221,8 +221,10 @@
         <q-btn
           :label="isNewDiscord ? $t('Create') : $t('OK')"
           @click="ok"
-          :disable="tab === 'load' || (isNewDiscord && !opponentId)"
-          :loading="loading"
+          :disable="
+            tab === 'load' || (isNewDiscord && (!opponentId || isStarting))
+          "
+          :loading="isNewDiscord && isStarting"
           :flat="!isNewDiscord || !canStart"
           color="primary"
         />
@@ -310,7 +312,6 @@ export default {
       discordValues,
       discordShown: this.$route.params.type === "discord",
       isDiscordInfoValid: false,
-      loading: false,
       tags: {
         player1: this.$store.state.ui.player1,
         player2: this.$store.state.ui.player2,
@@ -356,6 +357,10 @@ export default {
     },
     user() {
       return this.$store.state.online.user;
+    },
+    // A Discord game being started, even by a dialog closed since
+    isStarting() {
+      return this.$store.state.online.isStartingDiscordGame;
     },
     isConnected() {
       return Boolean(this.user && this.user.discordId);
@@ -532,7 +537,7 @@ export default {
       });
     },
     async startDiscordGame({ tags }) {
-      if (!this.canStart || this.loading) {
+      if (!this.canStart || this.isStarting) {
         return;
       }
       const payload = { opponentId: this.opponentId, ...this.config };
@@ -546,9 +551,7 @@ export default {
       this.komi = tags.komi;
 
       try {
-        this.loading = true;
-        await this.$store.dispatch(
-          "online/START_DISCORD_GAME",
+        await this.followDiscordStart(
           pick(payload, [
             "opponentId",
             "color",
@@ -560,13 +563,26 @@ export default {
             ...Object.keys(DISCORD_TAGS),
           ])
         );
+      } catch (error) {
+        this.notifyError(error);
+      }
+    },
+    // Wait for the Discord game being started, and close once takBot has, or
+    // very likely has, made it: asking again would make a second thread
+    async followDiscordStart(payload) {
+      const close = () => {
         if (!this._isDestroyed) {
           this.close();
         }
+      };
+      try {
+        await this.$store.dispatch("online/START_DISCORD_GAME", payload);
+        close();
       } catch (error) {
-        this.notifyError(error);
-      } finally {
-        this.loading = false;
+        if (["takBot delayed", "Game not arrived"].includes(error.message)) {
+          close();
+        }
+        throw error;
       }
     },
     signInWithDiscord() {
@@ -589,6 +605,13 @@ export default {
         }
       }
     },
+  },
+  created() {
+    // Reopened while a game is being started: end as the dialog that asked
+    // does, which shows the error
+    if (this.isStarting && this.isNewDiscord) {
+      this.followDiscordStart().catch(() => {});
+    }
   },
   watch: {
     type(type) {

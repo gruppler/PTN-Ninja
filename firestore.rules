@@ -119,6 +119,51 @@ service cloud.firestore {
 
     // Requests asking takBot to act for a Discord-connected account. takBot
     // answers by updating them with the Admin SDK.
+    function isShortString(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function hasPlyIndex(payload) {
+      return payload.plyIndex is int && payload.plyIndex >= 0;
+    }
+
+    // What the app's New Game form sends, each value of its own type
+    function isNewGamePayload(p) {
+      return p.keys().hasOnly(['opponentId', 'color', 'size', 'komi', 'opening',
+          'tps', 'caps', 'flats', 'caps1', 'flats1', 'caps2', 'flats2',
+          'inactiveInterval', 'flatCounts', 'stackCounts', 'showRoads',
+          'highlight', 'scratchboard']) &&
+        isShortString(p.get('opponentId', null), 32) &&
+        isShortString(p.get('color', ''), 64) &&
+        isShortString(p.get('opening', ''), 64) &&
+        isShortString(p.get('highlight', ''), 64) &&
+        isShortString(p.get('tps', ''), 1000) &&
+        p.get('size', 0) is number &&
+        p.get('komi', 0) is number &&
+        p.get('caps', 0) is number &&
+        p.get('flats', 0) is number &&
+        p.get('caps1', 0) is number &&
+        p.get('flats1', 0) is number &&
+        p.get('caps2', 0) is number &&
+        p.get('flats2', 0) is number &&
+        p.get('inactiveInterval', 0) is number &&
+        p.get('flatCounts', false) is bool &&
+        p.get('stackCounts', false) is bool &&
+        p.get('showRoads', false) is bool &&
+        p.get('scratchboard', false) is bool;
+    }
+
+    // takBot holds pending requests in memory, so their size is bounded
+    function isValidPayload(type, p) {
+      return type == 'newGame' ? isNewGamePayload(p)
+        : type == 'move' ? p.keys().hasAll(['ply', 'plyIndex']) &&
+          p.keys().hasOnly(['ply', 'plyIndex']) &&
+          isShortString(p.ply, 500) && p.ply.size() > 0 && hasPlyIndex(p)
+        : type == 'rematch' ? p.keys().hasOnly([])
+        : p.keys().hasAll(['plyIndex']) && p.keys().hasOnly(['plyIndex']) &&
+          hasPlyIndex(p);
+    }
+
     function canCreateRequest() {
       let fields = ['type', 'uid', 'discordId', 'gameId', 'payload',
         'createdAt', 'status'];
@@ -132,7 +177,10 @@ service cloud.firestore {
         data.status == 'pending' &&
         data.createdAt == request.time &&
         data.payload is map &&
-        (data.gameId == null || data.gameId is string);
+        isValidPayload(data.type, data.payload) &&
+        (data.type == 'newGame'
+          ? data.gameId == null
+          : isShortString(data.gameId, 64));
     }
 
     // Deleting a request cancels it, which is only possible before takBot

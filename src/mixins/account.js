@@ -18,8 +18,7 @@ export default {
       }
     },
     // An account that signed in with Discord may have no player name, which
-    // creating and joining games need. If so, go and choose one, then come
-    // back here
+    // joining a game needs. If so, go and choose one, then come back here
     sendToChooseName() {
       const { user } = this.$store.state.online;
       if (!user || user.isAnonymous || user.displayName) {

@@ -234,7 +234,7 @@ test("a request takBot never takes up is withdrawn, to be retried", async ({
   const [first] = await requestsFor(id);
 
   await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
-  await expect(notification(page)).toContainText("Couldn't reach takBot");
+  await expect(notification(page)).toContainText("Couldn't reach TakBot");
   expect(await requestsFor(id)).toEqual([]);
   await expectLocalPlies(page, [...PLIES, "d4"]);
 
@@ -255,7 +255,7 @@ test("offline, a move fails within one timeout and asks nothing later", async ({
 
   // Well short of a second timeout
   await expect(failedMark(page)).toBeVisible({ timeout: 14000 });
-  await expect(notification(page)).toContainText("Couldn't reach takBot");
+  await expect(notification(page)).toContainText("Couldn't reach TakBot");
   await expectLocalPlies(page, [...PLIES, "d4"]);
 
   await context.setOffline(false);
@@ -286,22 +286,37 @@ test("a request that arrives after it was given up on is withdrawn", async ({
   await expectRequestCount(id, 0);
 });
 
+/**
+ * Let the write that creates a request reach the server, and lose the answer.
+ * Resolves when it's sent again.
+ */
+function loseFirstAnswer(page) {
+  let commits = 0;
+  return new Promise((triedAgain) => {
+    page.route(COMMIT, async (route) => {
+      if (commits++) {
+        triedAgain();
+        return route.continue();
+      }
+      await route.fetch();
+      await route.abort();
+    });
+  });
+}
+
 test("a request whose creation goes unanswered is still followed", async ({
   page,
 }) => {
   const { id } = await openAsPlayer(page);
-  let commits = 0;
-  await page.route(COMMIT, async (route) => {
-    if (commits++) {
-      return route.continue();
-    }
-    // It reaches the server, and the answer is lost
-    await route.fetch();
-    await route.abort();
-  });
-  takbot(id, {
-    status: "done",
-    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  const triedAgain = loseFirstAnswer(page);
+  // takBot answers only once the request has been sent again, so the move
+  // can't arrive first and make that needless
+  takbot(id, async () => {
+    await triedAgain;
+    return {
+      status: "done",
+      apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+    };
   });
   await clickSquare(page, "d4");
 
@@ -310,7 +325,38 @@ test("a request whose creation goes unanswered is still followed", async ({
     .toEqual({ synced: 4, isSending: false, unsent: false });
   await expectLocalPlies(page, [...PLIES, "d4"]);
   await expect(notification(page)).toHaveCount(0);
-  expect(commits).toBeGreaterThan(1);
+});
+
+test("a request that landed but can't be looked up is withdrawn, to be retried", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  loseFirstAnswer(page);
+  // The second try is refused, and then the server can't be asked
+  await page.evaluate(() => {
+    const collection = window.db.collection.bind(window.db);
+    window.db.collection = (path) => {
+      const ref = collection(path);
+      if (path === "requests") {
+        const doc = ref.doc.bind(ref);
+        ref.doc = (...args) => {
+          const request = doc(...args);
+          request.get = () =>
+            Promise.reject(
+              Object.assign(new Error("Offline"), { code: "unavailable" })
+            );
+          return request;
+        };
+      }
+      return ref;
+    };
+  });
+  await clickSquare(page, "d4");
+
+  await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect(notification(page)).toContainText("Couldn't reach TakBot");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await expectRequestCount(id, 0);
 });
 
 test("a request takBot has taken up but not answered is left to it", async ({
@@ -323,7 +369,7 @@ test("a request takBot has taken up but not answered is left to it", async ({
 
   await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
   await expect(notification(page)).toContainText(
-    "takBot is taking a while. Check the game before trying again."
+    "TakBot is taking a while. Check the game before trying again."
   );
   await expectLocalPlies(page, [...PLIES, "d4"]);
   const status = await page.evaluate(
@@ -1013,7 +1059,7 @@ test("opponents are filtered by name as it's typed, without myself", async ({
   await opponentInput(page).fill(`RIVAL ${them}`);
   await expect(page.locator(".q-menu .q-item")).toHaveText([name]);
   await opponentInput(page).fill(`Me ${me}`);
-  await expect(page.locator(".q-menu .q-item")).toHaveCount(0);
+  await expect(page.locator(".q-menu .q-item")).toHaveText(["No results"]);
 });
 
 test("a new game is asked of takBot with what was chosen, and opens", async ({
@@ -1101,6 +1147,93 @@ test("a refused new game shows why, and keeps the form", async ({ page }) => {
     "1.5"
   );
   await expect(createButton(page)).toBeEnabled();
+});
+
+/** takBot's part for new games against `them`: each is answered the same way */
+const takbotNewGame = (them, answer) => {
+  const requests = [];
+  stopTakbot = answerRequests((request) => {
+    if (request.payload.opponentId !== them) {
+      return null;
+    }
+    requests.push(request);
+    return answer;
+  });
+  return requests;
+};
+
+for (const [what, answer, shown] of [
+  [
+    "takBot is slow to make",
+    { status: "handling" },
+    "TakBot is taking a while. Check the game before trying again.",
+  ],
+  [
+    "that doesn't arrive",
+    { status: "done", result: { gameId: "1", channelId: "2" } },
+    "The game started, but it hasn't arrived yet. Open it from Discord.",
+  ],
+]) {
+  test(`a new game ${what} closes the form, asked for once`, async ({
+    page,
+  }) => {
+    const opponent = await openForm(page);
+    await chooseOpponent(page, opponent);
+    await setTimeoutTo(page, 3000);
+    await page.evaluate(() => (window.mirrorTimeout = 2000));
+    const requests = takbotNewGame(opponent.them, answer);
+    await createButton(page).click();
+
+    await expect(notification(page)).toContainText(shown, {
+      timeout: TIMEOUT,
+    });
+    await expect(newGameDialog(page)).toBeHidden();
+    expect(requests).toHaveLength(1);
+  });
+}
+
+test("reopened while a new game is being made, the form stays busy", async ({
+  page,
+}) => {
+  const opponent = await openForm(page);
+  await chooseOpponent(page, opponent);
+  // Well past the steps below
+  await setTimeoutTo(page, 60000);
+  await createButton(page).click();
+  await expect.poll(async () => (await myRequests(page)).length).toBe(1);
+
+  await newGameDialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(newGameDialog(page)).toBeHidden();
+  await go(page, "/add/new/discord");
+  // Its label gives way to a spinner, so it isn't found by name
+  const actions = newGameDialog(page).locator(".q-card__actions");
+  await expect(actions.locator(".q-btn").last()).toBeDisabled();
+  await expect(actions.locator(".q-spinner")).toBeVisible();
+  await expect(newGameDialog(page).locator(".q-inner-loading")).toBeVisible();
+  // Asked again, whatever way, it's the same game
+  await page.evaluate((opponentId) => {
+    window.app.$store
+      .dispatch("online/START_DISCORD_GAME", { opponentId })
+      .catch(() => {});
+  }, opponent.them);
+  await page.waitForTimeout(1500);
+  expect(await myRequests(page)).toHaveLength(1);
+
+  // It ends as it does for the dialog that asked
+  const id = takbotGameID();
+  takbotNewGame(opponent.them, {
+    status: "done",
+    result: { gameId: id, channelId: "1" },
+    apply: () =>
+      seedTakbotGame(id, {
+        config: { discordIds: [opponent.them, opponent.me] },
+      }),
+  });
+  await expect(newGameDialog(page)).toBeHidden({ timeout: TIMEOUT });
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.game.config?.id))
+    .toBe(id);
+  await expect(notification(page)).toHaveCount(0);
 });
 
 test("komi beyond takBot's range can't be submitted", async ({ page }) => {

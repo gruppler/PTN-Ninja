@@ -225,8 +225,7 @@ test("two players play a public game to a road win, one reloads, a guest game en
   }
   expect(await serverPlies(bobPage)).toEqual(["a1", "c3", "c2", "b2", "c1"]);
 
-  // --- A guest creates a private game through the dialog; Alice joins it by
-  // its link
+  // --- A guest creates a private game; Alice joins it by its link
   const guestPage = await newPage(browser);
   await signInAsGuest(guestPage);
   await createGame(guestPage, {

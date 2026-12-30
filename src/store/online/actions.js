@@ -416,16 +416,34 @@ export const LOAD_PROFILES = async ({ commit, dispatch }) => {
   return profiles;
 };
 
-// Have takBot start a game against another Discord member, and open it
-export const START_DISCORD_GAME = async ({ dispatch }, payload) => {
-  const result = await dispatch("REQUEST", {
-    type: "newGame",
-    gameId: null,
-    payload,
-    // It makes a thread and posts a board first
-    timeout: 30000,
-  });
-  return dispatch("OPEN_DISCORD_GAME", result.gameId);
+// The new Discord game being started, per store (`this` in an action is the
+// store)
+const discordStarts = new WeakMap();
+
+// Have takBot start a game against another Discord member, and open it. Only
+// one is started at a time: asked while that's under way, it's the same one,
+// whatever was asked for (state.isStartingDiscordGame)
+export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
+  if (!discordStarts.has(this)) {
+    const start = async () => {
+      try {
+        const result = await dispatch("REQUEST", {
+          type: "newGame",
+          gameId: null,
+          payload,
+          // It makes a thread and posts a board first
+          timeout: takbotTimeout(30000),
+        });
+        await dispatch("OPEN_DISCORD_GAME", result.gameId);
+      } finally {
+        discordStarts.delete(this);
+        commit("SET_STARTING_DISCORD_GAME", false);
+      }
+    };
+    commit("SET_STARTING_DISCORD_GAME", true);
+    discordStarts.set(this, start());
+  }
+  return discordStarts.get(this);
 };
 
 // GAMES
@@ -524,10 +542,10 @@ const TAKBOT_DELAYED = "takBot delayed";
 
 // How long takBot has to take a request up. In development it can be set on the
 // window, for tests.
-const takbotTimeout = () =>
+const takbotTimeout = (timeout = 15000) =>
   process.env.DEV && window.takbotTimeout !== undefined
     ? window.takbotTimeout
-    : 15000;
+    : timeout;
 
 // How long withdrawing a request is waited for: offline it never settles
 const WITHDRAW_TIMEOUT = 3000;
@@ -627,11 +645,19 @@ export const REQUEST = async (
           giveUp(TAKBOT_UNAVAILABLE);
           return;
         }
-        // A second try is refused when the first one landed
-        const isThere = await request.get({ source: "server" }).then(
-          (snapshot) => snapshot.exists,
-          () => false
-        );
+        // A second try is refused when the first one landed. Reading a
+        // request that isn't there is refused too
+        let isThere = false;
+        try {
+          isThere = (await request.get({ source: "server" })).exists;
+        } catch (getError) {
+          if (getError.code !== "permission-denied") {
+            // It may be there, and can't be followed
+            request.delete().catch(warn);
+            giveUp(TAKBOT_UNAVAILABLE);
+            return;
+          }
+        }
         if (isThere) {
           onCreated();
         } else {

@@ -30,6 +30,8 @@ export default function () {
     sendStatus: {},
     // Discord avatar URLs by Discord id, null for an account without one
     avatars: {},
+    // Whether takBot is being asked for a new game, until it opens or fails
+    isStartingDiscordGame: false,
     user: null,
   };
 }

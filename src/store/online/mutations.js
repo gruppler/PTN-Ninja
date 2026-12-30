@@ -101,6 +101,10 @@ export const SET_AVATARS = (state, avatars) => {
   });
 };
 
+export const SET_STARTING_DISCORD_GAME = (state, isStarting) => {
+  state.isStartingDiscordGame = isStarting;
+};
+
 // Empty a list's bucket, e.g. before its listener is recreated: a new
 // snapshot never reports docs that left the query while it was unlistened
 export const CLEAR_LIST = (state, stateKey) => {
