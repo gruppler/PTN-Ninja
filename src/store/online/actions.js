@@ -429,84 +429,6 @@ export const CREATE_GAME = async function (
   return { id, isPrivate };
 };
 
-// TAKBOT REQUESTS
-
-const TAKBOT_UNAVAILABLE = "takBot unavailable";
-
-// How long takBot has to take a request up. In development it can be set on the
-// window, for tests.
-const takbotTimeout = () =>
-  process.env.DEV && window.takbotTimeout !== undefined
-    ? window.takbotTimeout
-    : 15000;
-
-// Ask takBot to act for the user's Discord account, and resolve with the result
-// of what it did. It rejects with the reason takBot or the rules refuse it for,
-// or with "takBot unavailable": a request still waiting after `timeout` is
-// withdrawn, and one that takBot has taken up is given that long to be answered.
-export const REQUEST = async (
-  { state },
-  { type, gameId = null, payload = {}, timeout = takbotTimeout() }
-) => {
-  const request = db.collection(REQUESTS).doc();
-  let status = "pending";
-  let unsubscribe = null;
-  let timer = null;
-  let isOver = false;
-  try {
-    return await new Promise((resolve, reject) => {
-      const giveUp = () => reject(new Error(TAKBOT_UNAVAILABLE));
-      const follow = (snapshot) => {
-        const data = snapshot.data();
-        // Withdrawn here, or gone: the timer ends the wait
-        if (!data) {
-          return;
-        }
-        status = data.status;
-        if (status === "done") {
-          resolve(data.result);
-        } else if (status === "rejected") {
-          reject(new Error(data.reason || "unknown"));
-        }
-      };
-      timer = setTimeout(() => {
-        if (status !== "pending") {
-          giveUp();
-          return;
-        }
-        // Withdrawing is refused if takBot has only just taken it up, which
-        // leaves its answer to wait for
-        timer = setTimeout(giveUp, timeout);
-        request.delete().then(giveUp, () => {});
-      }, timeout);
-      request
-        .set({
-          type,
-          uid: auth.currentUser.uid,
-          discordId: state.user?.discordId || null,
-          gameId,
-          payload,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-          status,
-        })
-        .then(() => {
-          // Only once it's there: the rules refuse to read a missing one
-          if (!isOver) {
-            unsubscribe = request.onSnapshot(follow, (error) =>
-              console.warn("Stopped following a request:", error.code)
-            );
-          }
-        }, reject);
-    });
-  } finally {
-    isOver = true;
-    clearTimeout(timer);
-    if (unsubscribe) {
-      unsubscribe();
-    }
-  }
-};
-
 // Server refusals that sending again won't change; anything else (an outage,
 // a timeout, a network error, a lapsed sign-in) is worth retrying
 const REFUSALS = [
@@ -522,6 +444,138 @@ const isRefusal = (error) =>
       typeof error.code === "string" &&
       REFUSALS.includes(error.code.replace(/^functions\//, ""))
   );
+
+// TAKBOT REQUESTS
+
+const TAKBOT_UNAVAILABLE = "takBot unavailable";
+// takBot has the request, and may still carry it out
+const TAKBOT_DELAYED = "takBot delayed";
+
+// How long takBot has to take a request up. In development it can be set on the
+// window, for tests.
+const takbotTimeout = () =>
+  process.env.DEV && window.takbotTimeout !== undefined
+    ? window.takbotTimeout
+    : 15000;
+
+// How long withdrawing a request is waited for: offline it never settles
+const WITHDRAW_TIMEOUT = 3000;
+
+// Ask takBot to act for the user's Discord account, and resolve with the result
+// of what it did. It rejects with the reason takBot or the rules refuse it for,
+// with "takBot unavailable" if it can't be asked or a request still waiting
+// after `timeout` is withdrawn, or with "takBot delayed" if takBot has taken it
+// up and not answered.
+export const REQUEST = async (
+  { state },
+  { type, gameId = null, payload = {}, timeout = takbotTimeout() }
+) => {
+  const request = db.collection(REQUESTS).doc();
+  const data = {
+    type,
+    uid: auth.currentUser.uid,
+    discordId: state.user?.discordId || null,
+    gameId,
+    payload,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    status: "pending",
+  };
+  const warn = (error) =>
+    console.warn("Couldn't withdraw a request:", error.code);
+  let status = data.status;
+  let unsubscribe = null;
+  let timer = null;
+  let isCreated = false;
+  let isOver = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      const giveUp = (reason) => reject(new Error(reason));
+      const follow = (snapshot) => {
+        const current = snapshot.data();
+        // Withdrawn here, or gone: the timer ends the wait
+        if (!current) {
+          return;
+        }
+        status = current.status;
+        if (status === "done") {
+          resolve(current.result);
+        } else if (status === "rejected") {
+          reject(new Error(current.reason || "unknown"));
+        }
+      };
+      const onCreated = () => {
+        isCreated = true;
+        // Too late: it was given up on while on its way
+        if (isOver) {
+          request.delete().catch(warn);
+          return;
+        }
+        unsubscribe = request.onSnapshot(follow, (error) =>
+          console.warn("Stopped following a request:", error.code)
+        );
+      };
+      timer = setTimeout(() => {
+        if (!isCreated) {
+          giveUp(TAKBOT_UNAVAILABLE);
+          return;
+        }
+        if (status !== "pending") {
+          giveUp(TAKBOT_DELAYED);
+          return;
+        }
+        // Offline, the delete waits in the queue
+        timer = setTimeout(
+          () => giveUp(TAKBOT_UNAVAILABLE),
+          Math.min(timeout, WITHDRAW_TIMEOUT)
+        );
+        request.delete().then(
+          () => giveUp(TAKBOT_UNAVAILABLE),
+          (error) => {
+            // Refused if takBot has only just taken it up, which leaves its
+            // answer to wait for
+            warn(error);
+            clearTimeout(timer);
+            if (!isOver) {
+              timer = setTimeout(() => giveUp(TAKBOT_DELAYED), timeout);
+            }
+          }
+        );
+      }, timeout);
+      // A transaction, because it needs the server: a plain write made offline
+      // is stored, and would ask takBot whenever the app next connects
+      db.runTransaction(async (transaction) => {
+        // It's tried again after a lost connection, but not once given up on
+        if (isOver) {
+          throw new Error(TAKBOT_UNAVAILABLE);
+        }
+        transaction.set(request, data);
+      }).then(onCreated, async (error) => {
+        if (!isRefusal(error)) {
+          // It may have landed with the answer lost
+          request.delete().catch(warn);
+          giveUp(TAKBOT_UNAVAILABLE);
+          return;
+        }
+        // A second try is refused when the first one landed
+        const isThere = await request.get({ source: "server" }).then(
+          (snapshot) => snapshot.exists,
+          () => false
+        );
+        if (isThere) {
+          onCreated();
+        } else {
+          reject(error);
+        }
+      });
+    });
+  } finally {
+    isOver = true;
+    clearTimeout(timer);
+    if (unsubscribe) {
+      unsubscribe();
+    }
+  }
+};
 
 // Send my next move: the first ply past the server's main line on the
 // current line. In a mirrored game takBot is asked to make it (REQUEST). It's
@@ -570,7 +624,10 @@ export const SEND_PLY = async ({ commit, dispatch, getters, state }) => {
     const isSameMove = Boolean(
       unsentPly && unsentPly.id === sent.plyID && unsentPly.text === sent.text
     );
-    if (isMirrored ? error.message !== TAKBOT_UNAVAILABLE : isRefusal(error)) {
+    const isRefused = isMirrored
+      ? ![TAKBOT_UNAVAILABLE, TAKBOT_DELAYED].includes(error.message)
+      : isRefusal(error);
+    if (isRefused) {
       commit("SET_SEND_STATUS", { plyIndex });
       if (isSameMove) {
         dispatch("game/DELETE_PLY", sent.plyID, { root: true });

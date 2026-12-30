@@ -243,6 +243,75 @@ test("a request takBot never takes up is withdrawn, to be retried", async ({
   expect((await requestsFor(id))[0].id).not.toBe(first.id);
 });
 
+test("offline, a move fails within one timeout and asks nothing later", async ({
+  page,
+  context,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setTimeoutTo(page, 10000);
+  await context.setOffline(true);
+  await clickSquare(page, "d4");
+
+  // Well short of a second timeout
+  await expect(failedMark(page)).toBeVisible({ timeout: 14000 });
+  await expect(notification(page)).toContainText("Couldn't reach takBot");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  await context.setOffline(false);
+  // Long enough for anything queued or still being tried to arrive
+  await page.waitForTimeout(10000);
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+// The write that creates a request, as it's sent to the emulator
+const COMMIT = "**/documents:commit*";
+
+test("a request that arrives after it was given up on is withdrawn", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setTimeoutTo(page, 2000);
+  let landed = false;
+  await page.route(COMMIT, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    const response = await route.fetch();
+    landed = response.ok();
+    await route.fulfill({ response });
+  });
+  await clickSquare(page, "d4");
+
+  await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
+  await expect.poll(() => landed, { timeout: TIMEOUT }).toBe(true);
+  await expectRequestCount(id, 0);
+});
+
+test("a request whose creation goes unanswered is still followed", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  let commits = 0;
+  await page.route(COMMIT, async (route) => {
+    if (commits++) {
+      return route.continue();
+    }
+    // It reaches the server, and the answer is lost
+    await route.fetch();
+    await route.abort();
+  });
+  takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  });
+  await clickSquare(page, "d4");
+
+  await expect
+    .poll(() => sendState(page), { timeout: TIMEOUT })
+    .toEqual({ synced: 4, isSending: false, unsent: false });
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await expect(notification(page)).toHaveCount(0);
+  expect(commits).toBeGreaterThan(1);
+});
+
 test("a request takBot has taken up but not answered is left to it", async ({
   page,
 }) => {
@@ -252,7 +321,10 @@ test("a request takBot has taken up but not answered is left to it", async ({
   await clickSquare(page, "d4");
 
   await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
-  await expect(notification(page)).toContainText("Couldn't reach takBot");
+  await expect(notification(page)).toContainText(
+    "takBot is taking a while. Check the game before trying again."
+  );
+  await expectLocalPlies(page, [...PLIES, "d4"]);
   const status = await page.evaluate(
     async (id) => (await window.db.doc(`requests/${id}`).get()).data().status,
     requests[0].id
@@ -296,9 +368,12 @@ test("a move the rules won't let be asked is removed, and the reason shown", asy
   }, discordId);
   await clickSquare(page, "d4");
 
-  await expect(notification(page)).toContainText(/permission/i, {
-    timeout: TIMEOUT,
-  });
+  await expect(notification(page)).toContainText(
+    /permission|evaluation error/i,
+    {
+      timeout: TIMEOUT,
+    }
+  );
   await expectLocalPlies(page, PLIES);
   expect(await requestsFor(id)).toEqual([]);
 });

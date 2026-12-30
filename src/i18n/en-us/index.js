@@ -755,12 +755,14 @@ export default {
     "No open seats": "The game has no open seats",
     "Not in the server": "You're not in that game's Discord server.",
     "Not signed in": "You're not signed in. Reload the page and try again.",
-    "Not your Discord account": "That isn't your Discord account's to do.",
+    "Not your Discord account": "Your Discord account can't do that.",
     Offline: "Offline",
     "Opponent not in the server":
       "Your opponent isn't in that game's Discord server.",
     "Out of sync": "Out of sync with the game. Please try again.",
     "Player exists": "That name is already taken",
+    "takBot delayed":
+      "takBot is taking a while. Check the game before trying again.",
     "takBot unavailable": "Couldn't reach takBot. Try again later.",
     "Unable to download": "Unable to download files",
     "Unable to load editor":
