@@ -631,19 +631,22 @@ test("a locked game offers one sign-in, above its chat", async ({ page }) => {
   await expect(input(page)).toHaveCount(0);
 });
 
-test("a closed thread has no input", async ({ page }) => {
-  const discordId = await signInConnected(page);
-  const id = await seedGame(discordId, {
-    discord: { ...THREAD, exists: false },
-  });
-  await openGame(page, id);
-  await openChat(page);
+for (const [what, discord] of [
+  ["a closed thread", { ...THREAD, exists: false }],
+  ["a game with no thread", null],
+]) {
+  test(`${what} has no input`, async ({ page }) => {
+    const discordId = await signInConnected(page);
+    const id = await seedGame(discordId, { discord });
+    await openGame(page, id);
+    await openChat(page);
 
-  await expect(chat(page)).toContainText("This thread has closed.", {
-    timeout: TIMEOUT,
+    await expect(chat(page)).toContainText("This thread has closed.", {
+      timeout: TIMEOUT,
+    });
+    await expect(input(page)).toHaveCount(0);
   });
-  await expect(input(page)).toHaveCount(0);
-});
+}
 
 //#region The next game in the thread
 

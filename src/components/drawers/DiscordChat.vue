@@ -249,7 +249,7 @@ export default {
       if (!game || !this.user) {
         return null;
       }
-      if (game.discord && game.discord.exists === false) {
+      if (!game.discord || game.discord.exists === false) {
         return "hint.chatClosed";
       }
       return this.user.discordId || this.noSignIn

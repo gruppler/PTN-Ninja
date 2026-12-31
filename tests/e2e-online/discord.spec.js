@@ -322,6 +322,16 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
   await expect
     .poll(roles, { timeout: TIMEOUT })
     .toEqual(["Player 1", "Player 2"]);
+  // A native game has no Discord ids to be the same on both seats
+  expect(
+    await page.evaluate(() => {
+      const table = document.querySelector(".game-table").__vue__;
+      const role = table.columns.find(({ name }) => name === "role");
+      return [1, 2].map(
+        (player) => role.field({ config: { player }, state: {} }).label
+      );
+    })
+  ).toEqual(["Player 1", "Player 2"]);
 
   // A move made in Discord shows without reopening the list
   const tps = "x5/x5/x5/x5/1,x4 2 1";

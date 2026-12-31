@@ -207,7 +207,7 @@ export default {
             return {
               label: isRandom
                 ? "?"
-                : seat && ids[0] === ids[1]
+                : seat && ids[0] && ids[0] === ids[1]
                 ? this.$t("Both Players")
                 : this.roleText(seat),
               icon: isRandom
