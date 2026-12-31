@@ -213,6 +213,23 @@ for (const [label, server] of [
   });
 }
 
+// A PlayTak game, once followed, is known by its config
+test("a live PlayTak game with no moves yet can be trimmed to none", async ({
+  page,
+}) => {
+  await openApp(page);
+  await dispatch(page, "game/ADD_GAME", {
+    name: "Live game",
+    ptn: '[Size "5"]\n\n1. a1 e5 2. c3',
+    config: { playtakID: "1", playtakLive: true, playtakSyncedMainline: 0 },
+  });
+  await expectPlies(page, ["a1", "e5", "c3"]);
+  expect(await canTrim(page)).toBe(true);
+  await dispatch(page, "game/TRIM_BRANCHES");
+  await expectPlies(page, []);
+  expect(await canTrim(page)).toBe(false);
+});
+
 test("trimming an ended game keeps its result", async ({ page }) => {
   const id = takbotGameID();
   const server = ["a1", "e5", "e4", "b1", "e3"];

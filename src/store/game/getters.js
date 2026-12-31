@@ -308,8 +308,7 @@ const hasOwnMoves = (state) => {
   // With no count, an online game has synced nothing, and all of a PlayTak
   // game's main line is protected
   const synced = Number.isFinite(count) ? count : isOnline ? 0 : Infinity;
-  // (with no moves yet, a PlayTak game has no main line to trim to)
-  return (isOnline || synced > 0) && getMainlinePlies(plies).length > synced;
+  return getMainlinePlies(plies).length > synced;
 };
 
 // Whether the branches can be trimmed. Not from a locked game, nor while a move
