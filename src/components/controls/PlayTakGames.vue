@@ -94,7 +94,7 @@
       :show-result="isRecent"
       :show-load-more-placeholder="isRecent && pastGamesHasMore"
       :error="listError"
-      :empty-text="$t('No Games')"
+      :is-empty="loaded[filter] && !listLoading"
       @open="open([normalizeGameID($event.id)])"
       @select="$emit('select', normalizeGameID($event.id))"
       @update:selecting="$emit('update:selecting', $event)"
@@ -139,6 +139,8 @@ export default {
       isShown: false,
       listLoading: false,
       listError: "",
+      // Which lists have arrived, for their current filters
+      loaded: { ongoing: false, recent: false },
       gameID: "",
       ongoingGames: [],
       pastGames: [],
@@ -243,6 +245,7 @@ export default {
       this.pastGames = [];
       this.pastGamesPage = 0;
       this.pastGamesHasMore = true;
+      this.loaded.recent = false;
 
       if (!this.isRecent) {
         return;
@@ -593,7 +596,9 @@ export default {
           "game/FETCH_PLAYTAK_ONGOING_GAMES"
         );
         this.ongoingGames = Array.isArray(games) ? games : [];
+        this.loaded.ongoing = true;
       } catch (error) {
+        this.loaded.ongoing = false;
         this.listError = String(error && error.message ? error.message : error);
       } finally {
         if (!silent) {
@@ -651,6 +656,7 @@ export default {
             )
           : normalizedItems;
 
+        this.loaded.recent = true;
         // A refresh of the first page adds to what's loaded, keeping what has
         // moved past that page
         if (append || silent) {
@@ -674,6 +680,7 @@ export default {
         }
         this.pastGamesHasMore = rawCount >= limit;
       } catch (error) {
+        this.loaded.recent = false;
         this.listError = String(error && error.message ? error.message : error);
       } finally {
         if (!silent) {

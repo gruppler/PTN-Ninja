@@ -264,17 +264,13 @@
     </template>
 
     <template v-slot:no-data>
-      <div
-        class="full-width row items-center justify-center q-pa-md"
-        :class="error ? 'text-negative' : 'text-grey'"
-      >
-        {{ error || emptyText }}
-      </div>
+      <GameListMessage :is-empty="isEmpty" :error="error" />
     </template>
   </q-table>
 </template>
 
 <script>
+import GameListMessage from "./GameListMessage";
 import GameRules from "./GameRules";
 import GameSelectorOption from "./GameSelectorOption";
 import PtnResult from "../PTN/Result";
@@ -289,6 +285,7 @@ export default {
   name: "PlayTakGameTable",
   mixins: [rowPicking],
   components: {
+    GameListMessage,
     GameRules,
     GameSelectorOption,
     PtnResult,
@@ -311,10 +308,8 @@ export default {
       type: String,
       default: "",
     },
-    emptyText: {
-      type: String,
-      default: "",
-    },
+    // The list has loaded, and there are no games in it
+    isEmpty: Boolean,
   },
   data() {
     return {

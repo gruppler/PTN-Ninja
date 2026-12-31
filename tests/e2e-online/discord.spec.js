@@ -599,6 +599,41 @@ test("reopening a Discord list drops games that left it while it was closed", as
   }
 });
 
+test("an empty Discord list says so inside the list, once it has loaded", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id);
+  try {
+    await signInWithDiscord(page, discordAccount());
+    const message = page
+      .locator(".game-table")
+      .getByText("Unable to find any games");
+    // Firestore's answers held back
+    let release;
+    const isReleased = new Promise((resolve) => (release = resolve));
+    await page.route("http://localhost:4989/**", async (route) => {
+      await isReleased;
+      await route.continue();
+    });
+    await openList(page, "mine");
+    await page.waitForTimeout(1500);
+    await expect(message).toHaveCount(0);
+    release();
+    await expect(message).toBeVisible({ timeout: TIMEOUT });
+    await page.locator(".game-list-view").click();
+    await expect(message).toBeVisible();
+
+    await selectTab(page, "Ongoing");
+    await expect(
+      page.locator(".game-table tbody tr", { hasText: takbotPlayers(id)[0] })
+    ).toBeVisible({ timeout: TIMEOUT });
+    await expect(message).toHaveCount(0);
+  } finally {
+    await deleteTakbotGame(id);
+  }
+});
+
 /* The trip to Discord and back. Discord and the callables are stood in for. */
 
 const EXPIRED = "Discord sign-in expired. Please try again.";

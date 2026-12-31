@@ -216,6 +216,80 @@ for (const { name, route } of DIALOGS) {
   });
 }
 
+const NO_GAMES = "Unable to find any games";
+
+test("an empty PlayTak list says so inside the list, once it has loaded", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[1].route);
+  const dialog = dialogOf(page);
+  const message = dialog.getByText(NO_GAMES);
+  // One with games doesn't
+  await expect(dialog.locator("tbody tr", { hasText: "alice" })).toBeVisible();
+  await expect(message).toHaveCount(0);
+
+  let answer;
+  const isAnswered = new Promise((resolve) => (answer = resolve));
+  await page.route("**/v1/games-history*", async (route) => {
+    await isAnswered;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    });
+  });
+  await selectTab(page, "Recent");
+  await expect(dialog.locator(".playtak-load-more-row").first()).toBeVisible();
+  await expect(message).toHaveCount(0);
+  answer();
+  for (const view of ["cards", "table"]) {
+    await expect(message, view).toBeVisible();
+    const [text, list] = await Promise.all([
+      message.boundingBox(),
+      dialog.locator(".q-table__middle").boundingBox(),
+    ]);
+    const middle = (box) => box.x + box.width / 2;
+    expect(Math.abs(middle(text) - middle(list))).toBeLessThan(10);
+    expect(text.y).toBeGreaterThan(list.y);
+    expect(text.y + text.height).toBeLessThan(list.y + list.height);
+    await dialog.locator(".game-list-view").click();
+  }
+});
+
+test("PlayTak's ongoing games aren't said to be none while loading or on an error", async ({
+  page,
+}) => {
+  await page.addInitScript((text) => {
+    // PlayTak's server takes a while, then can't be reached
+    const { WebSocket } = window;
+    window.WebSocket = new Proxy(WebSocket, {
+      construct(target, args) {
+        if (!String(args[0]).includes("playtak")) {
+          return new target(...args);
+        }
+        const socket = { readyState: 0, close() {}, send() {} };
+        setTimeout(() => socket.onerror(new Event("error")), 800);
+        return socket;
+      },
+    });
+    // Whether the text has been shown at any time
+    window.wasSaid = false;
+    new MutationObserver(() => {
+      window.wasSaid = window.wasSaid || document.body.innerText.includes(text);
+    }).observe(document, { childList: true, subtree: true });
+  }, NO_GAMES);
+  await page.goto("/");
+  await page.waitForFunction(() => window.app?.$store, null, {
+    timeout: 30000,
+  });
+  await page.evaluate((route) => {
+    window.app.$router.push(route);
+  }, DIALOGS[1].route);
+  await expect(
+    dialogOf(page).locator(".game-list-table .text-negative")
+  ).toContainText("Could not connect to PlayTak", { timeout: 15000 });
+  expect(await page.evaluate(() => window.wasSaid)).toBe(false);
+});
+
 test("PlayTak cards show the details", async ({ page }) => {
   await open(page, DIALOGS[1].route);
   const card = dialogOf(page).locator("tbody tr", { hasText: "alice" });

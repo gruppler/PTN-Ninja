@@ -12,7 +12,7 @@
     :virtual-scroll="games.length > 50"
     :virtual-scroll-sticky-size-start="tableView ? 48 : 0"
     color="primary"
-    hide-bottom
+    hide-pagination
     flat
     square
     v-on="$listeners"
@@ -136,10 +136,15 @@
         </td>
       </q-tr>
     </template>
+
+    <template v-slot:no-data>
+      <GameListMessage :is-empty="loaded[filter]" />
+    </template>
   </q-table>
 </template>
 
 <script>
+import GameListMessage from "./GameListMessage.vue";
 import GameRules from "./GameRules.vue";
 import GameSelectorOption from "./GameSelectorOption.vue";
 import GameThumbnail from "./GameThumbnail.vue";
@@ -160,6 +165,7 @@ export default {
   name: "GameTable",
   mixins: [rowPicking],
   components: {
+    GameListMessage,
     GameRules,
     GameSelectorOption,
     GameThumbnail,

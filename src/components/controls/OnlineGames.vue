@@ -348,6 +348,21 @@ export default {
     }
   }
 
+  // What the list says when it's empty (GameListMessage), over its middle
+  .q-table__bottom--nodata {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    justify-content: center;
+    padding: 48px 16px 16px;
+    border-top: 0;
+    font-size: inherit;
+    text-align: center;
+    pointer-events: none;
+  }
+
   tr.active *,
   tr.selected * {
     color: var(--q-color-primary);
@@ -356,6 +371,9 @@ export default {
   &.cards {
     thead {
       display: none;
+    }
+    .q-table__bottom--nodata {
+      padding-top: 16px;
     }
     // As wide as the dialog: long names wrap instead of widening the list
     .q-table {
