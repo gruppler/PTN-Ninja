@@ -634,6 +634,44 @@ test("an empty Discord list says so inside the list, once it has loaded", async 
   }
 });
 
+test("a Discord list that can't be loaded isn't said to be empty, until it's known to be", async ({
+  page,
+}) => {
+  await signInWithDiscord(page, discordAccount());
+  const message = page
+    .locator(".game-table")
+    .getByText("Unable to find any games");
+  await page.route("http://localhost:4989/**", (route) => route.abort());
+  await openList(page, "mine");
+  // Firestore gives up on the server, and answers from its cache
+  const answers = await page.evaluate(async () => {
+    const answers = [];
+    const stop = window.db
+      .collection("gamesPublic")
+      .where("config.discordIds", "array-contains", "nobody")
+      .limit(1)
+      .onSnapshot((snapshot) =>
+        answers.push([snapshot.empty, snapshot.metadata.fromCache])
+      );
+    for (let i = 0; i < 300 && !answers.length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    stop();
+    return answers;
+  });
+  expect(answers).toEqual([[true, true]]);
+  await page.waitForTimeout(1000);
+  await expect(message).toHaveCount(0);
+
+  // The server's own answer is as empty, and is believed
+  await page.unroute("http://localhost:4989/**");
+  await page.evaluate(async () => {
+    await window.db.disableNetwork();
+    await window.db.enableNetwork();
+  });
+  await expect(message).toBeVisible({ timeout: 30000 });
+});
+
 /* The trip to Discord and back. Discord and the callables are stood in for. */
 
 const EXPIRED = "Discord sign-in expired. Please try again.";
@@ -701,14 +739,23 @@ async function waitForReturn(page, path) {
 const notice = (page, text) =>
   page.locator(".q-notification", { hasText: text });
 
-const storedRequest = (page) =>
-  page.evaluate(() => localStorage.getItem("discordAuth"));
+/** The states of the sign-ins under way */
+const pendingStates = (page) =>
+  page.evaluate(() =>
+    JSON.parse(localStorage.getItem("discordAuth") || "[]").map(
+      ({ state }) => state
+    )
+  );
 
-/** Store a sign-in begun `minutes` ago, as DISCORD_START does */
-const storeRequest = (page, { state, returnTo, minutes = 0 }) =>
+/** Store sign-ins begun `minutes` ago, as DISCORD_START does */
+const storeRequests = (page, ...requests) =>
   page.evaluate(
-    (request) => localStorage.setItem("discordAuth", JSON.stringify(request)),
-    { state, returnTo, at: Date.now() - minutes * 60000 }
+    (requests) => localStorage.setItem("discordAuth", JSON.stringify(requests)),
+    requests.map(({ state, returnTo, minutes = 0 }) => ({
+      state,
+      returnTo,
+      at: Date.now() - minutes * 60000,
+    }))
   );
 
 async function clearDiscord(uid) {
@@ -804,7 +851,7 @@ test("signed out, Sign in with Discord makes an account and returns to where the
   expect(calls).toEqual([
     { code: discord.code, redirectUri: `${origin}/auth/discord` },
   ]);
-  expect(await storedRequest(page)).toBe(null);
+  expect(await pendingStates(page)).toEqual([]);
 });
 
 test("signed out, a returning Discord user lands in their account, not a new one", async ({
@@ -1012,12 +1059,15 @@ test("a return address with a forged state calls nothing", async ({ page }) => {
   await expect(notice(page, EXPIRED)).toBeVisible();
   expect(await getUser(page)).toBe(null);
 
-  // With one started, which the attempt uses up
-  await storeRequest(page, { state: "0".repeat(32), returnTo: "/login" });
-  await page.goto("/auth/discord?code=x&state=forged");
-  await waitForReturn(page, "/login");
-  await expect(notice(page, EXPIRED)).toBeVisible();
-  expect(await storedRequest(page)).toBe(null);
+  // With one started, which the attempt doesn't use up
+  const state = "0".repeat(32);
+  await storeRequests(page, { state, returnTo: "/login" });
+  for (const forged of ["&state=forged", `&state=${state}0`, "&state=", ""]) {
+    await page.goto(`/auth/discord?code=x${forged}`);
+    await waitForReturn(page, "/");
+    await expect(notice(page, EXPIRED)).toBeVisible();
+    expect(await pendingStates(page)).toEqual([state]);
+  }
   expect(await getUser(page)).toBe(null);
   expect(calls).toEqual([]);
 });
@@ -1061,7 +1111,7 @@ test("a return in another tab finishes the sign-in", async ({
   await expect(notice(other, "Signed in with Discord")).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(await getUser(other)).toMatchObject({ uid: uids[0] });
-  expect(await storedRequest(page)).toBe(null);
+  expect(await pendingStates(page)).toEqual([]);
 
   // In either tab, only once
   const again = await interceptCallable(page, "discordAuth");
@@ -1071,7 +1121,84 @@ test("a return in another tab finishes the sign-in", async ({
   expect(again).toEqual([]);
 });
 
-test("a sign-in begun more than ten minutes ago has expired", async ({
+test("sign-ins begun in two tabs both finish", async ({ page, context }) => {
+  const { uid } = await signInRegistered(page);
+  const other = await context.newPage();
+  await other.addInitScript((id) => (window.discordClientID = id), CLIENT_ID);
+  await openApp(other);
+  const states = [];
+  for (const [tab, returnTo] of [
+    [page, "/settings"],
+    [other, "/account"],
+  ]) {
+    // Each tab stays where it is until Discord's answer is given below
+    await tab.route("https://discord.com/oauth2/authorize**", (route) => {
+      states.push(new URL(route.request().url()).searchParams.get("state"));
+      return route.fulfill({ status: 204 });
+    });
+    const { length } = states;
+    await startDiscord(tab, { returnTo });
+    await expect
+      .poll(() => states.length, { timeout: TIMEOUT })
+      .toBe(length + 1);
+  }
+  expect(await pendingStates(page)).toEqual(states);
+
+  for (const [i, tab, returnTo] of [
+    [0, page, "/settings"],
+    [1, other, "/account"],
+  ]) {
+    const calls = await interceptCallable(tab, "discordAuth", () => ({
+      result: { result: "connected", discordName: `Tab ${i}` },
+    }));
+    await tab.goto(`/auth/discord?code=x&state=${states[i]}`);
+    await waitForReturn(tab, returnTo);
+    await expect(notice(tab, "Discord connected")).toBeVisible();
+    expect(calls).toHaveLength(1);
+    expect(await pendingStates(page)).toEqual(states.slice(i + 1));
+  }
+  expect(await getUser(page)).toMatchObject({ uid });
+});
+
+test("expired sign-ins are forgotten when another begins", async ({ page }) => {
+  await page.route("https://discord.com/oauth2/authorize**", (route) =>
+    route.fulfill({ status: 204 })
+  );
+  await openApp(page);
+  await storeRequests(
+    page,
+    { state: "old", returnTo: "/", minutes: 11 },
+    { state: "early", returnTo: "/", minutes: -5 },
+    { state: "current", returnTo: "/", minutes: 1 }
+  );
+  await startDiscord(page);
+  await expect
+    .poll(async () => (await pendingStates(page)).length, { timeout: TIMEOUT })
+    .toBe(2);
+  expect((await pendingStates(page))[0]).toBe("current");
+});
+
+test("what's stored that isn't a sign-in doesn't stop a new one", async ({
+  page,
+}) => {
+  await interceptDiscord(page);
+  const calls = await interceptCallable(page, "discordAuth", () => ({
+    result: { result: "connected", discordName: "New" },
+  }));
+  await signInRegistered(page);
+  for (const stored of ["{garbled", '{"state":"x","at":1}', "[null, 1]"]) {
+    await page.evaluate(
+      (stored) => localStorage.setItem("discordAuth", stored),
+      stored
+    );
+    await startDiscord(page, { returnTo: "/settings" });
+    await waitForReturn(page, "/settings");
+    await expect(notice(page, "Discord connected")).toBeVisible();
+  }
+  expect(calls).toHaveLength(3);
+});
+
+test("a sign-in begun more than ten minutes ago, or later than now, has expired", async ({
   page,
 }) => {
   await signInRegistered(page);
@@ -1080,14 +1207,16 @@ test("a sign-in begun more than ten minutes ago has expired", async ({
   }));
   const state = "0".repeat(32);
   const back = `/auth/discord?code=x&state=${state}`;
-  await storeRequest(page, { state, returnTo: "/settings", minutes: 11 });
-  await page.goto(back);
-  await waitForReturn(page, "/settings");
-  await expect(notice(page, EXPIRED)).toBeVisible();
-  expect(await storedRequest(page)).toBe(null);
-  expect(calls).toEqual([]);
+  for (const minutes of [11, -5]) {
+    await storeRequests(page, { state, returnTo: "/settings", minutes });
+    await page.goto(back);
+    await waitForReturn(page, "/settings");
+    await expect(notice(page, EXPIRED)).toBeVisible();
+    expect(await pendingStates(page)).toEqual([]);
+    expect(calls).toEqual([]);
+  }
 
-  await storeRequest(page, { state, returnTo: "/settings", minutes: 9 });
+  await storeRequests(page, { state, returnTo: "/settings", minutes: 9 });
   await page.goto(back);
   await waitForReturn(page, "/settings");
   await expect(notice(page, "Discord connected")).toBeVisible();
@@ -1104,7 +1233,7 @@ test("cancelling at Discord calls nothing", async ({ page }) => {
   await expect(notice(page, "Discord sign-in was cancelled")).toBeVisible();
   await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
   expect(calls).toEqual([]);
-  expect(await storedRequest(page)).toBe(null);
+  expect(await pendingStates(page)).toEqual([]);
   expect(await getUser(page)).toBe(null);
 });
 
@@ -1243,7 +1372,7 @@ test("without a client id, nobody is sent to Discord", async ({ page }) => {
   );
   expect(message).toBe("Discord unavailable");
   expect(discord.asked).toEqual([]);
-  expect(await storedRequest(page)).toBe(null);
+  expect(await pendingStates(page)).toEqual([]);
 });
 
 /* The buttons, and choosing a name */

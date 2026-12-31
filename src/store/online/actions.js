@@ -149,11 +149,11 @@ export const REFRESH_USER = async ({ commit }) => {
   await commitUser(commit);
 };
 
-// The sign-in under way at Discord: { state, returnTo, at }, in localStorage,
-// as Discord may send the person back to another tab
-const DISCORD_REQUEST = "discordAuth";
+// The sign-ins under way at Discord: [{ state, returnTo, at }], in localStorage,
+// as Discord may send the person back to another tab. Each tab can have its own
+const DISCORD_REQUESTS = "discordAuth";
 
-// How long there is to finish it
+// How long there is to finish one
 const DISCORD_REQUEST_MS = 10 * 60 * 1000;
 
 const discordRedirectURI = () => `${window.location.origin}/auth/discord`;
@@ -165,11 +165,38 @@ const discordClientID = () =>
     ? window.discordClientID
     : process.env.DISCORD_CLIENT_ID;
 
-// The stored request, which is good for one attempt only
-const takeDiscordRequest = () => {
-  const stored = localStorage.getItem(DISCORD_REQUEST);
-  localStorage.removeItem(DISCORD_REQUEST);
-  return JSON.parse(stored);
+const readDiscordRequests = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(DISCORD_REQUESTS));
+    return Array.isArray(stored) ? stored.filter(Boolean) : [];
+  } catch (error) {
+    return [];
+  }
+};
+
+// One from later than now can't be trusted to expire
+const isCurrentRequest = ({ at }) => {
+  const age = Date.now() - at;
+  return age >= 0 && age < DISCORD_REQUEST_MS;
+};
+
+// Store these requests in place of those stored, without the expired ones
+const writeDiscordRequests = (requests) => {
+  const current = requests.filter(isCurrentRequest);
+  if (current.length) {
+    localStorage.setItem(DISCORD_REQUESTS, JSON.stringify(current));
+  } else {
+    localStorage.removeItem(DISCORD_REQUESTS);
+  }
+};
+
+// The stored request with this state, if any, expired or not. It's good for one
+// attempt only; an unknown state leaves the others as they are
+const takeDiscordRequest = (state) => {
+  const requests = readDiscordRequests();
+  const request = state && requests.find((request) => request.state === state);
+  writeDiscordRequests(requests.filter((other) => other !== request));
+  return request || null;
 };
 
 // Leave for Discord, to sign in with it or connect it to this account.
@@ -186,10 +213,10 @@ export const DISCORD_START = async (
     window.crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, "0")
   ).join("");
-  localStorage.setItem(
-    DISCORD_REQUEST,
-    JSON.stringify({ state, returnTo, at: Date.now() })
-  );
+  writeDiscordRequests([
+    ...readDiscordRequests(),
+    { state, returnTo, at: Date.now() },
+  ]);
   const query = new URLSearchParams({
     client_id: clientID,
     response_type: "code",
@@ -206,14 +233,13 @@ export const DISCORD_FINISH = async (
   { commit, dispatch, state: online },
   { code, state, error: discordError } = {}
 ) => {
-  const request = takeDiscordRequest();
+  const request = takeDiscordRequest(state);
   const returnTo = request && request.returnTo;
   try {
     // Only the answer to a request made here is used: anyone can send someone
     // to the return address with a code of their own, to sign them in to the
     // sender's account or connect the sender's Discord to theirs
-    const isCurrent = request && Date.now() - request.at < DISCORD_REQUEST_MS;
-    if (!isCurrent || !request.state || request.state !== state) {
+    if (!request || !isCurrentRequest(request)) {
       throw new Error("Discord sign-in expired");
     }
     if (discordError === "access_denied") {
@@ -1590,7 +1616,8 @@ export const LISTEN_PUBLIC_GAMES = async function (
 
 // The latest `limit` games the user's Discord account plays in, served by the
 // (config.discordIds CONTAINS, updatedAt DESC) index. `next` is called when
-// they load. Returns the listener paths for UNLISTEN.
+// they load, with them and the snapshot's metadata. Returns the listener paths
+// for UNLISTEN.
 export const LISTEN_MY_GAMES = async function (
   { commit, dispatch, state },
   { limit, next, error } = {}

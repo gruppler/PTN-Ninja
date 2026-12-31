@@ -1213,7 +1213,7 @@ test.describe("the sign-in line of a locked game", () => {
     expect(asked[0].searchParams.get("client_id")).toBe("test-client-id");
     expect(
       await page.evaluate(
-        () => JSON.parse(localStorage.getItem("discordAuth")).returnTo
+        () => JSON.parse(localStorage.getItem("discordAuth"))[0].returnTo
       )
     ).toBe(route);
   });
