@@ -1,5 +1,6 @@
 // The rows of a list of games, which a click opens, or ticks while selecting.
 // Ctrl-click, Shift-click or a held press ticks a row and starts selecting.
+// A row that can't be ticked can still be opened.
 //
 // The component binds these to each row:
 //
@@ -35,7 +36,7 @@ export default {
     this.cancelPress();
   },
   methods: {
-    // Whether a row can be opened or ticked
+    // Whether a row can be ticked
     canPick() {
       return true;
     },
@@ -49,8 +50,10 @@ export default {
     activateRow(row, event) {
       if (event.ctrlKey || event.metaKey || event.shiftKey) {
         this.pickRow(row);
+      } else if (!this.selecting) {
+        this.$emit("open", row);
       } else if (this.canPick(row)) {
-        this.$emit(this.selecting ? "select" : "open", row);
+        this.$emit("select", row);
       }
     },
     rowClick(row, event) {

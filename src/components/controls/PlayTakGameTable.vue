@@ -138,9 +138,9 @@
         :class="{
           active: isOpen(props.row),
           selected: isSelected(props.row),
-          'cursor-pointer': !isOpen(props.row),
+          'cursor-pointer': !(selecting && isOpen(props.row)),
         }"
-        :no-hover="isOpen(props.row)"
+        :no-hover="selecting && isOpen(props.row)"
       >
         <td v-if="!tableView" :colspan="props.cols.length">
           <div class="row items-center no-wrap">
@@ -642,7 +642,7 @@ export default {
     isOpen(game) {
       return this.openIDs.has(String(game.id));
     },
-    // A game already open can't be opened again
+    // A game already open can't be ticked
     canPick(game) {
       return !this.isOpen(game);
     },

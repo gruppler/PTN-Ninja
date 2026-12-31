@@ -201,13 +201,47 @@ test("Ctrl-click ticks rows, and Open 2 opens both", async ({ page }) => {
   await expect(page.locator(".add-game")).toHaveCount(0);
   expect(await loadedOnline(page)).toEqual(expect.arrayContaining(ids));
 
-  // A game already open can't be picked
+  // A game already open can't be ticked, but a click or Enter goes to it
+  const games = (await loadedOnline(page)).sort();
   await openOnlineTab(page);
-  await rows[0].click();
   await rows[0].click({ modifiers: ["Control"] });
+  await page.locator(".add-game .online-select").click();
+  await rows[0].click();
   await page.waitForTimeout(500);
   await expect(page.locator(".add-game")).toBeVisible();
   await expect(openButton).toHaveCount(0);
+  await page.locator(".add-game .online-select").click();
+  await rows[0].click();
+  await waitForGame(page, ids[0]);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+
+  await openOnlineTab(page);
+  await page.locator(".add-game .game-list-view").click();
+  await rows[1].press("Enter");
+  await waitForGame(page, ids[1]);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+  expect((await loadedOnline(page)).sort()).toEqual(games);
+});
+
+test("a tick is dropped only when its game leaves the list it was ticked in", async ({
+  page,
+}) => {
+  const { ids, rows } = await seedTwoRows(page);
+  const openButton = page.locator(".add-game .online-open");
+
+  // Ongoing has been seen with the first game, which ends once it's left
+  await selectFilter(page, "Recent");
+  await setTakbotPlies(ids[0], PLIES, { hasEnded: true, result: "R-0" });
+  await expect(rows[0]).toBeVisible({ timeout: TIMEOUT });
+  await rows[0].click({ modifiers: ["Control"] });
+  await expect(openButton).toHaveText("Open 1");
+
+  await selectFilter(page, "Ongoing");
+  await expect(rows[1]).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(500);
+  await expect(openButton).toHaveText("Open 1");
+  await openButton.click();
+  await waitForGame(page, ids[0]);
 });
 
 test("a held press starts selecting and doesn't open the game", async ({

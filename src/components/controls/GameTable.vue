@@ -50,9 +50,9 @@
         :class="{
           active: props.row.isActive,
           selected: isSelected(props.row),
-          'cursor-pointer': !props.row.isActive,
+          'cursor-pointer': !(selecting && props.row.isActive),
         }"
-        :no-hover="props.row.isActive"
+        :no-hover="selecting && props.row.isActive"
         :key="props.row.id"
       >
         <template v-if="tableView">
@@ -450,7 +450,7 @@ export default {
           )
         : "";
     },
-    // A game already open can't be opened again
+    // A game already open can't be ticked
     canPick(game) {
       return !game.isActive;
     },
@@ -464,8 +464,6 @@ export default {
     },
   },
   created() {
-    // Each list's ids when it last changed, kept out of reactivity
-    this.lastListed = {};
     this.start();
   },
   // (kept alive while the dialog is on its other tab)
@@ -486,16 +484,9 @@ export default {
       immediate: true,
     },
     myKey: "listenMine",
-    // Say which games have left a list since it was last seen
     listedIDs(ids) {
-      if (!ids) {
-        return;
-      }
-      const before = this.lastListed[this.filter] || [];
-      this.lastListed[this.filter] = ids;
-      const removed = before.filter((id) => !ids.includes(id));
-      if (removed.length) {
-        this.$emit("removed", removed);
+      if (ids) {
+        this.$emit("listed", ids);
       }
     },
   },

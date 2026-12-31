@@ -613,6 +613,7 @@ export default {
       }
       this.listError = "";
 
+      const filters = this.pastFiltersQueryKey;
       const limit = 20;
       const nextPage = append ? this.pastGamesPage + 1 : 0;
 
@@ -637,6 +638,10 @@ export default {
         const normalizedItems = this.normalizePastGames(rawItems).sort(
           (a, b) => b.id - a.id
         );
+        // A refresh asked for before the filters changed is of no use
+        if (silent && filters !== this.pastFiltersQueryKey) {
+          return;
+        }
         const rawCount = rawItems.length;
         const items = this.pastGameTypeFilterQuery
           ? normalizedItems.filter(
@@ -646,24 +651,26 @@ export default {
             )
           : normalizedItems;
 
-        if (append) {
-          const existing = new Set(
-            this.pastGames.map((game) => Number(game.id))
-          );
-          const toAdd = items.filter((game) => !existing.has(Number(game.id)));
-          this.pastGames = [...this.pastGames, ...toAdd].sort(
-            (a, b) => b.id - a.id
-          );
+        // A refresh of the first page adds to what's loaded, keeping what has
+        // moved past that page
+        if (append || silent) {
+          const fetched = new Set(items.map((game) => game.id));
+          this.pastGames = [
+            ...items,
+            ...this.pastGames.filter((game) => !fetched.has(game.id)),
+          ].sort((a, b) => b.id - a.id);
         } else {
           this.pastGames = items;
         }
 
-        if (append) {
-          if (rawCount > 0) {
-            this.pastGamesPage = nextPage;
-          }
-        } else {
+        // (a refresh leaves it at the last page loaded)
+        if (silent && this.pastGamesPage > 0) {
+          return;
+        }
+        if (!append) {
           this.pastGamesPage = rawCount > 0 ? 0 : -1;
+        } else if (rawCount > 0) {
+          this.pastGamesPage = nextPage;
         }
         this.pastGamesHasMore = rawCount >= limit;
       } catch (error) {

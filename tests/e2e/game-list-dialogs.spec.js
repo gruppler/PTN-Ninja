@@ -291,48 +291,144 @@ test("Space ticks and unticks while selecting, without scrolling", async ({
   await expect(dialog.locator(".online-open")).toHaveCount(0);
 });
 
+/** The PlayTak id of the game on the board */
+const currentID = (page) =>
+  page.evaluate(() => window.app.$store.state.game.config.playtakID);
+
+/** Open the listed games named, one at a time, so the last is on the board */
+async function openEach(page, filter, names) {
+  for (const name of names) {
+    await page.evaluate((filter) => {
+      window.app.$router.push(`/add/online/playtak/${filter}`);
+    }, filter);
+    await expect(rowOf(page, name)).toBeVisible();
+    await page.waitForTimeout(600);
+    await rowOf(page, name).click();
+    await expect(dialogOf(page)).toHaveCount(0);
+  }
+}
+
 for (const view of ["cards", "table"]) {
-  test(`an open PlayTak game can't be picked again (${view})`, async ({
+  test(`an open PlayTak game is switched to, not ticked (${view})`, async ({
     page,
   }) => {
     await open(page, DIALOGS[1].route);
     await selectTab(page, "Recent");
     const dialog = dialogOf(page);
-    await rowOf(page, "white5000").click();
-    await expect(dialog).toHaveCount(0);
+    const row = rowOf(page, "white5000");
+    await row.click();
     await expect.poll(() => loadedIDs(page)).toEqual(["5000"]);
-    const games = await gameList(page);
+    await openEach(page, "recent", ["white4999"]);
+    await expect.poll(() => currentID(page)).toBe("4999");
+    const games = (await gameList(page)).sort();
 
     await reopen(page);
     if (view === "table") {
       await dialog.locator(".game-list-view").click();
     }
-    const row = rowOf(page, "white5000");
-    await row.click();
-    await row.press("Enter");
+    // Neither Ctrl-click nor selecting ticks it
     await row.click({ modifiers: ["Control"] });
-    await page.waitForTimeout(500);
-    await expect(dialog).toBeVisible();
     await expect(dialog.locator(".online-open")).toHaveCount(0);
-    expect(await gameList(page)).toEqual(games);
-
     await dialog.locator(".online-select").click();
     await expect(row.locator(".q-checkbox")).toHaveAttribute(
       "aria-disabled",
       "true"
     );
     await expect(
-      rowOf(page, "white4999").locator(".q-checkbox")
+      rowOf(page, "white4998").locator(".q-checkbox")
     ).not.toHaveAttribute("aria-disabled", "true");
+    await row.click();
+    await row.press("Space");
+    await page.waitForTimeout(500);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator(".online-open")).toHaveCount(0);
+    expect(await currentID(page)).toBe("4999");
+    await dialog.locator(".online-select").click();
 
-    // Nor does its ID, typed, add a second copy
-    await dialog.getByLabel("PlayTak Game ID").fill("5000");
-    await dialog.locator(".playtak-id-open").click();
+    // A click switches to it, without adding a copy
+    await row.click();
     await expect(dialog).toHaveCount(0);
-    await page.waitForTimeout(1000);
-    expect(await gameList(page)).toEqual(games);
+    await expect.poll(() => currentID(page)).toBe("5000");
+    expect((await gameList(page)).sort()).toEqual(games);
+
+    // As does Enter, and its ID typed
+    for (const act of [
+      () => rowOf(page, "white4999").press("Enter"),
+      async () => {
+        await dialog.getByLabel("PlayTak Game ID").fill("5000");
+        await dialog.locator(".playtak-id-open").click();
+      },
+    ]) {
+      const before = await currentID(page);
+      await reopen(page);
+      await act();
+      await expect(dialog).toHaveCount(0);
+      await expect.poll(() => currentID(page)).not.toBe(before);
+      expect((await gameList(page)).sort()).toEqual(games);
+    }
   });
 }
+
+test("an open ongoing PlayTak game is switched to by its row", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[1].route);
+  await rowOf(page, "alice").click();
+  await expect.poll(() => currentID(page)).toBe("101");
+  await openEach(page, "ongoing", ["carol"]);
+  await expect.poll(() => currentID(page)).toBe("102");
+  const games = (await gameList(page)).sort();
+
+  await openEach(page, "ongoing", ["alice"]);
+  await expect.poll(() => currentID(page)).toBe("101");
+  expect((await gameList(page)).sort()).toEqual(games);
+});
+
+test("Recent's silent refresh keeps the pages loaded, and their ticks", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, DIALOGS[1].route);
+  await selectTab(page, "Recent");
+  const dialog = dialogOf(page);
+  await expect(rowOf(page, "white5000")).toBeVisible();
+  await dialog
+    .locator(".q-table__middle")
+    .evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  const older = rowOf(page, "white4975");
+  await older.click({ modifiers: ["Control"] });
+  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
+
+  // A game has finished since
+  await page.route("**/v1/games-history?*", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: Array.from({ length: 20 }, (_, i) => ({
+          id: 5001 - i,
+          player_white: `white${5001 - i}`,
+          player_black: "black",
+          size: 6,
+          result: "R-0",
+        })),
+      }),
+    })
+  );
+  await page.clock.fastForward(16000);
+  await expect(rowOf(page, "white5001")).toBeVisible();
+  await expect(older).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
+  for (const name of ["white5000", "white4981", "white4975", "white4961"]) {
+    await expect(rowOf(page, name)).toHaveCount(1);
+  }
+  const names = await dialog
+    .locator("tbody tr[tabindex]")
+    .evaluateAll((rows) =>
+      rows.map((row) => Number(row.textContent.match(/white(\d+)/)[1]))
+    );
+  expect(names).toEqual([...names].sort((a, b) => b - a));
+  expect(new Set(names).size).toBe(names.length);
+});
 
 test("a ticked game that leaves PlayTak's list is unticked", async ({
   page,
@@ -355,20 +451,24 @@ test("a ticked game that leaves PlayTak's list is unticked", async ({
 test("when every ticked game leaves the list, selecting ends", async ({
   page,
 }) => {
-  await open(page, DIALOGS[1].route);
-  await selectTab(page, "Recent");
+  const server = await open(page, DIALOGS[1].route);
   const dialog = dialogOf(page);
-  await rowOf(page, "white5000").click({ modifiers: ["Control"] });
-  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
-  await dialog.getByLabel("Player Name").fill("nobody");
-  await page.route("**/v1/games-history?*", (route) =>
-    route.fulfill({ contentType: "application/json", body: '{"items":[]}' })
-  );
+  const toggle = dialog.locator(".online-select");
+  await rowOf(page, "alice").click({ modifiers: ["Control"] });
+  await rowOf(page, "carol").click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  for (const [id, player1, player2] of [
+    [101, "alice", "bob"],
+    [102, "carol", "dave"],
+  ]) {
+    server.ws.send(gameLine(id, player1, player2).replace("Add", "Remove"));
+  }
+  await expect(dialog.locator("tbody tr[tabindex]")).toHaveCount(0, {
+    timeout: 10000,
+  });
   await expect(dialog.locator(".online-open")).toHaveCount(0);
-  await expect(dialog.locator(".online-select")).toHaveAttribute(
-    "aria-pressed",
-    "false"
-  );
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
 });
 
 test.describe("on a touch screen", () => {

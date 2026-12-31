@@ -90,7 +90,7 @@
       :selected-ids="selected"
       @open="$emit('open', [$event.config.id])"
       @select="select($event.config.id)"
-      @removed="untick"
+      @listed="keepListed"
       @update:loading="isLoading = $event"
       @default-filter="setDefaultFilter"
     />
@@ -209,6 +209,10 @@ export default {
       immediate: true,
     },
   },
+  created() {
+    // The filter each ticked game was ticked in, by its id
+    this.tickedIn = {};
+  },
   methods: {
     setDefaultFilter(filter) {
       if (!this.validFilter) {
@@ -231,6 +235,7 @@ export default {
       if (this.selected.includes(id)) {
         this.untick([id]);
       } else {
+        this.tickedIn[id] = this.currentFilter;
         this.selected.push(id);
       }
     },
@@ -246,9 +251,14 @@ export default {
         this.endSelecting();
       }
     },
-    // A game no longer listed can't be seen or unticked, so it isn't kept
+    // A game that has left the list it was ticked in can't be seen or unticked
+    // there, so it isn't kept
     keepListed(ids) {
-      this.untick(this.selected.filter((id) => !ids.includes(id)));
+      this.untick(
+        this.selected.filter(
+          (id) => this.tickedIn[id] === this.currentFilter && !ids.includes(id)
+        )
+      );
     },
     // The one ticked last becomes the current game
     openSelected() {
