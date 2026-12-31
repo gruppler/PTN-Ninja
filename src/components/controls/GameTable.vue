@@ -125,6 +125,9 @@ import { compact, sortBy, without } from "lodash";
 const MAX_SELECTED = Infinity;
 const LIMIT = 50;
 const UPDATED = { sortBy: "updatedAt", descending: true };
+// The keys of what it listens to in state.online.listeners
+const PUBLIC_LISTENERS = ["publicGames/recent", "publicGames/ongoing"];
+const MY_LISTENER = "myGames/discord";
 
 export default {
   name: "GameTable",
@@ -148,9 +151,8 @@ export default {
     return {
       error: "",
       loading: false,
-      listeners: [],
+      isListening: false,
       pickFilter: false,
-      myListeners: [],
       // Rows are ordered by the "games" computed property
       pagination: {
         rowsPerPage: 0,
@@ -330,10 +332,43 @@ export default {
     },
   },
   methods: {
+    // Listen to the lists while they're shown
+    start() {
+      if (this.isListening) {
+        return;
+      }
+      this.isListening = true;
+      this.loading = true;
+      this.pickFilter = this.pickDefault;
+      this.listenPublic("recent", "gamesRecent", true);
+      this.listenPublic("ongoing", "gamesOngoing", false);
+      this.listenMine();
+    },
+    stop() {
+      this.isListening = false;
+      [...PUBLIC_LISTENERS, MY_LISTENER].forEach((path) => {
+        this.$store.dispatch("online/UNLISTEN", path);
+      });
+    },
+    listenPublic(name, stateKey, hasEnded) {
+      return this.$store.dispatch("online/LISTEN_PUBLIC_GAMES", {
+        listenerPath: `publicGames/${name}`,
+        stateKey,
+        where: ["state.hasEnded", "==", hasEnded],
+        pagination: UPDATED,
+        limit: LIMIT,
+        next: () => {
+          this.loading = false;
+        },
+        error: (error) => {
+          this.$store.dispatch("ui/NOTIFY_ERROR", error);
+        },
+      });
+    },
     // Listen to my games, and pick the default filter from the first results
     async listenMine() {
-      this.unlistenMine();
-      if (!this.isKnown) {
+      this.$store.dispatch("online/UNLISTEN", MY_LISTENER);
+      if (!this.isListening || !this.isKnown) {
         return;
       }
       // Only a Discord account has games of its own to wait for
@@ -348,7 +383,7 @@ export default {
           );
         }
       };
-      this.myListeners = await this.$store.dispatch("online/LISTEN_MY_GAMES", {
+      await this.$store.dispatch("online/LISTEN_MY_GAMES", {
         limit: LIMIT,
         next: () => {
           loaded = true;
@@ -361,12 +396,6 @@ export default {
         },
       });
       settle();
-    },
-    unlistenMine() {
-      this.myListeners.forEach((listener) => {
-        this.$store.dispatch("online/UNLISTEN", listener);
-      });
-      this.myListeners = [];
     },
     playerIcon(player) {
       return this.$store.getters["ui/playerIcon"](player);
@@ -412,49 +441,18 @@ export default {
       return this.activeGameIDs.includes(game.config.id);
     },
   },
-  async created() {
-    this.loading = true;
-    const pickFilter = this.pickDefault;
-
-    const next = () => {
-      this.loading = false;
-    };
-    const error = (error) => {
-      this.$store.dispatch("ui/NOTIFY_ERROR", error);
-    };
-
-    this.listeners.push(
-      // Recent
-      await this.$store.dispatch("online/LISTEN_PUBLIC_GAMES", {
-        listenerPath: "publicGames/recent",
-        stateKey: "gamesRecent",
-        where: ["state.hasEnded", "==", true],
-        pagination: UPDATED,
-        limit: LIMIT,
-        next,
-        error,
-      }),
-
-      // Ongoing
-      await this.$store.dispatch("online/LISTEN_PUBLIC_GAMES", {
-        listenerPath: "publicGames/ongoing",
-        stateKey: "gamesOngoing",
-        where: ["state.hasEnded", "==", false],
-        pagination: UPDATED,
-        limit: LIMIT,
-        next,
-        error,
-      })
-    );
-    this.pickFilter = pickFilter;
-    await this.listenMine();
+  created() {
+    this.start();
+  },
+  // (kept alive while the dialog is on its other tab)
+  activated() {
+    this.start();
+  },
+  deactivated() {
+    this.stop();
   },
   beforeDestroy() {
-    // Unlisten
-    this.listeners.forEach((listener) => {
-      this.$store.dispatch("online/UNLISTEN", listener);
-    });
-    this.unlistenMine();
+    this.stop();
   },
   watch: {
     loading: {

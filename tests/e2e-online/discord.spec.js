@@ -469,6 +469,49 @@ test("signed out, the chat shows its sign-in line", async ({ page }) => {
   ).toHaveCount(1);
 });
 
+test("the game lists are listened to only while they're shown", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const me = discordAccount().id;
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  const id = await seedGameOf([me, "1"]);
+  const listening = () =>
+    page.evaluate(() =>
+      Object.keys(window.app.$store.state.online.listeners)
+        .filter((key) => /^(publicGames|myGames)\//.test(key))
+        .sort()
+    );
+  const all = ["myGames/discord", "publicGames/ongoing", "publicGames/recent"];
+  const tab = (name) => page.locator(".add-game").getByRole("tab", { name });
+
+  await openList(page, "mine");
+  await expectRows(page, [id]);
+  expect(await listening()).toEqual(all);
+
+  await tab("Local").click();
+  await expect(page.locator(".game-table")).toHaveCount(0);
+  expect(await listening()).toEqual([]);
+  // Nor does news of the account start them
+  await refreshUser(page);
+  await clearDiscord(uid);
+  await refreshUser(page);
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  expect(await listening()).toEqual([]);
+
+  // Shown again, what came meanwhile is there
+  const later = await seedGameOf(["1", me]);
+  await tab("Online").click();
+  await expectRows(page, [later, id]);
+  expect(await listening()).toEqual(all);
+
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator(".add-game")).toHaveCount(0);
+  expect(await listening()).toEqual([]);
+});
+
 test("connecting Discord lists its games, and disconnecting removes them", async ({
   page,
 }) => {
