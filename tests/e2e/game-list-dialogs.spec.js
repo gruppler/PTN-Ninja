@@ -320,3 +320,32 @@ test("PlayTak's list is polled only while it's shown", async ({ page }) => {
     ).toBeVisible();
   }
 });
+
+test("the table is remembered, for both places and after a reload", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[0].route);
+  const table = dialogOf(page).locator(".game-list-table");
+  const expectTable = async () => {
+    await expect(table).toBeVisible({ timeout: 30000 });
+    await expect(table).not.toHaveClass(/cards/);
+  };
+  await expect(table).toHaveClass(/cards/);
+  await dialogOf(page).locator(".game-list-view").click();
+  await expectTable();
+  await page.reload();
+  await expectTable();
+  await dialogOf(page)
+    .locator(".online-place")
+    .getByRole("button", { name: "PlayTak" })
+    .click();
+  await expect(dialogOf(page).locator(".playtak-games-table")).toBeVisible();
+  await expectTable();
+  await dialogOf(page).locator(".game-list-view").click();
+  await expect(table).toHaveClass(/cards/);
+
+  // The old address of the table
+  await page.goto("/online/recent/table");
+  await expectTable();
+  expect(new URL(page.url()).pathname).toBe("/add/online/discord/recent");
+});

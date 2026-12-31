@@ -938,6 +938,7 @@ export const UNLISTED = {
   "ui:offlineCache": "never",
   "ui:onlinePlace": "never",
   "ui:onlineSendMode": "always",
+  "ui:onlineTableView": "layout",
   "ui:player": "always",
   "ui:player1": "always",
   "ui:player2": "always",

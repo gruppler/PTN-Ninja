@@ -284,9 +284,8 @@ const DISCORD_TAGS = {
 const DISCORD_KOMI_MAX = 4.5;
 const DAY = 864e5;
 const PLACES = ["discord", "playtak"];
-
-// Which of the browser's history entries this is
-const historyKey = () => window.history.state && window.history.state.key;
+// How long going back may take before there is taken to be nothing to go to
+const BACK_TIMEOUT = 1000;
 
 export default {
   name: "AddGame",
@@ -325,11 +324,12 @@ export default {
       filters: { discord: undefined, playtak: undefined },
       // The Discord form was shown, not the list, when last on Online
       wasDiscordForm: false,
-      tableView: false,
       selectedCount: 0,
       isOpening: false,
-      // The history entry made above the dialog's own, if one was
-      pushedEntry: null,
+      // Closed, and on the way back to what's before it
+      isLeaving: false,
+      // On the way back from the PTN editor to the dialog
+      isReturning: false,
     };
   },
   computed: {
@@ -392,6 +392,15 @@ export default {
         }
       },
     },
+    // A table with a column for each detail, instead of a card for each game
+    tableView: {
+      get() {
+        return this.$store.state.ui.onlineTableView;
+      },
+      set(tableView) {
+        this.$store.dispatch("ui/SET_UI", ["onlineTableView", tableView]);
+      },
+    },
     // There is a form to fill in: not until signed in to Discord, for its own
     hasForm() {
       return !this.isOnline || (this.isDiscordForm && this.isConnected);
@@ -435,7 +444,8 @@ export default {
         return this.tab === "local" && this.$route.params.type === "ptn";
       },
       set(show) {
-        if (!show && this.showPTN) {
+        if (!show && this.showPTN && !this.isLeaving) {
+          this.isReturning = true;
           this.$router.back();
         } else if (show && !this.showPTN) {
           this.pushParams("local", "ptn");
@@ -483,10 +493,25 @@ export default {
     close() {
       this.$refs.dialog.hide();
     },
-    // Closed: back to where it was opened, past the entry made above its own
+    // Closed: back to where it was opened. More than one history entry may be
+    // its own (a pasted PlayTak ID adds one, whoever pasted it), so it goes on
+    // back from each it lands on (the $route watcher): it's hidden by now, and
+    // mustn't stay at its own address.
     leave() {
-      const isPushed = this.pushedEntry && this.pushedEntry === historyKey();
-      this.$router.go(isPushed ? -2 : -1);
+      if (!this.isLeaving) {
+        this.isLeaving = true;
+        if (!this.isReturning) {
+          this.stepBack();
+        }
+      }
+    },
+    stepBack() {
+      clearTimeout(this.backTimer);
+      this.backTimer = setTimeout(() => {
+        // Nothing before it: it was opened by its address
+        this.$router.replace("/").catch(() => {});
+      }, BACK_TIMEOUT);
+      this.$router.back();
     },
     pushParams(tab, type, filter) {
       this.$router.push({ params: { tab, type, filter } });
@@ -510,13 +535,9 @@ export default {
       return this.$store.getters["ui/playerIcon"](player);
     },
     async clipboard() {
-      const entry = historyKey();
       const success = await this.$store.dispatch("game/IMPORT_FROM_CLIPBOARD");
       if (success) {
         this.close();
-      } else if (this.isOnline && historyKey() !== entry) {
-        // A PlayTak game ID led to its list
-        this.pushedEntry = historyKey();
       }
     },
     async clipboardCreate(ptn) {
@@ -686,22 +707,37 @@ export default {
       this.replaceParams(this.tab);
     }
   },
+  beforeDestroy() {
+    clearTimeout(this.backTimer);
+  },
   watch: {
+    // (what it passes on its way back isn't what was used last)
     tab: {
       handler(tab) {
-        this.$store.dispatch("ui/SET_UI", ["addGameTab", tab]);
+        if (!this.isLeaving) {
+          this.$store.dispatch("ui/SET_UI", ["addGameTab", tab]);
+        }
       },
       immediate: true,
     },
     place: {
       handler(place) {
-        this.$store.dispatch("ui/SET_UI", ["onlinePlace", place]);
+        if (!this.isLeaving) {
+          this.$store.dispatch("ui/SET_UI", ["onlinePlace", place]);
+        }
       },
       immediate: true,
     },
-    // What the Online tab shows, for when it's shown again
     $route: {
-      handler() {
+      handler({ name }) {
+        this.isReturning = false;
+        if (this.isLeaving) {
+          if (name === "add") {
+            this.stepBack();
+          }
+          return;
+        }
+        // What the Online tab shows, for when it's shown again
         if (this.isOnline) {
           this.wasDiscordForm = this.isDiscordForm;
           this.filters[this.place] = this.listFilter;

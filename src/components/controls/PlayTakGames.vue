@@ -122,8 +122,6 @@ export default {
       listLoading: false,
       listError: "",
       gameID: "",
-      // The game IDs last taken from the clipboard as the list was shown
-      pastedID: "",
       selectedGameIDs: [],
       ongoingGames: [],
       pastGames: [],
@@ -245,6 +243,14 @@ export default {
     },
   },
   created() {
+    // Pasting an ID anywhere outside a field leads here
+    this.unsubscribePaste = this.$store.subscribeAction({
+      after: ({ type }) => {
+        if (type === "game/IMPORT_FROM_CLIPBOARD") {
+          this.pasteGameIDs({ replace: true });
+        }
+      },
+    });
     this.start();
   },
   // (kept alive while the dialog is on its other tab)
@@ -255,6 +261,7 @@ export default {
     this.stop();
   },
   beforeDestroy() {
+    this.unsubscribePaste();
     this.stop();
   },
   methods: {
@@ -731,18 +738,12 @@ export default {
       }
       return meta;
     },
-    // Take game IDs from the clipboard, if that's what it holds
-    async pasteGameIDs() {
+    // Take game IDs from the clipboard, if that's what it holds: over what's in
+    // the field only when they were pasted on purpose
+    async pasteGameIDs({ replace = false } = {}) {
       try {
-        const gameID = this.gameID;
         const text = await this.$store.dispatch("ui/PASTE");
-        if (
-          this.validateGameID(text) &&
-          text !== this.pastedID &&
-          // (nothing typed meanwhile)
-          this.gameID === gameID
-        ) {
-          this.pastedID = text;
+        if (this.validateGameID(text) && (replace || !this.gameID)) {
           const parsedIDs = this.parseGameIDs(text);
           this.selectedGameIDs = parsedIDs;
           this.gameID = this.formatGameIDs(parsedIDs);

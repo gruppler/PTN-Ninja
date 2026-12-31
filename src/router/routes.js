@@ -139,10 +139,16 @@ const routes = [
       {
         name: "load-online",
         path: "/online/:filter?/:view?",
-        redirect: ({ params: { filter } }) => ({
-          name: "add",
-          params: { tab: "online", type: "discord", filter },
-        }),
+        redirect: ({ params: { filter, view } }) => {
+          // The view is a preference now, not part of the address
+          if (view === "table") {
+            store.dispatch("ui/SET_UI", ["onlineTableView", true]);
+          }
+          return {
+            name: "add",
+            params: { tab: "online", type: "discord", filter },
+          };
+        },
       },
       {
         name: "add",

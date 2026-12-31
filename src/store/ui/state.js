@@ -128,6 +128,7 @@ const defaultState = {
   notifyNotes: true,
   onlinePlace: "discord", // "discord" | "playtak"
   onlineSendMode: "auto", // "auto" | "submit"
+  onlineTableView: false,
   openDuplicate: "replace",
   perspective: 5,
   player: 1,
