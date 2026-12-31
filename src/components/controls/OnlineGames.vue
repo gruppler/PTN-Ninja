@@ -1,6 +1,9 @@
 <template>
   <div class="online-games game-list-body column no-wrap">
-    <div class="online-header bg-accent relative-position">
+    <div
+      class="online-header bg-accent"
+      :class="{ 'game-list-header': isDiscord }"
+    >
       <q-toolbar class="q-px-none">
         <q-btn-toggle
           class="online-place no-border-radius"
@@ -281,6 +284,24 @@ export default {
 // Not as tall as all its rows as it slides away from a dialog that has shrunk
 .online-games {
   max-height: 100vh;
+  // The layers below are the list's own, under the dialog's header and footer
+  isolation: isolate;
+}
+
+// (over PlayTak's own rows, which its shadow would otherwise fall across)
+.online-header {
+  position: relative;
+  z-index: 4;
+}
+
+// The last of what stays put above the list: it casts the shadow that the
+// dialog's own header does, over what's stuck to the top of the list
+.game-list-header {
+  position: relative;
+  box-shadow: $shadow-3;
+  &:not(.online-header) {
+    z-index: 3;
+  }
 }
 
 .game-list-progress {

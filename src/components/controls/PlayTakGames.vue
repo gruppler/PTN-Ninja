@@ -1,89 +1,89 @@
 <template>
   <div class="playtak-games game-list-body column no-wrap">
-    <div class="row items-center no-wrap bg-accent">
-      <q-input
-        ref="input"
-        class="col q-pa-sm"
-        v-model="gameID"
-        @keyup.enter.capture.prevent="submit"
-        :label="$t('PlayTak Game ID')"
-        :rules="[!gameID?.length || validateGameID]"
-        :autofocus="!$q.platform.is.mobile"
-        hide-bottom-space
-        clearable
-        filled
-        dense
-        :dark="$store.state.ui.theme.accentDark"
-      >
-        <template v-slot:append>
-          <q-icon
-            @click="clipboard"
-            name="clipboard"
-            class="q-field__focusable-action"
-            right
-          />
-        </template>
-      </q-input>
+    <div class="game-list-header">
+      <div class="row items-center no-wrap bg-accent">
+        <q-input
+          ref="input"
+          class="col q-pa-sm"
+          v-model="gameID"
+          @keyup.enter.capture.prevent="submit"
+          :label="$t('PlayTak Game ID')"
+          :rules="[!gameID?.length || validateGameID]"
+          :autofocus="!$q.platform.is.mobile"
+          hide-bottom-space
+          clearable
+          filled
+          dense
+          :dark="$store.state.ui.theme.accentDark"
+        >
+          <template v-slot:append>
+            <q-icon
+              @click="clipboard"
+              name="clipboard"
+              class="q-field__focusable-action"
+              right
+            />
+          </template>
+        </q-input>
 
-      <q-btn
-        class="playtak-id-open q-mr-xs"
-        @click="submit"
-        :label="$t('Open')"
-        :disable="!typedIDs.length"
-        :flat="!typedIDs.length"
-        color="primary"
-        no-caps
-      />
+        <q-btn
+          class="playtak-id-open q-mr-xs"
+          @click="submit"
+          :label="$t('Open')"
+          :disable="!typedIDs.length"
+          :flat="!typedIDs.length"
+          color="primary"
+          no-caps
+        />
 
-      <q-btn
-        icon="open_in_new"
-        class="q-mr-sm"
-        @click="openPlayTakGamesPage"
-        dense
-        flat
-      >
-        <hint>{{ $tc("PlayTak Game", 2) }}</hint>
-      </q-btn>
-    </div>
-
-    <q-card-section v-if="isRecent" class="q-pa-sm">
-      <div class="row items-center no-wrap q-col-gutter-sm">
-        <div class="col">
-          <q-input
-            v-model="pastPlayerFilter"
-            debounce="300"
-            :label="$t('Player Name')"
-            clearable
-            hide-bottom-space
-            filled
-            dense
-          >
-            <template v-slot:prepend>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </div>
-
-        <div class="col playtak-type-filter">
-          <q-select
-            v-model="pastGameTypeFilter"
-            :label="$t('Type')"
-            :options="pastGameTypeOptions"
-            behavior="menu"
-            transition-show="none"
-            transition-hide="none"
-            emit-value
-            map-options
-            clearable
-            hide-bottom-space
-            filled
-            dense
-          />
-        </div>
+        <q-btn
+          icon="open_in_new"
+          class="q-mr-sm"
+          @click="openPlayTakGamesPage"
+          dense
+          flat
+        >
+          <hint>{{ $tc("PlayTak Game", 2) }}</hint>
+        </q-btn>
       </div>
-    </q-card-section>
 
-    <q-separator v-if="isRecent" />
+      <q-card-section v-if="isRecent" class="q-pa-sm">
+        <div class="row items-center no-wrap q-col-gutter-sm">
+          <div class="col">
+            <q-input
+              v-model="pastPlayerFilter"
+              debounce="300"
+              :label="$t('Player Name')"
+              clearable
+              hide-bottom-space
+              filled
+              dense
+            >
+              <template v-slot:prepend>
+                <q-icon name="search" />
+              </template>
+            </q-input>
+          </div>
+
+          <div class="col playtak-type-filter">
+            <q-select
+              v-model="pastGameTypeFilter"
+              :label="$t('Type')"
+              :options="pastGameTypeOptions"
+              behavior="menu"
+              transition-show="none"
+              transition-hide="none"
+              emit-value
+              map-options
+              clearable
+              hide-bottom-space
+              filled
+              dense
+            />
+          </div>
+        </div>
+      </q-card-section>
+    </div>
 
     <PlayTakGameTable
       :games="games"

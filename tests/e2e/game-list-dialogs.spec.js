@@ -180,6 +180,42 @@ const loadedIDs = (page) =>
       .filter(Boolean)
   );
 
+for (const { name, route } of DIALOGS) {
+  test(`${name}: what stays above the list casts a shadow on it`, async ({
+    page,
+  }) => {
+    await open(page, route);
+    const dialog = dialogOf(page);
+    for (const filter of ["Ongoing", "Recent"]) {
+      await selectTab(page, filter);
+      for (const view of ["cards", "table"]) {
+        const found = await dialog.evaluate((el) => {
+          const bars = [
+            ...el.querySelectorAll(".online-header, .game-list-header"),
+          ].filter((bar) => getComputedStyle(bar).boxShadow !== "none");
+          const list = el.querySelector(".q-table__middle");
+          const [bar] = bars;
+          return {
+            bars: bars.length,
+            // On the list's edge, and above what's stuck to its top
+            gap: Math.round(
+              list.getBoundingClientRect().top -
+                bar?.getBoundingClientRect().bottom
+            ),
+            isAbove: Number(bar && getComputedStyle(bar).zIndex) > 2,
+          };
+        });
+        expect(found, `${filter} ${view}`).toEqual({
+          bars: 1,
+          gap: 0,
+          isAbove: true,
+        });
+        await dialog.locator(".game-list-view").click();
+      }
+    }
+  });
+}
+
 test("PlayTak cards show the details", async ({ page }) => {
   await open(page, DIALOGS[1].route);
   const card = dialogOf(page).locator("tbody tr", { hasText: "alice" });
