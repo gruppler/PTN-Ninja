@@ -133,24 +133,6 @@ test("an account that gains a password is known to have one", async ({
   expect(await getUser(page)).toMatchObject({ hasPassword: true });
 });
 
-test("the game lists last until someone else signs in", async ({ page }) => {
-  await signInRegistered(page);
-  const loaded = () =>
-    page.evaluate(() =>
-      Object.keys(window.app.$store.state.online.gamesPrivate)
-    );
-  await page.evaluate(() =>
-    window.app.$store.commit("online/SET_PLAYER_GAME", {
-      config: { id: "loaded", isPrivate: true },
-    })
-  );
-  await refreshUser(page);
-  expect(await loaded()).toEqual(["loaded"]);
-
-  await signInRegistered(page);
-  expect(await loaded()).toEqual([]);
-});
-
 // Offline, a token more than an hour old can't be renewed
 test("the user is known from a stored token that can't be renewed", async ({
   page,
@@ -403,6 +385,63 @@ test("connecting Discord lists its games, and disconnecting removes them", async
   await setTakbotPlies(id, ["a1"]);
   await page.waitForTimeout(1500);
   expect(await listed()).toEqual([]);
+});
+
+test("the game lists last until someone else signs in", async ({ page }) => {
+  const { uid } = await signInRegistered(page);
+  const me = discordAccount().id;
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  const id = await seedGameOf([me, "1"]);
+  const loaded = () =>
+    page.evaluate(() =>
+      Object.keys(window.app.$store.state.online.gamesMineDiscord)
+    );
+  await openList(page, "mine");
+  await expectRows(page, [id]);
+  await refreshUser(page);
+  expect(await loaded()).toEqual([id]);
+
+  await signInRegistered(page);
+  expect(await loaded()).toEqual([]);
+});
+
+test("reopening a Discord list drops games that left it while it was closed", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  const me = discordAccount().id;
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  const kept = await seedGameOf([me, "1"]);
+  const left = await seedGameOf([me, "1"]);
+  const listed = async () => (await rows(page)).map(({ id }) => id);
+  const close = async () => {
+    await page.evaluate(() => {
+      window.app.$router.push({ path: "/" });
+    });
+    await expect(page.locator(".game-table")).toBeHidden();
+  };
+
+  for (const filter of ["mine", "ongoing"]) {
+    await openList(page, filter);
+    await expect.poll(listed, { timeout: TIMEOUT }).toContain(left);
+    await close();
+  }
+
+  // Meanwhile one ends, and is no longer one of my games
+  await setTakbotPlies(left, [], {
+    hasEnded: true,
+    result: "1-0",
+    config: { discordIds: ["1", "2"] },
+  });
+
+  for (const filter of ["mine", "ongoing"]) {
+    await openList(page, filter);
+    await expect.poll(listed, { timeout: TIMEOUT }).toContain(kept);
+    await expect.poll(listed, { timeout: TIMEOUT }).not.toContain(left);
+    await close();
+  }
 });
 
 /* The trip to Discord and back. Discord and the callables are stood in for. */

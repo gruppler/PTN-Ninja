@@ -395,7 +395,7 @@ test("an author's avatar shows, or an identicon if it fails", async ({
   });
 });
 
-test("a native game without chat has no Chat tab", async ({ page }) => {
+test("a local game without chat has no Chat tab", async ({ page }) => {
   await openApp(page);
   await showPanel(page);
   await expect(page.locator("#right-drawer .q-tab")).not.toHaveCount(0);

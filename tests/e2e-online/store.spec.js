@@ -1,6 +1,13 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
-const { signInAsGuest, openApp, FIRESTORE, PROJECT } = require("./helpers");
+const {
+  signInAsGuest,
+  openApp,
+  seedTakbotGame,
+  takbotGameID,
+  FIRESTORE,
+  PROJECT,
+} = require("./helpers");
 
 const CREATE_PRIVATE = {
   config: { isPrivate: true, playerSeat: 1, playerName: "Guesty" },
@@ -40,8 +47,9 @@ test("online/INIT does not register another auth listener once initialized", asy
 
 test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
   await signInAsGuest(page);
-  const { id } = await createPrivateGame(page);
-  const path = `gamesPrivate/${id}`;
+  const id = takbotGameID();
+  await seedTakbotGame(id);
+  const path = `gamesPublic/${id}`;
 
   await page.evaluate(async (path) => {
     const converter = {
@@ -51,12 +59,12 @@ test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
     await window.app.$store.dispatch("online/LISTEN_DOC", {
       converter,
       path,
-      stateKey: "gamesPrivate",
+      stateKey: "gamesPublic",
       listenerPath: "x",
     });
   }, path);
   await page.waitForFunction(
-    (id) => window.app.$store.state.online.gamesPrivate[id],
+    (id) => window.app.$store.state.online.gamesPublic[id],
     id
   );
 
@@ -76,7 +84,7 @@ test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
   };
   const probe = () =>
     page.evaluate(
-      (id) => window.app.$store.state.online.gamesPrivate[id].probe,
+      (id) => window.app.$store.state.online.gamesPublic[id].probe,
       id
     );
 

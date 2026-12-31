@@ -1377,3 +1377,279 @@ test("a Discord game shows each player's avatar, or identicon", async ({
 });
 
 //#endregion
+
+// A move the player holds back, or plays past
+
+const NOTHING_ASKED = 1500;
+
+/** The board's plies are dimmed until they're sent */
+const unsent = (page, ply) =>
+  page.locator(`.ptn.ply.unsent[data-ply-text="${ply}"]`);
+
+const sendMode = (page) =>
+  page.evaluate(() => window.app.$store.state.ui.onlineSendMode);
+
+const sendAutomatically = (page) =>
+  page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["onlineSendMode", "auto"])
+  );
+
+/** Nothing has been asked of takBot, however long it's left */
+const expectNothingAsked = async (page, id) => {
+  await page.waitForTimeout(NOTHING_ASKED);
+  expect(await requestsFor(id)).toEqual([]);
+};
+
+const insertPly = (page, ply) =>
+  page.evaluate(
+    (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+    ply
+  );
+
+test("a game open in two tabs stays in step when a move arrives", async ({
+  page,
+  context,
+}) => {
+  const { id } = await openAsPlayer(page);
+  const tab2 = await context.newPage();
+  await tab2.goto(`/g/${id}`);
+  await expectLocalPlies(tab2, PLIES);
+
+  takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  });
+  await clickSquare(page, "d4");
+  for (const tab of [page, tab2]) {
+    await expectLocalPlies(tab, [...PLIES, "d4"]);
+    await expect
+      .poll(() => sendState(tab), { timeout: TIMEOUT })
+      .toEqual({ synced: 4, isSending: false, unsent: false });
+  }
+});
+
+test("a move held across a reload isn't sent by Auto-send", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  // Switching Auto-send on leaves it waiting for Send
+  await sendAutomatically(page);
+  await expectNothingAsked(page, id);
+  await expect(submitButton(page)).toHaveClass(/can-send/);
+
+  // So does a reload
+  await page.reload();
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await expect(submitButton(page)).toHaveClass(/can-send/, {
+    timeout: TIMEOUT,
+  });
+  expect(await sendMode(page)).toBe("auto");
+  await expectNothingAsked(page, id);
+
+  await submitButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload).toEqual({
+    ply: "d4",
+    plyIndex: 3,
+  });
+});
+
+test("a failed status doesn't carry over to a different move", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await setTimeoutTo(page, 3000);
+  await clickSquare(page, "d4");
+  await submitButton(page).click();
+  await expect(failedMark(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await control(page, "undo").click();
+  await expectLocalPlies(page, PLIES);
+  await clickSquare(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "b2"]);
+  await expect(page.locator(".send-failed")).toHaveCount(0);
+  await expect(submitButton(page)).toHaveClass(/can-send/);
+  await expectNothingAsked(page, id);
+});
+
+test("cycling the stone type of a held move in Auto-send doesn't send it", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await sendAutomatically(page);
+
+  for (const ply of ["Sd4", "Cd4"]) {
+    await clickSquare(page, "d4");
+    await expectLocalPlies(page, [...PLIES, ply]);
+  }
+  await expectNothingAsked(page, id);
+  await expect(submitButton(page)).toHaveClass(/can-send/);
+
+  await submitButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload).toEqual({
+    ply: "Cd4",
+    plyIndex: 3,
+  });
+});
+
+test("plies inserted outside the board are gated and auto-sent", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  const requests = takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  });
+  await insertPly(page, "d4");
+  await expect
+    .poll(() => sendState(page), { timeout: TIMEOUT })
+    .toEqual({ synced: 4, isSending: false, unsent: false });
+  expect(requests).toHaveLength(1);
+  expect(requests[0].payload).toEqual({ ply: "d4", plyIndex: 3 });
+
+  // It's the opponent's turn
+  await insertPly(page, "b2");
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/INSERT_PLIES", { plies: ["b2", "b4"] })
+  );
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"], { tps: AFTER_B2 });
+  await expectLocalPlies(page, [...PLIES, "d4", "b2"]);
+  // Away from the end of the server's main line
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await insertPly(page, "c2");
+  await page.waitForTimeout(500);
+  await expectLocalPlies(page, [...PLIES, "d4", "b2"]);
+  expect(requests).toHaveLength(1);
+});
+
+// After AFTER_D4, White's b4
+const AFTER_B4 = "x4,1/x,1,x,2,x/x2,1,x2/x5/2,x4 2 3";
+
+test("with a scratchboard, plies past the next move stay unsent", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page, { scratchboard: true });
+  const requests = takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  });
+  await clickSquare(page, "d4");
+  await expect
+    .poll(() => sendState(page), { timeout: TIMEOUT })
+    .toEqual({ synced: 4, isSending: false, unsent: false });
+
+  // The opponent's reply and my answer to it, explored
+  await clickSquare(page, "b4");
+  await clickSquare(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "d4", "b4", "b2"]);
+  await expect(unsent(page, "b4").first()).toBeVisible();
+  await expect(unsent(page, "b2").first()).toBeVisible();
+  await page.waitForTimeout(NOTHING_ASKED);
+  expect(requests).toHaveLength(1);
+
+  // The opponent plays the guessed reply, so my answer is my next move. I
+  // didn't just make it, so Auto-send holds it for Send
+  stopTakbot();
+  await setTakbotPlies(id, [...PLIES, "d4", "b4"], { tps: AFTER_B4 });
+  await expectLocalPlies(page, [...PLIES, "d4", "b4", "b2"]);
+  await expect(submitButton(page)).toHaveClass(/can-send/, {
+    timeout: TIMEOUT,
+  });
+  await expectNothingAsked(page, id);
+  expect(await sendMode(page)).toBe("auto");
+
+  await submitButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload).toEqual({
+    ply: "b2",
+    plyIndex: 5,
+  });
+});
+
+test("Send switches Auto-send when no move is waiting, as a right-click always does", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  const button = submitButton(page);
+  expect(await sendMode(page)).toBe("auto");
+
+  await button.click();
+  expect(await sendMode(page)).toBe("submit");
+  await expect(button).not.toHaveClass(/auto-send-mode/);
+  await expect(
+    page.locator(".q-notification", { hasText: "Auto-send: Off" })
+  ).toBeVisible();
+
+  await button.click({ button: "right" });
+  expect(await sendMode(page)).toBe("auto");
+  await expect(button).toHaveClass(/auto-send-mode/);
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+
+  // With a move waiting, a right-click still switches, and sends nothing
+  await button.click();
+  await clickSquare(page, "d4");
+  await expect(button).toHaveClass(/can-send/);
+  await button.click({ button: "right" });
+  expect(await sendMode(page)).toBe("auto");
+  await expect(unsent(page, "d4")).not.toHaveCount(0);
+  await expectNothingAsked(page, id);
+});
+
+test("an undo in Discord removes my unsent move on top of it", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  // The opponent's c3 is taken back
+  await setTakbotPlies(id, PLIES.slice(0, 2), {
+    tps: "x4,1/x5/x5/x5/2,x4 1 2",
+  });
+  await expectLocalPlies(page, PLIES.slice(0, 2));
+  await expect
+    .poll(() => sendState(page))
+    .toEqual({ synced: 2, isSending: false, unsent: false });
+  await expect(notification(page)).toHaveCount(0);
+  await expectNothingAsked(page, id);
+});
+
+test("trimming my branches keeps my held move, which still sends", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page, { scratchboard: true });
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+
+  // A line of my own in place of the last two moves
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false, times: 2 })
+  );
+  await insertPly(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "d4", "~b2"]);
+
+  await page.evaluate(() => window.app.$store.dispatch("game/TRIM_BRANCHES"));
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  expect(
+    await page.evaluate(() => window.app.$store.getters["online/heldPly"]?.text)
+  ).toBe("d4");
+
+  await submitButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload).toEqual({
+    ply: "d4",
+    plyIndex: 3,
+  });
+});

@@ -164,6 +164,14 @@ for (const [who, enter] of [
         window.app.$store.getters["ui/url"](window.app.$game)
       )
     ).toMatch(new RegExp(`/g/${id}$`));
+    expect(
+      await page.evaluate(() =>
+        window.app.$store.dispatch("ui/GET_SHORT_URL", {
+          game: window.app.$game,
+          options: { state: true },
+        })
+      )
+    ).toMatch(new RegExp(`/g/${id}$`));
 
     // A move made in Discord arrives without a reload
     await setTakbotPlies(id, [...PLIES, "d4"]);
@@ -178,30 +186,8 @@ for (const [who, enter] of [
     });
     await enter(page);
 
-    expect(
-      await page.evaluate(
-        (id) =>
-          window.app.$store.dispatch("online/OPEN_GAME", {
-            id,
-            isPrivate: false,
-          }),
-        id
-      )
-    ).toEqual({ joinable: false });
-
-    // Its link doesn't offer a seat either
     await openLink(page, id);
     await expectPanelPlies(page, PLIES);
-    await page.waitForTimeout(1500);
-    const dialog = page.locator(".q-dialog", { hasText: "Join Game" });
-    await expect(dialog).toBeHidden();
-    // Nor does the icon beside the game's name
-    await page
-      .locator(".game-selector .q-field__prepend .q-btn")
-      .last()
-      .click();
-    await page.waitForTimeout(500);
-    await expect(dialog).toBeHidden();
 
     // No Send, Resign, draw or takeback, and nobody is waited for
     await expect(page.locator(".gameplay-controls")).toHaveCount(0);
@@ -217,9 +203,7 @@ for (const [who, enter] of [
           mySeat: getters["online/mySeat"],
           isPlayer: getters["online/isPlayer"],
           isMyTurn: getters["online/isMyTurn"],
-          canRequest: getters["online/canRequest"],
           canAct: getters["online/canAct"],
-          openPlayer: getters["game/openPlayer"],
         };
       })
     ).toEqual({
@@ -227,9 +211,7 @@ for (const [who, enter] of [
       mySeat: 0,
       isPlayer: false,
       isMyTurn: false,
-      canRequest: false,
       canAct: false,
-      openPlayer: 0,
     });
   });
 }
@@ -532,35 +514,19 @@ test("pasting moves into a locked game changes nothing for its player", async ({
   }
 });
 
-test("a player has no native request to make, and none is called", async ({
+test("a player offers a draw through takBot, and can't take back the opponent's move", async ({
   page,
 }) => {
-  const calls = [];
-  page.on("request", (request) => {
-    if (/makeRequest/.test(request.url())) {
-      calls.push(request.url());
-    }
-  });
   await openAsPlayer(page);
   await expectSeat(page, 2);
   // A draw is offered through takBot; the last move isn't theirs to undo
   await expect(controls(page).locator(".draw-button")).toBeEnabled();
   await expect(controls(page).locator(".undo-button")).toBeDisabled();
   expect(
-    await page.evaluate(async () => {
-      const { dispatch, getters } = window.app.$store;
-      let refused = false;
-      await dispatch("online/MAKE_REQUEST", "draw").catch(
-        () => (refused = true)
-      );
-      return {
-        refused,
-        canRequest: getters["online/canRequest"],
-        canRequestTakeback: getters["online/canRequestTakeback"],
-      };
-    })
-  ).toEqual({ refused: true, canRequest: false, canRequestTakeback: false });
-  expect(calls).toEqual([]);
+    await page.evaluate(
+      () => window.app.$store.getters["online/canRequestTakeback"]
+    )
+  ).toBe(false);
 });
 
 test("an account playing itself holds whichever side is to move", async ({
@@ -1314,4 +1280,224 @@ test("a missing takBot game is unavailable", async ({ page }) => {
   await expect(page.getByText("That game is unavailable.")).toBeVisible({
     timeout: TIMEOUT,
   });
+});
+
+/* Following a game as it changes */
+
+const branchTexts = (page) =>
+  page.evaluate(() => {
+    const texts = (isBranch) =>
+      window.app.$game.plies
+        .filter((ply) => ply && Boolean(ply.branch) === isBranch)
+        .map((ply) => ply.text);
+    return {
+      plies: texts(false),
+      branches: texts(true),
+      synced: window.app.$store.state.game.config.syncedMainline,
+    };
+  });
+
+const expectLine = (page, plies, branches, synced) =>
+  expect
+    .poll(() => branchTexts(page), { timeout: TIMEOUT })
+    .toEqual({ plies, branches, synced });
+
+/** Seed a game and open it as a guest watching it */
+async function watch(page, game = {}) {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES, ...game });
+  await signInAsGuest(page);
+  await openLink(page, id);
+  await expectPanelPlies(page, game.plies || PLIES);
+  return id;
+}
+
+test("a spectator's line stays on the main line while the game matches it, and branches off when it doesn't", async ({
+  page,
+}) => {
+  const id = await watch(page);
+  await playAhead(page, ["d4", "b2"]);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+
+  await setTakbotPlies(id, [...PLIES, "d4"]);
+  await expectLine(page, [...PLIES, "d4", "b2"], [], 4);
+
+  await setTakbotPlies(id, [...PLIES, "d4", "d2"]);
+  await expectLine(page, [...PLIES, "d4", "d2"], ["b2"], 5);
+});
+
+/** The page's local undo history: its length and position */
+const undoHistory = (page) =>
+  page.evaluate(() => ({
+    length: window.app.$game.history.length,
+    index: window.app.$game.historyIndex,
+  }));
+
+test("a game's end doesn't enter the undo history", async ({ page }) => {
+  const id = await watch(page);
+  const history = await undoHistory(page);
+
+  await setTakbotPlies(id, PLIES, { hasEnded: true, result: "0-1" });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => [
+          window.app.$store.state.game.ptn.tags.result?.text,
+          window.app.$store.state.game.config.hasEnded,
+        ]),
+      { timeout: TIMEOUT }
+    )
+    .toEqual(["0-1", true]);
+  expect(await undoHistory(page)).toEqual(history);
+});
+
+test("a takBot game from a custom TPS opens at that position", async ({
+  page,
+}) => {
+  // Black's flat on a1 and White's on e1, with White to play move 2
+  const start = "x5/x5/x5/x5/2,x3,1 1 2";
+  const tps = "x5/x5/x2,1,x2/x5/2,x3,1 2 2";
+  await watch(page, { plies: ["c3"], tags: { tps: start }, tps });
+  expect(
+    await page.evaluate(() => {
+      const { $game, $store } = window.app;
+      $store.dispatch("game/LAST");
+      return {
+        start: $game.tag("tps"),
+        position: $store.state.game.position.tps,
+      };
+    })
+  ).toEqual({ start, position: tps });
+});
+
+test("a ply that fails to apply is reported and the game re-synced", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const id = await watch(page);
+
+  // Make the local game fail to apply the next ply, once
+  await page.evaluate(() => {
+    const local = window.app.$game;
+    const insertPly = local.insertPly;
+    local.insertPly = function () {
+      local.insertPly = insertPly;
+      throw new Error("Injected append failure");
+    };
+  });
+  await setTakbotPlies(id, [...PLIES, "d4"]);
+  await expect(
+    page.locator(".q-notification", { hasText: "Injected append failure" })
+  ).toBeVisible({ timeout: TIMEOUT });
+  await expectLine(page, [...PLIES, "d4"], [], 4);
+
+  // And it keeps following
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"]);
+  await expectLine(page, [...PLIES, "d4", "b2"], [], 5);
+  expect(errors).toEqual([]);
+});
+
+test("an older snapshot doesn't overwrite newer game data", async ({
+  page,
+}) => {
+  await watch(page);
+  // Replay the game doc and root branch as they were a move earlier
+  const after = await page.evaluate(async () => {
+    const store = window.app.$store;
+    const current = store.state.online.currentGame;
+    const old = new Date(current.game.updatedAt.getTime() - 60000);
+    await store.dispatch("online/APPLY_REMOTE", {
+      id: current.id,
+      isPrivate: current.isPrivate,
+      game: {
+        ...current.game,
+        state: { ...current.game.state, plyIndex: 2 },
+        updatedAt: old,
+      },
+      root: {
+        ...current.root,
+        plies: current.root.plies.slice(0, 2),
+        updatedAt: old,
+      },
+    });
+    const now = store.state.online.currentGame;
+    return {
+      plyIndex: now.game.state.plyIndex,
+      plies: now.root.plies.length,
+    };
+  });
+  expect(after).toEqual({ plyIndex: 3, plies: 3 });
+  await expectLine(page, PLIES, [], 3);
+});
+
+test("the forced settings of a takBot game lift when it ends", async ({
+  page,
+}) => {
+  const forced = ["flatCounts", "stackCounts", "showRoads", "scratchboard"];
+  const id = await watch(page, {
+    config: Object.fromEntries(forced.map((key) => [key, false])),
+  });
+  const lifted = () =>
+    page.evaluate(
+      (forced) => ({
+        off: window.app.$store.getters["game/disabledOptions"]
+          .filter((option) => forced.includes(option))
+          .sort(),
+        hidesAnalysis: window.app.$store.getters["game/hidesAnalysis"],
+      }),
+      forced
+    );
+  await expect
+    .poll(lifted)
+    .toEqual({ off: [...forced].sort(), hidesAnalysis: true });
+
+  await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
+  await expect
+    .poll(lifted, { timeout: TIMEOUT })
+    .toEqual({ off: [], hidesAnalysis: false });
+});
+
+test("of two games opened in quick succession, the later one is shown", async ({
+  page,
+}) => {
+  const first = await watch(page);
+  const [slow, later] = [takbotGameID(), takbotGameID()];
+  for (const id of [slow, later]) {
+    await seedTakbotGame(id, { plies: PLIES });
+  }
+  await page.evaluate(
+    async ({ slow, later }) => {
+      // The earlier open finishes loading last
+      const doc = window.db.doc.bind(window.db);
+      window.db.doc = (path) => {
+        const ref = doc(path);
+        if (path === `gamesPublic/${slow}`) {
+          const withConverter = ref.withConverter.bind(ref);
+          ref.withConverter = (converter) => {
+            const converted = withConverter(converter);
+            const get = converted.get.bind(converted);
+            converted.get = async () => {
+              await new Promise((resolve) => setTimeout(resolve, 2500));
+              return get();
+            };
+            return converted;
+          };
+        }
+        return ref;
+      };
+      const { dispatch } = window.app.$store;
+      await Promise.all(
+        [slow, later].map((id) => dispatch("online/OPEN_GAME", { id }))
+      );
+    },
+    { slow, later }
+  );
+  const shown = await page.evaluate(() => ({
+    current: window.app.$store.state.game.config.id,
+    listed: window.app.$store.state.game.list.map((game) => game.config.id),
+  }));
+  expect(shown.current).toBe(later);
+  expect(shown.listed).toContain(first);
+  expect(shown.listed).not.toContain(slow);
 });
