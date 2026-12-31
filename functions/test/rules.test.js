@@ -10,16 +10,10 @@ const anon = { firebase: { sign_in_provider: "anonymous" } };
 const as = (uid) => env.authenticatedContext(uid, anon).firestore();
 const noAuth = () => env.unauthenticatedContext().firestore();
 
-function game({
-  isOpen = false,
-  players = ["alice", "bob"],
-  reservedFor,
-} = {}) {
-  const config = { isPrivate: false, isOpen, players };
-  if (reservedFor !== undefined) config.reservedFor = reservedFor;
+function game({ isOpen = false, players = ["alice", "bob"] } = {}) {
   return {
     name: "g",
-    config,
+    config: { isPrivate: false, isOpen, players },
     state: { tps: "", plyIndex: 0, hasEnded: false, result: null },
     tags: {},
     createdBy: "alice",
@@ -62,126 +56,60 @@ test("gamesPublic: no client create or update", async () => {
   await assertFails(as("alice").doc("gamesPublic/g1").update({ name: "x" }));
 });
 
-test("gamesPublic: only the creator can delete, and only while open", async () => {
-  await seedGame(
-    "gamesPublic",
-    "open",
-    game({ isOpen: true, players: ["alice", null] })
-  );
-  await seedGame("gamesPublic", "full", game());
-  await assertFails(as("bob").doc("gamesPublic/open").delete());
-  await assertFails(as("alice").doc("gamesPublic/full").delete());
-  await assertSucceeds(as("alice").doc("gamesPublic/open").delete());
-});
-
-test("gamesPrivate: players can get", async () => {
-  await seedGame("gamesPrivate", "g1", game());
-  await assertSucceeds(as("alice").doc("gamesPrivate/g1").get());
-  await assertSucceeds(as("bob").doc("gamesPrivate/g1").get());
-});
-
-test("gamesPrivate: a stranger cannot get a full game", async () => {
-  await seedGame("gamesPrivate", "g1", game());
-  await assertFails(as("zed").doc("gamesPrivate/g1").get());
-  await assertFails(noAuth().doc("gamesPrivate/g1").get());
-});
-
-test("gamesPrivate: a stranger can get an open, unreserved game (reservedFor absent or null)", async () => {
+test("gamesPublic: nobody can write, its creator included", async () => {
   const open = game({ isOpen: true, players: ["alice", null] });
-  await seedGame("gamesPrivate", "absent", open);
-  await seedGame("gamesPrivate", "nul", {
-    ...open,
-    config: { ...open.config, reservedFor: null },
-  });
-  await assertSucceeds(as("zed").doc("gamesPrivate/absent").get());
-  await assertSucceeds(as("zed").doc("gamesPrivate/nul").get());
-});
-
-test("gamesPrivate: a reserved game is readable only by its reserved user (and players)", async () => {
-  await seedGame(
-    "gamesPrivate",
-    "r",
-    game({ isOpen: true, players: ["alice", null], reservedFor: "bob" })
-  );
-  await assertSucceeds(as("bob").doc("gamesPrivate/r").get());
-  await assertSucceeds(as("alice").doc("gamesPrivate/r").get());
-  await assertFails(as("zed").doc("gamesPrivate/r").get());
-});
-
-test("gamesPrivate: list only with players array-contains own uid", async () => {
-  await seedGame("gamesPrivate", "g1", game());
-  const col = (uid) => as(uid).collection("gamesPrivate");
-  await assertSucceeds(
-    col("alice").where("config.players", "array-contains", "alice").get()
-  );
-  await assertFails(
-    col("alice").where("config.players", "array-contains", "bob").get()
-  );
-  await assertFails(col("alice").get());
-});
-
-test("gamesPrivate: list the games reserved for own uid", async () => {
-  await seedGame(
-    "gamesPrivate",
-    "r",
-    game({ isOpen: true, players: ["alice", null], reservedFor: "bob" })
-  );
-  const col = (uid) => as(uid).collection("gamesPrivate");
-  const invited = await assertSucceeds(
-    col("bob").where("config.reservedFor", "==", "bob").get()
-  );
-  if (invited.size !== 1) {
-    throw new Error(`Expected 1 invitation, got ${invited.size}`);
+  await seedGame("gamesPublic", "open", open);
+  await seedGame("gamesPublic", "full", game());
+  for (const db of [as("alice"), registeredAs("alice", "Alice"), noAuth()]) {
+    await assertFails(db.doc("gamesPublic/new").set(open));
+    for (const id of ["open", "full"]) {
+      await assertFails(db.doc(`gamesPublic/${id}`).update({ name: "x" }));
+      await assertFails(db.doc(`gamesPublic/${id}`).delete());
+    }
   }
-  await assertFails(col("zed").where("config.reservedFor", "==", "bob").get());
 });
 
-test("gamesPrivate: no client writes; creator deletes only while open", async () => {
-  await seedGame(
-    "gamesPrivate",
-    "open",
-    game({ isOpen: true, players: ["alice", null] })
-  );
-  await seedGame("gamesPrivate", "full", game());
-  await assertFails(as("alice").doc("gamesPrivate/new").set(game()));
-  await assertFails(as("alice").doc("gamesPrivate/full").update({ name: "x" }));
-  await assertFails(as("alice").doc("gamesPrivate/full").delete());
-  await assertFails(as("bob").doc("gamesPrivate/open").delete());
-  await assertSucceeds(as("alice").doc("gamesPrivate/open").delete());
+test("gamesPrivate: nothing can be read or written", async () => {
+  const open = game({ isOpen: true, players: ["alice", null] });
+  await seedGame("gamesPrivate", "g1", open);
+  for (const db of [as("alice"), registeredAs("alice", "Alice")]) {
+    const games = db.collection("gamesPrivate");
+    await assertFails(games.doc("g1").get());
+    await assertFails(games.doc("g1").collection("branches").doc("root").get());
+    await assertFails(games.get());
+    await assertFails(
+      games.where("config.players", "array-contains", "alice").get()
+    );
+    await assertFails(games.doc("new").set(open));
+    await assertFails(games.doc("g1").update({ name: "x" }));
+    await assertFails(games.doc("g1").delete());
+  }
 });
 
 test("games: a player cannot write a draw offer or takeback request", async () => {
   const request = { type: "draw", player: 1, plyIndex: 0, createdAt: null };
-  for (const table of ["gamesPublic", "gamesPrivate"]) {
-    await seedGame(table, "g1", game());
-    const doc = as("alice").doc(`${table}/g1`);
-    await assertFails(doc.update({ "state.request": request }));
-    await assertFails(doc.set({ state: { request } }, { merge: true }));
-    // Nor answer the opponent's
-    await seed((db) =>
-      db
-        .doc(`${table}/g1`)
-        .update({ "state.request": { ...request, player: 2 } })
-    );
-    await assertFails(doc.update({ "state.request": null }));
-    await assertFails(
-      doc.update({ "state.hasEnded": true, "state.result": "1/2-1/2" })
-    );
-  }
+  await seedGame("gamesPublic", "g1", game());
+  const doc = as("alice").doc("gamesPublic/g1");
+  await assertFails(doc.update({ "state.request": request }));
+  await assertFails(doc.set({ state: { request } }, { merge: true }));
+  // Nor answer the opponent's
+  await seed((db) =>
+    db
+      .doc("gamesPublic/g1")
+      .update({ "state.request": { ...request, player: 2 } })
+  );
+  await assertFails(doc.update({ "state.request": null }));
+  await assertFails(
+    doc.update({ "state.hasEnded": true, "state.result": "1/2-1/2" })
+  );
 });
 
 test("branches/root: readable whenever the game is; no client writes", async () => {
   await seedGame("gamesPublic", "pub", game());
-  await seedGame("gamesPrivate", "priv", game());
   await assertSucceeds(as("zed").doc("gamesPublic/pub/branches/root").get());
-  await assertSucceeds(as("bob").doc("gamesPrivate/priv/branches/root").get());
-  await assertFails(as("zed").doc("gamesPrivate/priv/branches/root").get());
   await assertFails(noAuth().doc("gamesPublic/pub/branches/root").get());
   await assertFails(
     as("alice").doc("gamesPublic/pub/branches/root").update({ ptn: "x" })
-  );
-  await assertFails(
-    as("alice").doc("gamesPrivate/priv/branches/root").update({ ptn: "x" })
   );
   await assertFails(as("alice").doc("gamesPublic/pub/branches/root").delete());
   await assertFails(
@@ -189,20 +117,9 @@ test("branches/root: readable whenever the game is; no client writes", async () 
   );
 });
 
-test("branches/root of an open unreserved private game is readable by a stranger", async () => {
-  await seedGame(
-    "gamesPrivate",
-    "o",
-    game({ isOpen: true, players: ["alice", null] })
-  );
-  await assertSucceeds(as("zed").doc("gamesPrivate/o/branches/root").get());
-});
-
 test("other branches: deny all", async () => {
   await seedGame("gamesPublic", "pub", game());
-  await seedGame("gamesPrivate", "priv", game());
   await assertFails(as("alice").doc("gamesPublic/pub/branches/alice").get());
-  await assertFails(as("alice").doc("gamesPrivate/priv/branches/alice").get());
   await assertFails(
     as("alice").doc("gamesPublic/pub/branches/alice").set({ uid: "alice" })
   );
@@ -212,7 +129,6 @@ test("chat, analyses, puzzles: deny all", async () => {
   await seed(async (db) => {
     await db.doc("gamesPublic/g/playerChat/m").set({ uid: "alice" });
     await db.doc("gamesPublic/g/spectatorChat/m").set({ uid: "alice" });
-    await db.doc("gamesPrivate/g/playerChat/m").set({ uid: "alice" });
     await db.doc("analyses/a").set({ uid: "alice" });
     await db.doc("puzzles/p").set({ uid: "alice" });
   });
@@ -220,7 +136,6 @@ test("chat, analyses, puzzles: deny all", async () => {
   for (const path of [
     "gamesPublic/g/playerChat/m",
     "gamesPublic/g/spectatorChat/m",
-    "gamesPrivate/g/playerChat/m",
     "analyses/a",
     "puzzles/p",
   ]) {

@@ -1045,8 +1045,6 @@ export const LISTEN_GAME = async function ({ dispatch, state }, { id }) {
     return;
   }
   const path = gamePath(id);
-  // The state key, whatever the collection's prefix
-  const stateKey = "gamesPublic";
   // Drop both listeners (e.g. permission denied) so a later LISTEN_GAME can
   // start over
   const error = (reason) => {
@@ -1057,7 +1055,8 @@ export const LISTEN_GAME = async function ({ dispatch, state }, { id }) {
     dispatch("LISTEN_DOC", {
       converter: gameConverter,
       path,
-      stateKey,
+      // The state key, whatever the collection's prefix
+      stateKey: "gamesPublic",
       listenerPath: gameKey,
       unlisten: true,
       next: (game) => game && dispatch("APPLY_REMOTE", { id, game }),
@@ -1068,7 +1067,7 @@ export const LISTEN_GAME = async function ({ dispatch, state }, { id }) {
     dispatch("LISTEN_DOC", {
       converter: branchConverter,
       path: `${path}/branches/root`,
-      stateKey: `${stateKey}_branches`,
+      stateKey: "gamesPublic_branches",
       listenerPath: rootKey,
       unlisten: true,
       next: (root) => root && dispatch("APPLY_REMOTE", { id, root }),

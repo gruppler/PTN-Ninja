@@ -9,7 +9,6 @@
 
 const functions = require("firebase-functions");
 const { DiscordError, isAllowedRedirect } = require("./discord");
-const { isRegistered } = require("./games");
 
 // takBot's bots each keep their own profiles; accounts are shared by all
 const PROFILE_COLLECTIONS = ["profiles", "staging_profiles"];
@@ -44,6 +43,15 @@ const nameKey = (name) => name.trim().toLowerCase();
 const linksOf = (db, uid) =>
   db.collection("discordLinks").where("uid", "==", uid);
 const namesOf = (db, uid) => db.collection("names").where("uid", "==", uid);
+
+// Signed in, and not as a guest
+const isRegistered = (context) =>
+  !!(
+    context &&
+    context.auth &&
+    context.auth.token &&
+    (context.auth.token.firebase || {}).sign_in_provider !== "anonymous"
+  );
 
 // The account with this uid, or null
 const getAccount = async (auth, uid) => {
@@ -94,20 +102,6 @@ const syncClaims = async ({ auth, db }, uid) => {
 const hasPassword = (account) =>
   account.providerData.some(({ providerId }) => providerId === "password");
 
-const GAME_COLLECTIONS = ["gamesPublic", "gamesPrivate"];
-// What an account is seated at, and what it is invited to
-const gamesOf = (db, uid) =>
-  GAME_COLLECTIONS.map((collection) =>
-    db
-      .collection(collection)
-      .where("config.players", "array-contains", uid)
-      .select("state.hasEnded")
-  );
-const invitationsOf = (db, uid) =>
-  GAME_COLLECTIONS.map((collection) =>
-    db.collection(collection).where("config.reservedFor", "==", uid).limit(1)
-  );
-
 // Accounts whose Discord link was taken and that are yet to be told, by uid
 const movesOf = (db, discordId) =>
   db.collection("discordMoves").where("discordId", "==", discordId);
@@ -120,8 +114,7 @@ const movesOf = (db, discordId) =>
 // Discord is the only way into such an account, and the caller has just shown
 // they are that Discord person, so it is theirs. It is the account they made by
 // signing in with Discord before logging in. Nobody can reach it afterwards, so
-// it is left alone while it has a game to finish or an invitation; its name is
-// let go unless it has played. One with a password is kept apart.
+// its name is let go. One with a password is kept apart.
 const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
   db.runTransaction(async (transaction) => {
     const linkRef = db.collection("discordLinks").doc(person.id);
@@ -161,27 +154,8 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
       connected: true,
     };
     if (isMove) {
-      const queries = [
-        ...gamesOf(db, owner.uid),
-        ...invitationsOf(db, owner.uid),
-      ];
-      const [ownerNames, ...found] = await Promise.all([
-        transaction.get(namesOf(db, owner.uid)),
-        ...queries.map((query) => transaction.get(query)),
-      ]);
-      const games = found
-        .slice(0, GAME_COLLECTIONS.length)
-        .flatMap(({ docs }) => docs);
-      const invitations = found.slice(GAME_COLLECTIONS.length);
-      if (
-        games.some((game) => !game.get("state.hasEnded")) ||
-        invitations.some(({ empty }) => !empty)
-      ) {
-        fail("failed-precondition", "Discord account has games");
-      }
-      if (!games.length) {
-        ownerNames.docs.forEach(({ ref }) => transaction.delete(ref));
-      }
+      const ownerNames = await transaction.get(namesOf(db, owner.uid));
+      ownerNames.docs.forEach(({ ref }) => transaction.delete(ref));
       transaction.set(linkRef, {
         uid: callerUid,
         username,
@@ -375,6 +349,7 @@ const claimNameHandler = async (data, context, { auth, db }) => {
 module.exports = {
   PROFILE_COLLECTIONS,
   isValidName,
+  isRegistered,
   discordAuthHandler,
   discordDisconnectHandler,
   claimNameHandler,

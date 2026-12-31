@@ -7,6 +7,7 @@ const { deleteUserData } = require("../lib/handlers");
 const {
   PROFILE_COLLECTIONS,
   isValidName,
+  isRegistered,
   discordAuthHandler,
   discordDisconnectHandler,
   claimNameHandler,
@@ -178,6 +179,12 @@ test.beforeEach(async () => {
   await auth.deleteUsers(users.map(({ uid }) => uid));
 });
 
+test("isRegistered: a caller with a token that isn't anonymous", () => {
+  assert.equal(isRegistered(registered("a")), true);
+  assert.equal(isRegistered(guest("g1")), false);
+  assert.equal(isRegistered({ auth: null }), false);
+});
+
 test("isValidName", () => {
   for (const name of ["Ann", " Ann ", "a.b", "__a", "Ünï"]) {
     assert.equal(isValidName(name), true, name);
@@ -331,51 +338,35 @@ test("a registered account takes its Discord id from the account Discord made", 
   assert.equal(name, "Al");
 });
 
-test("an account whose Discord id is taken keeps its name if it has played", async () => {
-  await makeRegistered("a", "Al");
-  for (const [collection, uid] of [
-    ["gamesPublic", "b"],
-    ["gamesPrivate", "c"],
-  ]) {
-    await makeGuest(uid);
-    await link(uid, ann, `name_${uid}`);
-    await db.doc(`${collection}/game`).set({
-      config: { players: [uid, "x"] },
-      state: { hasEnded: true },
-    });
-    await signIn(ann, registered("a"));
-    const state = await world();
-    assert.equal(state.discordLinks["111"].uid, "a", collection);
-    assert.deepEqual(state.discordMoves, {}, collection);
-    assert.deepEqual(state.names[`name_${uid}`], { uid }, collection);
-    assert.deepEqual(
-      state.users[uid],
-      { name: `name_${uid}`, claims: {} },
-      collection
-    );
-    await db.doc("discordLinks/111").delete();
-  }
-});
-
-test("a Discord id stays with an account that has a game to finish or an invitation", async () => {
+test("an account that played native games connects Discord like any other", async () => {
   await makeRegistered("a", "Al");
   await makeGuest("b");
   await link("b", ann, "ann_d");
-  const attempt = () => signIn(ann, registered("a"));
-  const error = ["failed-precondition", "Discord account has games"];
+  // What PTN Ninja's own online games left behind, which no longer counts
   for (const collection of ["gamesPublic", "gamesPrivate"]) {
-    const game = db.doc(`${collection}/game`);
-    await game.set({
+    const games = db.collection(collection);
+    await games.doc("finished").set({
+      config: { players: ["b", "x"] },
+      state: { hasEnded: true },
+    });
+    await games.doc("unfinished").set({
       config: { players: ["x", "b"] },
       state: { hasEnded: false },
     });
-    await refuses(attempt, ...error);
-    await game.set({ config: { players: ["x", null], reservedFor: "b" } });
-    await refuses(attempt, ...error);
-    await game.delete();
+    await games
+      .doc("invitation")
+      .set({ config: { players: ["x", null], reservedFor: "b" } });
   }
-  await attempt();
-  assert.equal((await docs("discordLinks"))["111"].uid, "a");
+  assert.deepEqual(await signIn(ann, registered("a")), {
+    result: "connected",
+    discordId: "111",
+    discordName: "ann_d",
+  });
+  const state = await world();
+  assert.equal(state.discordLinks["111"].uid, "a");
+  assert.deepEqual(state.discordMoves, {});
+  assert.deepEqual(state.names, {});
+  assert.deepEqual(state.users.b, { name: undefined, claims: {} });
 });
 
 test("only an account with a password takes a Discord id from another", async () => {

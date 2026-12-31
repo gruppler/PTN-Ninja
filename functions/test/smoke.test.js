@@ -14,3 +14,23 @@ test("rules env loads", async () => {
   assert.ok(env);
   await env.cleanup();
 });
+
+test("only the kept functions are exported", () => {
+  adminDb(); // initialize the admin app index.js shares
+  // isInactive is no function of the project's: it's exported for its own test
+  const { isInactive, ...functions } = require("../index");
+  assert.deepEqual(
+    Object.keys(functions).sort(),
+    [
+      "short",
+      "urlCleanup",
+      "png",
+      "gif",
+      "discordAuth",
+      "discordDisconnect",
+      "claimName",
+      "deleteGameSubcollections",
+      "accountcleanup",
+    ].sort()
+  );
+});

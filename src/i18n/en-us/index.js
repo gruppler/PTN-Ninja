@@ -684,8 +684,6 @@ export default {
     "Database not supported": "This browser doesn't support IndexedDB.",
     "Database outdated":
       "The local database is outdated. Please reload the page.",
-    "Discord account has games":
-      "That Discord account signed in to PTN Ninja on its own, and has a game to finish or an invitation there. Finish those first.",
     "Discord already connected":
       "This account already has another Discord account connected. Disconnect it first.",
     "Discord linked elsewhere":

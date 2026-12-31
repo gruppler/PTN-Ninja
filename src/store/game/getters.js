@@ -87,10 +87,10 @@ const isOngoingOnline = (state, rootGetters) => {
 
 // Whether analysis is unavailable in the current game. An online game hides it
 // until it ends from its players, and from anyone it's locked to
-// (online/isLocked); others watching may analyze it. Everything that analyzes, or shows what
-// engines or openings say about a position (wherever that was found out), goes
-// by this, automatic tak and tinue marks included. Showing annotations, notes
-// and the marks moves already have doesn't
+// (online/isLocked); others watching may analyze it. Everything that analyzes,
+// or shows what engines or openings say about a position (wherever that was
+// found out), goes by this, automatic tak and tinue marks included. Showing
+// annotations, notes and the marks moves already have doesn't
 export const hidesAnalysis = (state, getters, rootState, rootGetters) =>
   isOngoingOnline(state, rootGetters) &&
   Boolean(

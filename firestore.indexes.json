@@ -5,36 +5,8 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "config.isOpen",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "createdAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "gamesPublic",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "state.hasEnded",
           "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "updatedAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "gamesPublic",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "config.players",
-          "arrayConfig": "CONTAINS"
         },
         {
           "fieldPath": "updatedAt",
@@ -61,36 +33,8 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "config.isOpen",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "createdAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "staging_gamesPublic",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "state.hasEnded",
           "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "updatedAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "staging_gamesPublic",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "config.players",
-          "arrayConfig": "CONTAINS"
         },
         {
           "fieldPath": "updatedAt",
@@ -136,20 +80,6 @@
         },
         {
           "fieldPath": "createdAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "gamesPrivate",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "config.players",
-          "arrayConfig": "CONTAINS"
-        },
-        {
-          "fieldPath": "updatedAt",
           "order": "DESCENDING"
         }
       ]

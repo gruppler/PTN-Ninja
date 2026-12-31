@@ -13,21 +13,9 @@ if (admin.apps.length === 0) {
 }
 const auth = admin.auth();
 const db = admin.firestore();
-const messaging = firebase.messaging();
 
 const asyncPool = require("tiny-async-pool");
-const {
-  wrap,
-  createGameHandler,
-  joinGameHandler,
-  insertPlyHandler,
-  resignHandler,
-  makeRequestHandler,
-  withdrawRequestHandler,
-  acceptRequestHandler,
-  declineRequestHandler,
-  deleteUserData,
-} = require("./lib/handlers");
+const { deleteUserData } = require("./lib/handlers");
 const { identify } = require("./lib/discord");
 const {
   discordAuthHandler,
@@ -168,30 +156,6 @@ exports.gif = functions
     }
   });
 
-//#region Gameplay
-
-// Start a game
-exports.createGame = functions.https.onCall(wrap(createGameHandler));
-
-// Join a game as a player
-exports.joinGame = functions.https.onCall(wrap(joinGameHandler));
-
-// Make a move
-exports.insertPly = functions.https.onCall(wrap(insertPlyHandler));
-
-// Resign a game
-exports.resign = functions.https.onCall(wrap(resignHandler));
-
-// Offer a draw or ask to take back a move ({ type: "draw" | "takeback" })
-exports.makeRequest = functions.https.onCall(wrap(makeRequestHandler));
-
-// Withdraw my pending request
-exports.withdrawRequest = functions.https.onCall(wrap(withdrawRequestHandler));
-
-// Accept or decline the opponent's pending request
-exports.acceptRequest = functions.https.onCall(wrap(acceptRequestHandler));
-exports.declineRequest = functions.https.onCall(wrap(declineRequestHandler));
-
 //#region Users
 
 const identityDeps = {
@@ -250,14 +214,6 @@ async function deleteGameSubcollections(snap, gameId) {
 // Automatically delete subcollections when a public game document is deleted
 exports.deleteGameSubcollections = functions.firestore
   .document("gamesPublic/{gameId}")
-  .onDelete(async (snap, context) => {
-    const gameId = context.params.gameId;
-    await deleteGameSubcollections(snap, gameId);
-  });
-
-// Automatically delete subcollections when a private game document is deleted
-exports.deletePrivateGameSubcollections = functions.firestore
-  .document("gamesPrivate/{gameId}")
   .onDelete(async (snap, context) => {
     const gameId = context.params.gameId;
     await deleteGameSubcollections(snap, gameId);
