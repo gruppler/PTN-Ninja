@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "Notifications at the bottom of the screen no longer cover the toolbar."
+    }
+  ]
+}
