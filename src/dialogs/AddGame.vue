@@ -2,7 +2,9 @@
   <small-dialog
     ref="dialog"
     :value="true"
-    content-class="non-selectable add-game"
+    :content-class="['non-selectable', 'add-game', { 'is-listing': isListing }]"
+    :large="isListing"
+    :leave="leave"
     v-bind="$attrs"
   >
     <template v-slot:header>
@@ -17,9 +19,9 @@
       </q-tabs>
     </template>
 
-    <q-card>
+    <q-card class="add-game-body">
       <smooth-reflow>
-        <q-tab-panels v-model="tab" keep-alive animated>
+        <q-tab-panels v-model="tab" class="add-game-panels" keep-alive animated>
           <q-tab-panel name="local" class="add-game-local q-pa-none">
             <q-list separator>
               <!-- Clipboard -->
@@ -64,26 +66,28 @@
           </q-tab-panel>
 
           <q-tab-panel name="online" class="add-game-online q-pa-none">
-            <q-list separator>
-              <!-- Discord and online games -->
-              <q-item :to="{ name: 'load-online' }" replace clickable v-ripple>
-                <q-item-section avatar>
-                  <q-icon name="discord" />
-                </q-item-section>
-                <q-item-section>{{ $tc("Discord Game", 1) }}</q-item-section>
-              </q-item>
+            <OnlineGames
+              v-if="!isDiscordForm"
+              ref="onlineGames"
+              :place.sync="place"
+              :filter.sync="listFilter"
+              :table-view.sync="tableView"
+              :selected-count.sync="selectedCount"
+              @open="openGames"
+              @new="showDiscordForm"
+            />
 
-              <!-- PlayTak Game -->
-              <q-item @click="playTak" clickable v-ripple>
-                <q-item-section avatar>
-                  <q-icon name="playtak" />
-                </q-item-section>
-                <q-item-section>{{ $tc("PlayTak Game") }}</q-item-section>
-              </q-item>
-            </q-list>
-            <q-separator />
+            <q-card-section v-else class="q-pa-none">
+              <q-btn
+                class="online-back"
+                @click="showList"
+                icon="arrow_back"
+                :label="$t('Back')"
+                stretch
+                flat
+              />
+              <q-separator />
 
-            <q-card-section class="q-pa-none">
               <!-- Discord: a new game there -->
               <div class="discord-game relative-position">
                 <!-- Signed in to Discord: choose who, and how -->
@@ -214,10 +218,23 @@
     <template v-slot:footer>
       <q-separator />
       <q-card-actions align="right">
-        <MoreToggle v-model="showAll" />
+        <MoreToggle v-if="hasForm" v-model="showAll" />
+        <div v-else-if="isListing && selectedCount" class="q-px-sm">
+          {{ $tc("n_games", selectedCount) }}
+        </div>
         <div class="col-grow" />
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
         <q-btn
+          v-if="isListing"
+          :label="$t('OK')"
+          @click="$refs.onlineGames.open()"
+          :disable="!selectedCount"
+          :loading="isOpening"
+          :flat="!selectedCount"
+          color="primary"
+        />
+        <q-btn
+          v-else-if="hasForm"
           :label="$t('Create')"
           @click="create"
           :disable="isOnline && (!opponentId || isStarting)"
@@ -234,20 +251,6 @@
       @submit="clipboardCreate"
       no-route-dismiss
     />
-
-    <PlayTakGameID
-      v-model="showPlayTakID"
-      @submit="close"
-      no-route-dismiss
-      go-back
-    />
-
-    <PlayTakGame
-      v-model="showPlayTak"
-      @submit="close"
-      no-route-dismiss
-      go-back
-    />
   </small-dialog>
 </template>
 
@@ -255,14 +258,13 @@
 import GameInfo from "../components/controls/GameInfo";
 import DiscordOpponent from "../components/controls/DiscordOpponent";
 import EditPTN from "../dialogs/EditPTN.vue";
-import PlayTakGame from "../dialogs/PlayTakGame.vue";
-import PlayTakGameID from "../dialogs/PlayTakGameID.vue";
-// import GameTable from "../components/controls/GameTable";
+import OnlineGames from "../components/controls/OnlineGames.vue";
 import MoreToggle from "../components/controls/MoreToggle.vue";
 
 import Game from "../Game";
 import account from "../mixins/account";
 import { uiOptions } from "./GameInfo";
+import { openOnlineGame } from "../utilities";
 import { cloneDeep, pick } from "lodash";
 
 // The setup tags a Discord game can be started with, and which are numbers
@@ -281,6 +283,10 @@ const DISCORD_TAGS = {
 // takBot's komi range
 const DISCORD_KOMI_MAX = 4.5;
 const DAY = 864e5;
+const PLACES = ["discord", "playtak"];
+
+// Which of the browser's history entries this is
+const historyKey = () => window.history.state && window.history.state.key;
 
 export default {
   name: "AddGame",
@@ -289,10 +295,8 @@ export default {
     GameInfo,
     DiscordOpponent,
     EditPTN,
-    PlayTakGame,
-    PlayTakGameID,
-    /* GameTable, */
     MoreToggle,
+    OnlineGames,
   },
   data() {
     const { size, komi } = this.$store.state.ui;
@@ -317,6 +321,15 @@ export default {
       },
       ptn: "",
       showAll: false,
+      // Which of each place's games were listed last
+      filters: { discord: undefined, playtak: undefined },
+      // The Discord form was shown, not the list, when last on Online
+      wasDiscordForm: false,
+      tableView: false,
+      selectedCount: 0,
+      isOpening: false,
+      // The history entry made above the dialog's own, if one was
+      pushedEntry: null,
     };
   },
   computed: {
@@ -329,20 +342,59 @@ export default {
           : this.$store.state.ui.addGameTab;
       },
       set(tab) {
-        this.$router
-          .replace({ params: { tab, type: undefined, filter: undefined } })
-          .catch(() => {});
+        if (tab === "online") {
+          this.showOnline(
+            this.place,
+            this.isDiscordForm ? "new" : this.listFilter
+          );
+        } else {
+          this.replaceParams(tab);
+        }
       },
     },
     isOnline() {
       return this.tab === "online";
     },
-    // Discord or PlayTak, if the route names one
-    place() {
-      const { type } = this.$route.params;
-      return this.isOnline && ["discord", "playtak"].includes(type)
-        ? type
-        : null;
+    // Discord or PlayTak: the one in the route, or the one used last
+    place: {
+      get() {
+        const { type } = this.$route.params;
+        return this.isOnline && PLACES.includes(type)
+          ? type
+          : this.$store.state.ui.onlinePlace;
+      },
+      set(place) {
+        this.showOnline(place, this.filters[place]);
+      },
+    },
+    // The Online tab shows the form for a new Discord game, not the list
+    isDiscordForm() {
+      return this.isOnline
+        ? this.place === "discord" && this.$route.params.filter === "new"
+        : this.wasDiscordForm;
+    },
+    isListing() {
+      return this.isOnline && !this.isDiscordForm;
+    },
+    // Which of the place's games are listed, if that's been chosen
+    listFilter: {
+      get() {
+        const { filter } = this.$route.params;
+        return this.isOnline && filter && filter !== "new"
+          ? filter
+          : this.filters[this.place];
+      },
+      set(filter) {
+        if (this.isListing) {
+          this.showOnline(this.place, filter);
+        } else {
+          this.filters[this.place] = filter;
+        }
+      },
+    },
+    // There is a form to fill in: not until signed in to Discord, for its own
+    hasForm() {
+      return !this.isOnline || (this.isDiscordForm && this.isConnected);
     },
     user() {
       return this.$store.state.online.user;
@@ -390,32 +442,6 @@ export default {
         }
       },
     },
-    showPlayTak: {
-      get() {
-        return (
-          this.place === "playtak" && this.$route.params.filter === "games"
-        );
-      },
-      set(show) {
-        if (!show && this.showPlayTak) {
-          this.$router.back();
-        } else if (show && !this.showPlayTak) {
-          this.pushParams("online", "playtak", "games");
-        }
-      },
-    },
-    showPlayTakID: {
-      get() {
-        return this.place === "playtak" && !this.$route.params.filter;
-      },
-      set(show) {
-        if (!show && this.showPlayTakID) {
-          this.$router.back();
-        } else if (show && !this.showPlayTakID) {
-          this.pushParams("online", "playtak");
-        }
-      },
-    },
     size: {
       get() {
         return this.$store.state.ui.size;
@@ -457,16 +483,40 @@ export default {
     close() {
       this.$refs.dialog.hide();
     },
+    // Closed: back to where it was opened, past the entry made above its own
+    leave() {
+      const isPushed = this.pushedEntry && this.pushedEntry === historyKey();
+      this.$router.go(isPushed ? -2 : -1);
+    },
     pushParams(tab, type, filter) {
       this.$router.push({ params: { tab, type, filter } });
+    },
+    replaceParams(tab, type, filter) {
+      this.$router
+        .replace({ params: { tab, type, filter } })
+        // (ListSelect says which tab was picked twice)
+        .catch(() => {});
+    },
+    showOnline(place, filter) {
+      this.replaceParams("online", place, filter);
+    },
+    showDiscordForm() {
+      this.showOnline("discord", "new");
+    },
+    showList() {
+      this.showOnline("discord", this.filters.discord);
     },
     playerIcon(player) {
       return this.$store.getters["ui/playerIcon"](player);
     },
     async clipboard() {
+      const entry = historyKey();
       const success = await this.$store.dispatch("game/IMPORT_FROM_CLIPBOARD");
       if (success) {
         this.close();
+      } else if (this.isOnline && historyKey() !== entry) {
+        // A PlayTak game ID led to its list
+        this.pushedEntry = historyKey();
       }
     },
     async clipboardCreate(ptn) {
@@ -497,8 +547,52 @@ export default {
       await this.$store.dispatch("game/ADD_GAMES", { games });
       this.close();
     },
-    playTak() {
-      this.showPlayTak = true;
+    openGames(games) {
+      return this.place === "playtak"
+        ? this.openPlayTakGames(games)
+        : this.openDiscordGames(games);
+    },
+    async openDiscordGames(games) {
+      if (this.isOpening) {
+        return;
+      }
+      this.isOpening = true;
+      for (const game of [...games]) {
+        try {
+          await openOnlineGame({ id: game.config.id });
+        } catch (error) {
+          this.notifyError(error);
+        }
+      }
+      this.isOpening = false;
+      // (unless it was closed meanwhile)
+      if (!this._isDestroyed) {
+        this.close();
+      }
+    },
+    openPlayTakGames(games) {
+      const ids = games.map(({ id }) => id);
+      // What the list says of those in it
+      const meta = {};
+      games.forEach(({ id, ...info }) => {
+        if (Object.keys(info).length) {
+          meta[id] = info;
+        }
+      });
+      const ongoing = this.listFilter !== "recent";
+
+      // Close the dialog *before* dispatching the load. Dialog close pops a
+      // router history entry, which on some platforms causes the window
+      // manager to refresh the title bar from a stale cache, visibly
+      // reverting the new game's name even though `document.title` is
+      // correct. Closing first ensures the title update inside
+      // ADD_PLAYTAK_GAMES → SET_GAME happens after the navigation settles.
+      this.close();
+      return this.$store.dispatch("game/ADD_PLAYTAK_GAMES", {
+        ids,
+        ongoing,
+        meta,
+      });
     },
     createGame({ name, tags, editTPS }) {
       this.player1 = tags.player1;
@@ -587,10 +681,9 @@ export default {
     },
   },
   created() {
-    // Reopened while a game is being started: end as the dialog that asked
-    // does, which shows the error
-    if (this.isStarting && this.isOnline) {
-      this.followDiscordStart().catch(() => {});
+    // The tab used last goes in the address, so that Back returns to it
+    if (!this.$route.params.tab) {
+      this.replaceParams(this.tab);
     }
   },
   watch: {
@@ -602,8 +695,26 @@ export default {
     },
     place: {
       handler(place) {
-        if (place) {
-          this.$store.dispatch("ui/SET_UI", ["onlinePlace", place]);
+        this.$store.dispatch("ui/SET_UI", ["onlinePlace", place]);
+      },
+      immediate: true,
+    },
+    // What the Online tab shows, for when it's shown again
+    $route: {
+      handler() {
+        if (this.isOnline) {
+          this.wasDiscordForm = this.isDiscordForm;
+          this.filters[this.place] = this.listFilter;
+        }
+      },
+      immediate: true,
+    },
+    // Shown while a game is being started: end as the dialog that asked does,
+    // which shows the error
+    isDiscordForm: {
+      handler(isDiscordForm) {
+        if (isDiscordForm && this.isStarting) {
+          this.followDiscordStart().catch(() => {});
         }
       },
       immediate: true,
@@ -617,3 +728,28 @@ export default {
   },
 };
 </script>
+
+<style lang="scss">
+// The list fills the dialog and scrolls inside it, under a header that stays
+// put. Sized by flex rather than `height: 100%`, which iOS Safari does not
+// reliably resolve through a `min-height: 0` flex ancestor.
+.add-game.is-listing {
+  .dialog-content {
+    overflow: hidden;
+  }
+  .add-game-body,
+  .add-game-body > div,
+  .add-game-panels,
+  .add-game-panels > .q-panel,
+  .add-game-online {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .add-game-panels > .q-panel,
+  .add-game-online {
+    overflow: hidden;
+  }
+}
+</style>

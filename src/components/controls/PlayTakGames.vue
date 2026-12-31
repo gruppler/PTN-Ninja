@@ -1,38 +1,16 @@
 <template>
-  <GameListDialog
-    ref="dialog"
-    :value="model"
-    icon="playtak"
-    :title="$tc('PlayTak Game', 2)"
-    :tabs="tabs"
-    :tab.sync="tab"
-    :table-view.sync="tableView"
-    :list-loading="listLoading"
-    :loading="loading"
-    :selected-count="loadTargetIDs.length"
-    @ok="load"
-    @before-show="init"
-    @hide="hide"
-    no-route-dismiss
-    v-bind="$attrs"
-  >
-    <template v-slot:buttons>
-      <q-btn icon="open_in_new" @click="openPlayTakGamesPage" dense flat>
-        <hint>{{ $tc("PlayTak Game", 2) }}</hint>
-      </q-btn>
-    </template>
-
-    <template v-slot:toolbar>
+  <div class="playtak-games game-list-body column no-wrap">
+    <div class="row items-center no-wrap bg-accent">
       <q-input
         ref="input"
         class="col q-pa-sm"
         v-model="gameID"
-        @keyup.enter.capture.prevent="load"
+        @keyup.enter.capture.prevent="$emit('submit')"
         :label="$t('PlayTak Game ID')"
         :rules="[!gameID?.length || validateGameID]"
+        :autofocus="!$q.platform.is.mobile"
         hide-bottom-space
         clearable
-        autofocus
         filled
         dense
         :dark="$store.state.ui.theme.accentDark"
@@ -46,15 +24,19 @@
           />
         </template>
       </q-input>
-    </template>
 
-    <!--
-      Filters live above the list (not in the q-header slot) so the q-header
-      stays a constant size. Dynamically resizing the q-header breaks
-      `.q-page-container` padding-top updates on iOS Safari when the
-      container is forced to `position: absolute` by GameListDialog's layout.
-    -->
-    <q-card-section v-if="tab === 'past'" class="q-pa-sm">
+      <q-btn
+        icon="open_in_new"
+        class="q-mr-sm"
+        @click="openPlayTakGamesPage"
+        dense
+        flat
+      >
+        <hint>{{ $tc("PlayTak Game", 2) }}</hint>
+      </q-btn>
+    </div>
+
+    <q-card-section v-if="isRecent" class="q-pa-sm">
       <div class="row items-center no-wrap q-col-gutter-sm">
         <div class="col">
           <q-input
@@ -91,15 +73,15 @@
       </div>
     </q-card-section>
 
-    <q-separator v-if="tab === 'past'" />
+    <q-separator v-if="isRecent" />
 
     <PlayTakGameTable
       :games="games"
       :selected-ids="selectedGameIDs"
       :table-view="tableView"
-      :show-date="tab === 'past'"
-      :show-result="tab === 'past'"
-      :show-load-more-placeholder="tab === 'past' && pastGamesHasMore"
+      :show-date="isRecent"
+      :show-result="isRecent"
+      :show-load-more-placeholder="isRecent && pastGamesHasMore"
       :error="listError"
       :empty-text="$t('No Games')"
       @select="selectGame"
@@ -109,51 +91,54 @@
     <div v-if="listError && games.length" class="text-negative q-px-md q-py-sm">
       {{ listError }}
     </div>
-  </GameListDialog>
+  </div>
 </template>
 
 <script>
-import GameListDialog from "../components/general/GameListDialog.vue";
-import PlayTakGameTable from "../components/controls/PlayTakGameTable.vue";
-import { PLAYTAK_GAMES_URL } from "../store/game/playtak";
+import PlayTakGameTable from "./PlayTakGameTable.vue";
+import { PLAYTAK_GAMES_URL } from "../../store/game/playtak";
 
+/**
+ * PlayTak's games: its game ID field, the filters of its finished games, and
+ * the list, kept up to date while it's on screen.
+ *
+ * `input` gives the games to open: each its `id`, with what the list says of
+ * it if it's listed. `submit` asks to open them.
+ */
 export default {
-  name: "PlayTakGame",
+  name: "PlayTakGames",
   components: {
-    GameListDialog,
     PlayTakGameTable,
   },
   props: {
-    value: Boolean,
-    goBack: Boolean,
+    // Which games: "ongoing" or "recent"
+    filter: String,
+    // A table with a column for each detail, instead of a card for each game
+    tableView: Boolean,
   },
   data() {
     return {
-      loading: false,
+      isShown: false,
       listLoading: false,
       listError: "",
-      tabs: [
-        { value: "ongoing", icon: "ongoing", label: this.$t("Ongoing") },
-        { value: "past", icon: "recent", label: this.$t("Recent") },
-      ],
-      tab: "ongoing",
-      tableView: false,
       gameID: "",
+      // The game IDs last taken from the clipboard as the list was shown
+      pastedID: "",
       selectedGameIDs: [],
       ongoingGames: [],
       pastGames: [],
       pastGamesPage: 0,
       pastGamesHasMore: true,
       autoRefreshTimer: null,
-      pendingPastGamesReload: false,
+      pendingReload: false,
     };
   },
   computed: {
-    model() {
-      return this.value;
+    isRecent() {
+      return this.filter === "recent";
     },
     games() {
-      return this.tab === "ongoing" ? this.ongoingGames : this.pastGames;
+      return this.isRecent ? this.pastGames : this.ongoingGames;
     },
     pastPlayerFilter: {
       get() {
@@ -213,26 +198,30 @@ export default {
         { label: this.$t("Tournament"), value: "Tournament" },
       ];
     },
-    loadTargetIDs() {
-      return this.getLoadTargetIDs();
+    // The games to open, in the list's order
+    targets() {
+      const ids = this.getLoadTargetIDs();
+      const meta = this.buildMetaForIDs(ids);
+      return ids.map((id) => ({ id, ...meta[id] }));
     },
   },
   watch: {
-    tab(value) {
-      if (value !== "past") {
-        this.pendingPastGamesReload = false;
+    targets: {
+      handler(targets) {
+        this.$emit("input", targets);
+      },
+      immediate: true,
+    },
+    listLoading: {
+      handler(loading) {
+        this.$emit("update:loading", loading);
+      },
+      immediate: true,
+    },
+    isRecent() {
+      if (this.isShown) {
+        this.showList();
       }
-      if (value === "ongoing") {
-        if (!this.listLoading) {
-          this.fetchOngoingGames();
-        }
-      } else if (!this.listLoading) {
-        this.$store.dispatch("game/STOP_PLAYTAK_ONGOING_GAMES");
-        this.fetchPastGames();
-      } else {
-        this.$store.dispatch("game/STOP_PLAYTAK_ONGOING_GAMES");
-      }
-      this.startAutoRefresh();
     },
     pastFiltersQueryKey(value, previousValue) {
       if (value === previousValue) {
@@ -243,32 +232,66 @@ export default {
       this.pastGamesPage = 0;
       this.pastGamesHasMore = true;
 
-      if (this.tab !== "past") {
+      if (!this.isRecent) {
         return;
       }
 
       if (this.listLoading) {
-        this.pendingPastGamesReload = true;
+        this.pendingReload = true;
         return;
       }
 
       this.fetchPastGames();
     },
   },
+  created() {
+    this.start();
+  },
+  // (kept alive while the dialog is on its other tab)
+  activated() {
+    this.start();
+  },
+  deactivated() {
+    this.stop();
+  },
   beforeDestroy() {
-    this.stopAutoRefresh();
-    this.$store.dispatch("game/STOP_PLAYTAK_ONGOING_GAMES");
+    this.stop();
   },
   methods: {
-    hide() {
+    // Keep the list up to date while it's shown
+    start() {
+      if (this.isShown) {
+        return;
+      }
+      this.isShown = true;
+      this.showList();
+      this.pasteGameIDs();
+    },
+    stop() {
+      this.isShown = false;
       this.stopAutoRefresh();
       this.$store.dispatch("game/STOP_PLAYTAK_ONGOING_GAMES");
-      if (this.goBack) {
-        this.$router.back();
-      }
     },
-    close() {
-      this.$refs.dialog.hide();
+    showList() {
+      if (this.isRecent) {
+        this.$store.dispatch("game/STOP_PLAYTAK_ONGOING_GAMES");
+      }
+      if (this.listLoading) {
+        this.pendingReload = true;
+      } else {
+        this.fetchList();
+      }
+      this.startAutoRefresh();
+    },
+    fetchList() {
+      return this.isRecent ? this.fetchPastGames() : this.fetchOngoingGames();
+    },
+    // What was asked for while another list was loading
+    reloadIfPending() {
+      if (this.pendingReload && !this.listLoading && this.isShown) {
+        this.pendingReload = false;
+        this.fetchList();
+      }
     },
     validateGameID(value) {
       return /^\d+(?:[\s,;]+\d+)*$/.test((value || "").trim());
@@ -528,11 +551,7 @@ export default {
       window.open(PLAYTAK_GAMES_URL, "_blank", "noopener");
     },
     handleTableReachEnd() {
-      if (this.tab !== "past") {
-        return;
-      }
-
-      if (this.listLoading || !this.pastGamesHasMore) {
+      if (!this.isRecent || this.listLoading || !this.pastGamesHasMore) {
         return;
       }
 
@@ -551,23 +570,21 @@ export default {
       }, delayMs);
     },
     startAutoRefresh() {
-      this.scheduleAutoRefresh(this.tab === "ongoing" ? 6000 : 15000);
+      this.scheduleAutoRefresh(this.isRecent ? 15000 : 6000);
     },
     async refreshCurrentTabInBackground() {
-      if (!this.model) {
-        this.stopAutoRefresh();
-        return;
-      }
-
-      if (!this.listLoading && !this.loading) {
-        if (this.tab === "ongoing") {
+      if (!this.listLoading) {
+        if (!this.isRecent) {
           await this.fetchOngoingGames({ silent: true });
         } else if (this.pastGamesPage <= 1) {
           await this.fetchPastGames({ silent: true });
         }
       }
 
-      this.startAutoRefresh();
+      // (unless it was hidden meanwhile)
+      if (this.isShown) {
+        this.startAutoRefresh();
+      }
     },
     async fetchOngoingGames({ silent = false } = {}) {
       if (!silent) {
@@ -586,10 +603,7 @@ export default {
           this.listLoading = false;
         }
 
-        if (this.pendingPastGamesReload && this.tab === "past") {
-          this.pendingPastGamesReload = false;
-          this.fetchPastGames();
-        }
+        this.reloadIfPending();
       }
     },
     async fetchPastGames({ silent = false, append = false } = {}) {
@@ -662,10 +676,7 @@ export default {
           this.listLoading = false;
         }
 
-        if (this.pendingPastGamesReload && this.tab === "past") {
-          this.pendingPastGamesReload = false;
-          this.fetchPastGames();
-        }
+        this.reloadIfPending();
       }
     },
     async clipboard() {
@@ -720,49 +731,28 @@ export default {
       }
       return meta;
     },
-    async load() {
-      const ids = this.getLoadTargetIDs();
-      if (!ids.length) {
-        return;
-      }
-
-      // Close the PlayTak Game and parent Add Game dialogs *before*
-      // dispatching the load. Dialog close pops a router history entry,
-      // which on some platforms causes the window manager to refresh the
-      // title bar from a stale cache, visibly reverting the new game's
-      // name even though `document.title` is correct. Closing first
-      // ensures the title update inside ADD_PLAYTAK_GAMES → SET_GAME
-      // happens after the navigation settles.
-      const ongoing = this.tab === "ongoing";
-      const meta = this.buildMetaForIDs(ids);
-      this.$emit("submit");
-      this.close();
-
-      this.loading = true;
+    // Take game IDs from the clipboard, if that's what it holds
+    async pasteGameIDs() {
       try {
-        await this.$store.dispatch("game/ADD_PLAYTAK_GAMES", {
-          ids,
-          ongoing,
-          meta,
-        });
-      } finally {
-        this.loading = false;
-      }
-    },
-    async init() {
-      this.tab = "ongoing";
-      this.gameID = "";
-      this.selectedGameIDs = [];
-      this.pendingPastGamesReload = false;
-      this.fetchOngoingGames();
-      this.startAutoRefresh();
-
-      try {
+        const gameID = this.gameID;
         const text = await this.$store.dispatch("ui/PASTE");
-        if (!this.gameID && this.validateGameID(text)) {
+        if (
+          this.validateGameID(text) &&
+          text !== this.pastedID &&
+          // (nothing typed meanwhile)
+          this.gameID === gameID
+        ) {
+          this.pastedID = text;
           const parsedIDs = this.parseGameIDs(text);
           this.selectedGameIDs = parsedIDs;
           this.gameID = this.formatGameIDs(parsedIDs);
+          // So that Enter opens them. The field itself is focused: q-input's
+          // own focus() waits for as long as Quasar thinks a dialog or tooltip
+          // is opening, which can be for good once the + button's hint has
+          // been cut short
+          if (this.$refs.input && !this.$q.platform.is.mobile) {
+            this.$refs.input.$refs.input.focus({ preventScroll: true });
+          }
         }
       } catch (error) {
         console.error(error);

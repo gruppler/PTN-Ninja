@@ -95,6 +95,8 @@ export default {
   props: {
     value: Boolean,
     goBack: Boolean,
+    // Called in place of going back (goBack) as it closes
+    leave: Function,
     noMaximize: Boolean,
     // No backdrop: what's around it works as if no dialog were open, and
     // Escape closes it only from inside it (Quasar's own Escape is for
@@ -110,6 +112,9 @@ export default {
     requestClose: Function,
     // A fixed width for its content (the sign-in dialog)
     width: String,
+    // As large as a LargeDialog, and filling the screen where one does,
+    // whatever its content (the Add Game dialog's list of games)
+    large: Boolean,
   },
   data() {
     return {
@@ -166,6 +171,13 @@ export default {
             height: this.sheetHeight + "px",
             maxHeight: "none",
           }
+        : this.large && !this.maximized
+        ? {
+            ...this.moveStyle,
+            width: "800px",
+            maxWidth: "99vw",
+            height: "700px",
+          }
         : this.width
         ? { width: this.width, ...this.moveStyle }
         : this.moveStyle;
@@ -173,6 +185,10 @@ export default {
     // By the screen's height with no keyboard up: a dialog must not jump
     // to fill the screen as its text field takes focus
     autoMaximized() {
+      const { lt, sizes, width } = this.$q.screen;
+      if (this.large && !this.noMaximize) {
+        return lt.sm || (width <= sizes.md && resting.height <= sizes.sm);
+      }
       return (
         !this.noMaximize &&
         (this.$q.screen.width < resting.height
@@ -509,7 +525,9 @@ export default {
       return this.$refs.content;
     },
     hide() {
-      if (this.goBack) {
+      if (this.leave) {
+        this.leave();
+      } else if (this.goBack) {
         this.$router.back();
       }
     },

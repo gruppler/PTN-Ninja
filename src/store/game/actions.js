@@ -421,10 +421,9 @@ export const IMPORT_FROM_CLIPBOARD = async function ({ dispatch, getters }) {
 
     if (/^\d+$/.test(ptn)) {
       // PlayTak game ID
-      router.push({
-        name: "add",
-        params: { tab: "online", type: "playtak" },
-      });
+      await router
+        .push({ name: "add", params: { tab: "online", type: "playtak" } })
+        .catch(() => {});
       return false;
     } else if (/^https:\/\/ptn.ninja\/.+/.test(ptn)) {
       // PTN Ninja url

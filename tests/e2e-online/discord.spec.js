@@ -317,6 +317,41 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
 
 const tabs = (page) => page.locator(".game-list-tabs .q-btn");
 
+test("the Online tab lists Discord games, mine first when I'm connected", async ({
+  page,
+}) => {
+  const me = discordAccount().id;
+  const mine = await seedGameOf([me, "1"]);
+  await openApp(page);
+  const openOnline = async () => {
+    await page.evaluate(() => {
+      window.app.$router.push("/add/online").catch(() => {});
+    });
+    await expect(page.locator(".add-game .game-table")).toBeVisible();
+  };
+
+  await openOnline();
+  await expect(tabs(page)).toHaveText(["Ongoing", "Recent"]);
+  await expect(tabs(page).first()).toHaveClass(/bg-primary/);
+  await expect
+    .poll(async () => (await rows(page)).map(({ id }) => id), {
+      timeout: TIMEOUT,
+    })
+    .toContain(mine);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator(".add-game")).toHaveCount(0);
+
+  const { uid } = await signInRegistered(page);
+  await setDiscord(uid, { id: me, name: "Me" });
+  await refreshUser(page);
+  await openOnline();
+  await expect(tabs(page)).toHaveText(["Mine", "Ongoing", "Recent"]);
+  await expect(tabs(page).first()).toHaveClass(/bg-primary/, {
+    timeout: TIMEOUT,
+  });
+  await expectRows(page, [mine]);
+});
+
 for (const [who, enter] of [
   ["signed out", openApp],
   ["an account without Discord", signInRegistered],

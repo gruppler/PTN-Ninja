@@ -2,9 +2,10 @@
 const { test, expect } = require("@playwright/test");
 
 /**
- * The Discord Games and PlayTak Games dialogs share one layout: a title bar,
- * tabs across the whole width, a toolbar, the list and a footer. Switching
- * between cards and a table changes only the list.
+ * The Add Game dialog's Online tab lists Discord's games and PlayTak's in one
+ * layout: the switch between them, a line about the place, tabs across the
+ * whole width, the list and a footer. Switching between cards and a table
+ * changes only the list.
  */
 
 // GameList Add <id> <p1> <rating> vs <p2> <rating> <size> <time> <inc>
@@ -54,12 +55,16 @@ async function mockPlaytak(page) {
 
 const DIALOGS = [
   // (no Mine tab for a signed-out visitor)
-  { name: "Discord", route: { name: "load-online" }, tabs: 2 },
+  {
+    name: "Discord",
+    route: { name: "add", params: { tab: "online", type: "discord" } },
+    tabs: 2,
+  },
   {
     name: "PlayTak",
     route: {
       name: "add",
-      params: { tab: "online", type: "playtak", filter: "games" },
+      params: { tab: "online", type: "playtak" },
     },
     tabs: 2,
   },
@@ -69,7 +74,7 @@ const SIZES = [
   { width: 375, height: 700 },
 ];
 
-const dialogOf = (page) => page.locator(".game-list-dialog");
+const dialogOf = (page) => page.locator(".add-game");
 
 async function open(page, route) {
   await mockPlaytak(page);
@@ -99,15 +104,15 @@ async function selectTab(page, label) {
 const frame = (page) =>
   page.evaluate(() =>
     [
-      ".q-header",
-      ".q-header .q-item",
+      ".online-header",
+      ".online-place",
+      ".online-about",
       ".game-list-tabs",
-      ".q-header .q-toolbar",
       ".game-list-view",
-      ".q-footer",
+      "footer",
     ].map((selector) => {
       const { x, y, width, height } = document
-        .querySelector(`.game-list-dialog ${selector}`)
+        .querySelector(`.add-game ${selector}`)
         .getBoundingClientRect();
       return { selector, x, y, width, height };
     })
@@ -125,7 +130,7 @@ for (const { name, route, tabs } of DIALOGS) {
       await expect(table).toHaveClass(/cards/);
 
       const before = await frame(page);
-      const [header, , tabBar] = before;
+      const [header, , , tabBar] = before;
       expect(tabBar.width).toBeCloseTo(header.width, 0);
       const buttons = dialog.locator(".game-list-tabs .q-btn");
       await expect(buttons).toHaveCount(tabs);
@@ -157,12 +162,12 @@ test("PlayTak cards show the details, and select into the ID field", async ({
   for (const text of ["bob", "1500", "1600", "6x6", "2½", "10:0 +10"]) {
     await expect(card).toContainText(text);
   }
-  const ok = dialog.locator(".q-footer .q-btn", { hasText: "OK" });
+  const ok = dialog.locator("footer .q-btn", { hasText: "OK" });
   await expect(ok).toBeDisabled();
   await card.click();
   await expect(card).toHaveClass(/selected/);
-  await expect(dialog.locator(".q-header input").last()).toHaveValue("101");
-  await expect(dialog.locator(".q-footer")).toContainText("1 Game");
+  await expect(dialog.getByLabel("PlayTak Game ID")).toHaveValue("101");
+  await expect(dialog.locator("footer")).toContainText("1 Game");
   await expect(ok).toBeEnabled();
 });
 
@@ -187,3 +192,131 @@ for (const tableView of [false, true]) {
     await expect(dialog.getByText("white4980")).toHaveCount(1);
   });
 }
+
+const ABOUT = {
+  discord:
+    "Casual games played at your own pace in the Tak Discord server. Unrated and untimed, with one chat open to everyone.",
+  playtak:
+    "Live, timed games on playtak.com, rated or unrated, with separate chats for players and spectators.",
+};
+
+test("the switch shows PlayTak's games and says what PlayTak is", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[0].route);
+  const dialog = dialogOf(page);
+  const about = dialog.locator(".online-about");
+  const place = (name) =>
+    dialog.locator(".online-place").getByRole("button", { name });
+  await expect(about).toHaveText(ABOUT.discord);
+
+  await place("PlayTak").click();
+  await expect(about).toHaveText(ABOUT.playtak);
+  await expect(dialog.locator("tbody tr", { hasText: "alice" })).toBeVisible();
+  await place("Discord").click();
+  await expect(about).toHaveText(ABOUT.discord);
+  await expect(dialog.locator(".game-table")).toBeVisible();
+
+  // The choice outlives the dialog, and a reload
+  await place("PlayTak").click();
+  await expect(about).toHaveText(ABOUT.playtak);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/");
+  await page.locator("#fab").click();
+  await expect(about).toHaveText(ABOUT.playtak);
+  await expect(dialog.locator("tbody tr", { hasText: "alice" })).toBeVisible();
+});
+
+test("on a phone, the tabs and the switch stay put as the list scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await open(page, DIALOGS[1].route);
+  await selectTab(page, "Recent");
+  const dialog = dialogOf(page);
+  await expect(
+    dialog.locator("tbody tr", { hasText: "white5000" })
+  ).toBeVisible();
+  const tops = () =>
+    page.evaluate(() =>
+      [".q-tabs", ".online-place", ".game-list-tabs", "footer"].map(
+        (selector) =>
+          document
+            .querySelector(`.add-game ${selector}`)
+            .getBoundingClientRect().top
+      )
+    );
+  const before = await tops();
+  // The whole dialog is on the screen, with room left for the list
+  expect(before[0]).toBeGreaterThanOrEqual(0);
+  expect(before[3]).toBeLessThan(700);
+  const list = dialog.locator(".q-table__middle");
+  expect(
+    await list.evaluate((el) => el.getBoundingClientRect().height)
+  ).toBeGreaterThan(150);
+  expect(
+    await list.evaluate((el) => {
+      el.scrollTo(0, el.scrollHeight);
+      return el.scrollTop;
+    })
+  ).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  expect(await tops()).toEqual(before);
+  // Nor does anything around the list scroll
+  expect(
+    await page.evaluate(() =>
+      [...document.querySelectorAll(".add-game .dialog-content, .add-game *")]
+        .filter((el) => el.scrollTop > 0)
+        .every((el) => el.classList.contains("q-table__middle"))
+    )
+  ).toBe(true);
+});
+
+test("PlayTak's list is polled only while it's shown", async ({ page }) => {
+  await page.clock.install();
+  await open(page, {
+    name: "add",
+    params: { tab: "online", type: "playtak", filter: "recent" },
+  });
+  const dialog = dialogOf(page);
+  let requests = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/v1/games-history")) {
+      requests++;
+    }
+  });
+  await page.clock.fastForward(16000);
+  await expect.poll(() => requests).toBeGreaterThan(0);
+
+  for (const hide of [
+    () => dialog.getByRole("tab", { name: "Local" }).click(),
+    () =>
+      dialog
+        .locator(".online-place")
+        .getByRole("button", { name: "Discord" })
+        .click(),
+  ]) {
+    await hide();
+    await page.clock.fastForward(1000);
+    await expect(dialog.locator(".playtak-games")).toHaveCount(0);
+    requests = 0;
+    await page.clock.fastForward(60000);
+    expect(requests).toBe(0);
+
+    // Shown again, it starts again, on the tab it was on
+    await dialog.getByRole("tab", { name: "Online" }).click();
+    await page.clock.fastForward(1000);
+    if (await dialog.locator(".game-table").count()) {
+      await dialog
+        .locator(".online-place")
+        .getByRole("button", { name: "PlayTak" })
+        .click();
+    }
+    await expect.poll(() => requests).toBeGreaterThan(0);
+    await page.clock.fastForward(1000);
+    await expect(
+      dialog.locator("tbody tr", { hasText: "white5000" })
+    ).toBeVisible();
+  }
+});

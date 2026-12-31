@@ -536,7 +536,12 @@ export default {
             ? tableRoot.querySelector(".q-table__middle")
             : null;
         if (!middle) return;
-        const availableHeight = middle.clientHeight;
+        // No more than fill the screen: if the list is ever as tall as its
+        // rows, each row added would ask for another
+        const availableHeight = Math.min(
+          middle.clientHeight,
+          window.innerHeight
+        );
         const rowHeight = this.placeholderRowHeight;
         if (!availableHeight || !rowHeight) return;
         const totalRowsNeeded = Math.ceil(availableHeight / rowHeight);

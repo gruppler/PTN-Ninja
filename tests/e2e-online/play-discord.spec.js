@@ -1261,9 +1261,48 @@ const chooseOpponent = async (page, { them, name }) => {
   await option(page, name).click();
 };
 
+test("New Game swaps the list for the Discord form, and Back returns", async ({
+  page,
+}) => {
+  await openApp(page);
+  await go(page, "/add/online/discord/recent");
+  const list = newGameDialog(page).locator(".game-table");
+  const newGame = newGameDialog(page).locator(".online-new");
+  await expect(list).toBeVisible();
+  await newGame.click();
+  await expect(discordForm(page)).toBeVisible();
+  await expect(list).toHaveCount(0);
+
+  // A look at the other tab leaves the form as it was
+  await newGameDialog(page).getByRole("tab", { name: "Local" }).click();
+  await expect(discordForm(page)).toHaveCount(0);
+  await newGameDialog(page).getByRole("tab", { name: "Online" }).click();
+  await expect(discordForm(page)).toBeVisible();
+
+  await newGameDialog(page)
+    .getByRole("button", { name: "Back", exact: true })
+    .click();
+  await expect(list).toBeVisible();
+  await expect(discordForm(page)).toHaveCount(0);
+  // To the games it showed before
+  expect(new URL(page.url()).pathname).toBe("/add/online/discord/recent");
+
+  // PlayTak has no new games to offer (and isn't asked for its list)
+  await page.routeWebSocket(
+    (url) => String(url).includes("/ws"),
+    () => {}
+  );
+  await newGameDialog(page)
+    .locator(".online-place")
+    .getByRole("button", { name: "PlayTak" })
+    .click();
+  await expect(newGameDialog(page).locator(".playtak-games")).toBeVisible();
+  await expect(newGame).toHaveCount(0);
+});
+
 test("Online offers Discord's new game form", async ({ page }) => {
   await openApp(page);
-  await go(page, "/add/online");
+  await go(page, "/add/online/discord/new");
   await expect(discordForm(page)).toBeVisible();
   await expect(newGameDialog(page).getByRole("tab")).toHaveText([
     "Local",
@@ -1285,7 +1324,7 @@ for (const [who, signInAs] of [
       discordForm(page).getByRole("button", { name: "Sign in with Discord" })
     ).toBeVisible();
     await expect(discordForm(page).locator(".q-field")).toHaveCount(0);
-    await expect(createButton(page)).toBeDisabled();
+    await expect(createButton(page)).toHaveCount(0);
   });
 }
 

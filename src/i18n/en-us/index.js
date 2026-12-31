@@ -300,6 +300,7 @@ export default {
   Player2: "Player 2",
   "Player Name": "Player Name",
   Players: "Players",
+  PlayTak: "PlayTak",
   "PlayTak Game": "PlayTak Game | PlayTak Games",
   "PlayTak Game ID": "PlayTak Game ID",
   PlayTakID: "PlayTak ID",
@@ -853,6 +854,8 @@ export default {
     colorHarmony: "Shifts automatic colors toward hues that go with {color}",
     discordChatSignIn: "Sign in with Discord to chat.",
     discordGameSignIn: "Sign in with Discord to start a game there.",
+    discordGames:
+      "Casual games played at your own pace in the Tak Discord server. Unrated and untimed, with one chat open to everyone.",
     edited: "edited",
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",
@@ -879,6 +882,8 @@ export default {
     pasteMaterialsCode: "Paste materials code here",
     pasteThemeCode: "Paste theme code here",
     playerNamePublic: "Your unique name",
+    playtakGames:
+      "Live, timed games on playtak.com, rated or unrated, with separate chats for players and spectators.",
     ptnColors:
       "Picked to read well on each background. Choose Custom to set your own.",
     rightClick: "Right-click: {action}",

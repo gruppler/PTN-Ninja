@@ -103,9 +103,97 @@ test("N opens Local and O opens Online", async ({ page }) => {
   await page.keyboard.press("Shift+O");
   await expect(dialog(page)).toHaveCount(0);
 
+  // O is for the list and Shift+O for the form: each shows its own from the
+  // other's, and closes only its own
+  const list = dialog(page).locator(".game-table");
+  const form = dialog(page).locator(".discord-game");
+  await page.keyboard.press("o");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Shift+O");
+  await expect(form).toBeVisible();
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press("o");
+  await expect(list).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await page.keyboard.press("o");
+  await expect(dialog(page)).toHaveCount(0);
+
   // L: the tab used last
   await page.keyboard.press("l");
   await expect(activeTab(page)).toHaveText("Online");
   await page.keyboard.press("l");
   await expect(dialog(page)).toHaveCount(0);
+});
+
+test("signed out, the Online tab has no form buttons", async ({ page }) => {
+  const button = (name) =>
+    dialog(page).getByRole("button", { name, exact: true });
+  await page.locator("#fab").click();
+  await expect(button("More")).toBeVisible();
+  for (const path of ["/add/online/discord", "/add/online/discord/new"]) {
+    await go(page, path);
+    await expect(
+      dialog(page).locator(
+        path.endsWith("new") ? ".discord-game" : ".game-table"
+      )
+    ).toBeVisible();
+    await expect(button("More")).toHaveCount(0);
+    await expect(button("Create")).toHaveCount(0);
+    await expect(button("Cancel")).toBeVisible();
+  }
+});
+
+const path = (page) => page.evaluate(() => window.app.$route.path);
+
+/** Paste a PlayTak game ID from the Local tab, which leads to its list */
+async function pastePlayTakID(page) {
+  // Nothing is asked of playtak.com
+  await page.routeWebSocket(
+    (url) => String(url).includes("/ws"),
+    () => {}
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("123456"));
+  await page.locator("#fab").click();
+  await expect.poll(() => path(page)).toBe("/add/local");
+  await dialog(page).locator(".add-clipboard").click();
+  await expect(activeTab(page)).toHaveText("Online");
+  await expect(dialog(page).getByLabel("PlayTak Game ID")).toHaveValue(
+    "123456"
+  );
+}
+
+test("Back from a pasted PlayTak ID returns to Local", async ({ page }) => {
+  await pastePlayTakID(page);
+  await page.goBack();
+  await expect(activeTab(page)).toHaveText("Local");
+  await closeDialog(page);
+  await expect.poll(() => path(page)).toBe("/");
+});
+
+test("a pasted PlayTak ID opens with Enter, and the dialog closes", async ({
+  page,
+}) => {
+  await page.route("**/v1/games-history/**", (route) =>
+    route.fulfill({ status: 404, body: "" })
+  );
+  await pastePlayTakID(page);
+  await page.evaluate(() => {
+    window.__opened = [];
+    window.app.$store.subscribeAction(({ type, payload }) => {
+      if (type === "game/ADD_PLAYTAK_GAMES") {
+        window.__opened.push(payload.ids);
+      }
+    });
+  });
+  await expect(dialog(page).getByLabel("PlayTak Game ID")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.__opened))
+    .toEqual([["123456"]]);
+  await expect(dialog(page)).toHaveCount(0);
+  // All the way back to the board, not to the dialog's own address
+  await expect.poll(() => path(page)).toBe("/");
+  await page.locator("#fab").click();
+  await expect(dialog(page)).toBeVisible();
 });

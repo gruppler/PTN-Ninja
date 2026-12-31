@@ -1109,11 +1109,10 @@ export default {
           break;
         case "loadOnlineGame":
           if (
-            this.$route.name === "load-online" ||
-            (this.$route.name === "add" &&
-              this.$store.state.ui.addGameTab === "online" &&
-              this.$route.params.type !== "playtak" &&
-              this.$route.params.filter !== "new")
+            this.$route.name === "add" &&
+            this.$store.state.ui.addGameTab === "online" &&
+            this.$store.state.ui.onlinePlace === "discord" &&
+            this.$route.params.filter !== "new"
           ) {
             this.$refs.dialog.$children[0].hide();
           } else {
@@ -1134,6 +1133,7 @@ export default {
           if (
             this.$route.name === "add" &&
             this.$store.state.ui.addGameTab === "online" &&
+            this.$store.state.ui.onlinePlace === "discord" &&
             this.$route.params.filter === "new"
           ) {
             this.$refs.dialog.$children[0].hide();
@@ -1218,18 +1218,19 @@ export default {
     addGame() {
       this.$router.push({ name: "add" });
     },
-    // The Add Game dialog, in place of itself or the online list
+    // The Add Game dialog, in place of itself
     openAddGame(params) {
-      const method = ["add", "load-online"].includes(this.$route.name)
-        ? "replace"
-        : "push";
+      const method = this.$route.name === "add" ? "replace" : "push";
       this.$router[method]({ name: "add", params }).catch(() => {});
     },
     account() {
       this.$router.push(this.accountRoute);
     },
     online() {
-      this.$router.push({ name: "load-online" });
+      this.$router.push({
+        name: "add",
+        params: { tab: "online", type: "discord" },
+      });
     },
     info() {
       this.$router.push({ name: "info-view" });

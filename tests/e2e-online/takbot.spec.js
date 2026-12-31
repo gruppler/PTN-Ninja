@@ -157,6 +157,21 @@ test("the retired routes are gone", async ({ page }) => {
   ).toEqual({ privateGame: 0, join: 0, paths: [] });
 });
 
+test("the old list and play addresses lead to the Online tab", async ({
+  page,
+}) => {
+  for (const [from, to, shown] of [
+    ["/online/recent", "/add/online/discord/recent", ".game-table"],
+    ["/online/new/play", "/add/online/discord/new", ".discord-game"],
+  ]) {
+    await page.goto(from);
+    await expect(page.locator(`.add-game ${shown}`)).toBeVisible({
+      timeout: 30000,
+    });
+    expect(new URL(page.url()).pathname).toBe(to);
+  }
+});
+
 for (const [who, enter] of [
   ["a registered user", signInRegistered],
   ["someone signed out", openApp],
@@ -354,7 +369,7 @@ test("before the app knows who is signed in, nothing says signed out", async ({
   await expect(page.locator('[data-test="discord-chat"]')).toBeVisible();
   await expectUnknown();
   for (const route of [
-    "/online/ongoing",
+    "/add/online/discord/ongoing",
     "/add/online/discord/new",
     "/account",
     "/settings/account",
@@ -1378,12 +1393,7 @@ test("a takBot game that ends shows its result and moves to Recent", async ({
   await expect(listRow(page, id)).toBeVisible({ timeout: TIMEOUT });
 
   // Its row has both players, its result and no remove button
-  await page.evaluate(() => {
-    window.app.$router.replace({
-      name: "load-online",
-      params: { filter: "recent", view: "table" },
-    });
-  });
+  await page.locator(".game-list-view").click();
   const row = listRow(page, id);
   for (const name of takbotPlayers(id)) {
     await expect(row).toContainText(name);

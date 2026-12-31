@@ -70,10 +70,10 @@ A game's **Opening**, set when you create or edit it, decides how its first move
 
 :::
 
-- **Load a game**: press <kbd>L</kbd>, or **click** the **+** button in the lower-right corner, to open the Load Game dialog.
+- **Load a game**: press <kbd>L</kbd>, or **click** the **+** button in the lower-right corner, to open the Add Game dialog. It opens on the tab you used last: **Local** or **Online**.
   - To load one or more games from files, press <kbd>Ctrl</kbd><kbd>O</kbd>.
   - To load a game or branch from your clipboard, press <kbd>Ctrl</kbd><kbd>V</kbd> after copying any of the things listed above.
-- **Create a game**: press <kbd>N</kbd>, or **click** the **+** button in the lower-right corner, then select the New Game tab.
+- **Create a game**: press <kbd>N</kbd>, or **click** the **+** button in the lower-right corner, then choose the **Local** tab.
   - Or **drag** one or more **.ptn** or **.txt** files into the window.
 - **Switch games** with the Game Selector in the top toolbar, or with hotkeys:
   - Press <kbd>Alt</kbd><kbd>\\</kbd>, or **right-click** the **+** button in the lower-right corner, to switch to the previous game.
@@ -97,11 +97,11 @@ Load games straight from [PlayTak](https://www.playtak.com/games), finished or s
 
 :::
 
-- Open the Load Game dialog with <kbd>L</kbd>, then choose **PlayTak Game** to browse.
+- Open the Add Game dialog with <kbd>L</kbd>, then choose **Online** and **PlayTak** to browse.
   - The **Ongoing** tab lists games in progress.
   - The **Recent** tab lists finished games, and can be filtered by player name and game type.
 - **Click** a game to select it, then **click** OK to load it.
-- Already know the game's number? Type or paste it into the Game ID field at the top of the dialog instead.
+- Already know the game's number? Type or paste it into the Game ID field above the list instead.
 - Or copy a PlayTak game ID, press <kbd>Ctrl</kbd><kbd>V</kbd>, then <kbd>Enter</kbd> to load it.
 
 :::

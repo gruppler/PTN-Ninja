@@ -139,7 +139,10 @@ const routes = [
       {
         name: "load-online",
         path: "/online/:filter?/:view?",
-        component: () => import("../dialogs/LoadOnline"),
+        redirect: ({ params: { filter } }) => ({
+          name: "add",
+          params: { tab: "online", type: "discord", filter },
+        }),
       },
       {
         name: "add",
