@@ -18,8 +18,9 @@ service cloud.firestore {
     }
 
     // Public games, and the takBot mirror's staging copy of them, are read alike
+    // by anyone, signed in or not
     function canReadPublic() {
-      return isSignedIn();
+      return true;
     }
 
     function canGetPublicBranch(branch) {
@@ -31,7 +32,7 @@ service cloud.firestore {
     // gets its name from the claimName function instead, which can check that
     // it holds no other.
     match /names/{name} {
-      allow get: if isSignedIn();
+      allow get: if true;
       allow create: if isUser(incomingData().uid) &&
         request.auth.token.firebase.sign_in_provider != 'anonymous' &&
         request.auth.token.get('discordId', null) == null &&
@@ -66,11 +67,11 @@ service cloud.firestore {
     // Discord players' public profiles, and the takBot mirror's staging copy of
     // them. Written by takBot and Cloud Functions.
     match /profiles/{id} {
-      allow read: if isSignedIn();
+      allow read: if true;
     }
 
     match /staging_profiles/{id} {
-      allow read: if isSignedIn();
+      allow read: if true;
     }
 
     // A mirrored game's Discord chat, and the takBot mirror's staging copy of

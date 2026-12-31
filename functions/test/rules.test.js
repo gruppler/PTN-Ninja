@@ -42,12 +42,12 @@ after(async () => {
   await env.cleanup();
 });
 
-test("gamesPublic: signed-in users can get and list; no auth cannot", async () => {
+test("gamesPublic: anyone can get and list", async () => {
   await seedGame("gamesPublic", "g1", game());
   await assertSucceeds(as("zed").doc("gamesPublic/g1").get());
   await assertSucceeds(as("zed").collection("gamesPublic").get());
-  await assertFails(noAuth().doc("gamesPublic/g1").get());
-  await assertFails(noAuth().collection("gamesPublic").get());
+  await assertSucceeds(noAuth().doc("gamesPublic/g1").get());
+  await assertSucceeds(noAuth().collection("gamesPublic").get());
 });
 
 test("gamesPublic: no client create or update", async () => {
@@ -107,7 +107,7 @@ test("games: a player cannot write a draw offer or takeback request", async () =
 test("branches/root: readable whenever the game is; no client writes", async () => {
   await seedGame("gamesPublic", "pub", game());
   await assertSucceeds(as("zed").doc("gamesPublic/pub/branches/root").get());
-  await assertFails(noAuth().doc("gamesPublic/pub/branches/root").get());
+  await assertSucceeds(noAuth().doc("gamesPublic/pub/branches/root").get());
   await assertFails(
     as("alice").doc("gamesPublic/pub/branches/root").update({ ptn: "x" })
   );
@@ -162,10 +162,10 @@ const registeredAs = (uid, name) =>
     })
     .firestore();
 
-test("names: signed-in get; owner creates once; no update", async () => {
+test("names: anyone can get; owner creates once; no update", async () => {
   await seed((db) => db.doc("names/taken").set({ uid: "alice" }));
   await assertSucceeds(as("zed").doc("names/taken").get());
-  await assertFails(noAuth().doc("names/taken").get());
+  await assertSucceeds(noAuth().doc("names/taken").get());
   await assertSucceeds(
     registeredAs("bob", "Bobby").doc("names/bobby").set({ uid: "bob" })
   );
@@ -244,15 +244,15 @@ test("discordLinks: closed to every client", async () => {
   }
 });
 
-test("profiles: signed-in users can get and list; nobody can write", async () => {
+test("profiles: anyone can get and list; nobody can write", async () => {
   for (const table of ["profiles", "staging_profiles"]) {
     await seed((db) => db.doc(`${table}/x`).set({ name: "X" }));
     for (const db of [as("zed"), registeredAs("alice", "Alice")]) {
       await assertSucceeds(db.doc(`${table}/x`).get());
       await assertSucceeds(db.collection(table).get());
     }
-    await assertFails(noAuth().doc(`${table}/x`).get());
-    await assertFails(noAuth().collection(table).get());
+    await assertSucceeds(noAuth().doc(`${table}/x`).get());
+    await assertSucceeds(noAuth().collection(table).get());
     for (const db of [as("zed"), registeredAs("alice", "Alice"), noAuth()]) {
       await assertFails(db.doc(`${table}/new`).set({ name: "N" }));
       await assertFails(db.doc(`${table}/x`).update({ name: "N" }));
@@ -291,15 +291,15 @@ function mirroredGame({ isOpen = false, createdBy = null } = {}) {
   };
 }
 
-test("mirrored games: signed-in users can get and list; no auth cannot", async () => {
+test("mirrored games: anyone can get and list", async () => {
   for (const table of mirrorTables) {
     await seedGame(table, "m", mirroredGame());
     await assertSucceeds(as("zed").doc(`${table}/m`).get());
     await assertSucceeds(as("zed").collection(table).get());
     await assertSucceeds(as("zed").doc(`${table}/m/branches/root`).get());
-    await assertFails(noAuth().doc(`${table}/m`).get());
-    await assertFails(noAuth().collection(table).get());
-    await assertFails(noAuth().doc(`${table}/m/branches/root`).get());
+    await assertSucceeds(noAuth().doc(`${table}/m`).get());
+    await assertSucceeds(noAuth().collection(table).get());
+    await assertSucceeds(noAuth().doc(`${table}/m/branches/root`).get());
   }
 });
 
@@ -334,7 +334,7 @@ test("mirrored games: an open game cannot be deleted by its creator", async () =
   }
 });
 
-test("mirrored games: signed-in users can list those of a Discord id", async () => {
+test("mirrored games: anyone can list those of a Discord id", async () => {
   for (const table of mirrorTables) {
     await seedGame(table, "m", mirroredGame());
     const query = (db) =>
@@ -345,7 +345,7 @@ test("mirrored games: signed-in users can list those of a Discord id", async () 
         .limit(50);
     await assertSucceeds(query(as("zed")).get());
     await assertSucceeds(query(registeredAs("carol", "Carol")).get());
-    await assertFails(query(noAuth()).get());
+    await assertSucceeds(query(noAuth()).get());
   }
 });
 
@@ -365,7 +365,7 @@ const chatMessage = () => ({
   via: "discord",
 });
 
-test("chat: signed-in users can get one message and list a game's", async () => {
+test("chat: anyone can get one message and list a game's", async () => {
   for (const table of chatTables) {
     await seed((db) => db.doc(`${table}/m`).set(chatMessage()));
     const query = (db) =>
@@ -378,8 +378,8 @@ test("chat: signed-in users can get one message and list a game's", async () => 
       await assertSucceeds(db.doc(`${table}/m`).get());
       await assertSucceeds(query(db).get());
     }
-    await assertFails(noAuth().doc(`${table}/m`).get());
-    await assertFails(query(noAuth()).get());
+    await assertSucceeds(noAuth().doc(`${table}/m`).get());
+    await assertSucceeds(query(noAuth()).get());
   }
 });
 
@@ -693,5 +693,66 @@ test("requests: nobody can list them", async () => {
     await assertFails(db.collection(table).get());
     await assertFails(db.collection(table).where("uid", "==", "carol").get());
     await assertFails(noAuth().collection(table).get());
+  }
+});
+
+//#region Signed out
+
+const prefixes = ["", "staging_"];
+
+test("public games, their root branch, chat and profiles can be read signed out", async () => {
+  for (const prefix of prefixes) {
+    await seedGame(`${prefix}gamesPublic`, "x", mirroredGame());
+    await seed(async (db) => {
+      await db.doc(`${prefix}chat/x`).set(chatMessage());
+      await db.doc(`${prefix}profiles/x`).set({ name: "X" });
+    });
+    for (const table of ["gamesPublic", "chat", "profiles"]) {
+      await assertSucceeds(noAuth().doc(`${prefix}${table}/x`).get());
+      await assertSucceeds(noAuth().collection(`${prefix}${table}`).get());
+    }
+    const branches = noAuth().collection(`${prefix}gamesPublic/x/branches`);
+    await assertSucceeds(branches.doc("root").get());
+    // Nothing but the root
+    await assertFails(branches.doc("alice").get());
+    await assertFails(branches.get());
+  }
+});
+
+test("a name can be looked up signed out; names can't be listed", async () => {
+  await seed((db) => db.doc("names/taken").set({ uid: "alice" }));
+  await assertSucceeds(noAuth().doc("names/taken").get());
+  await assertSucceeds(noAuth().doc("names/free").get());
+  await assertFails(noAuth().collection("names").get());
+  await assertFails(
+    noAuth().collection("names").where("uid", "==", "alice").get()
+  );
+});
+
+test("signed out, nothing can be written", async () => {
+  const paths = ["names", "users"];
+  for (const prefix of prefixes) {
+    for (const table of ["gamesPublic", "chat", "profiles", "requests"]) {
+      paths.push(`${prefix}${table}`);
+    }
+    paths.push(`${prefix}gamesPublic/x/branches`);
+  }
+  for (const path of paths) {
+    await seed((db) => db.doc(`${path}/x`).set({ uid: null }));
+    const table = noAuth().collection(path);
+    await assertFails(table.doc("new").set({ uid: null }));
+    await assertFails(table.doc("x").update({ uid: "alice" }));
+    await assertFails(table.doc("x").delete());
+  }
+});
+
+test("signed out, private data stays closed", async () => {
+  const paths = ["users/x", "discordLinks/x", "requests/x"];
+  for (const path of [...paths, "staging_requests/x"]) {
+    await seed((db) => db.doc(path).set({ uid: null }));
+    await assertFails(noAuth().doc(path).get());
+  }
+  for (const prefix of prefixes) {
+    await assertFails(noAuth().collection(`${prefix}requests`).get());
   }
 });
