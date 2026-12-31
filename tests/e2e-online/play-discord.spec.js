@@ -1834,7 +1834,7 @@ test("an undo in Discord removes my unsent move on top of it", async ({
   await expectNothingAsked(page, id);
 });
 
-test("trimming my branches keeps my held move, which still sends", async ({
+test("trimming my branches takes my held move too, and undone, it still sends", async ({
   page,
 }) => {
   const { id } = await openAsPlayer(page, { scratchboard: true });
@@ -1866,11 +1866,21 @@ test("trimming my branches keeps my held move, which still sends", async ({
   await expectLocalPlies(page, [...PLIES, "d4", "~b2"]);
   await page.evaluate(() => window.setStatus());
 
+  // Only the moves really played are left
+  const heldPly = () =>
+    page.evaluate(() => window.app.$store.getters["online/heldPly"]?.text);
   await page.evaluate(() => window.app.$store.dispatch("game/TRIM_BRANCHES"));
-  await expectLocalPlies(page, [...PLIES, "d4"]);
-  expect(
-    await page.evaluate(() => window.app.$store.getters["online/heldPly"]?.text)
-  ).toBe("d4");
+  await expectLocalPlies(page, PLIES);
+  expect(await heldPly()).toBeUndefined();
+
+  await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+  await expectLocalPlies(page, [...PLIES, "d4", "~b2"]);
+  await page.evaluate(() => {
+    const { dispatch, state } = window.app.$store;
+    const { id } = state.game.ptn.allPlies.find(({ text }) => text === "d4");
+    return dispatch("game/GO_TO_PLY", { plyID: id, isDone: true });
+  });
+  expect(await heldPly()).toBe("d4");
 
   await submitButton(page).click();
   await expectRequestCount(id, 1);
