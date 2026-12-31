@@ -5,69 +5,84 @@
     v-on="$listeners"
   >
     <q-item-section v-if="!noThumbnail" side>
-      <GameThumbnail
-        v-if="option.editingTPS"
-        :tps="option.editingTPS"
-        :config="option.config"
-        class="rounded-borders"
-      />
-      <GameThumbnail
-        v-else-if="option.state.tps"
-        :tps="option.state.tps"
-        :hl="option.state.ply"
-        :plyIsDone="option.state.plyIsDone"
-        :config="option.config"
-        class="rounded-borders"
-      />
-      <div v-else style="width: 60px; height: 60px" />
-    </q-item-section>
-    <q-item-section side v-if="showIcon && icon">
-      <q-icon
-        :name="icon"
-        :color="iconColor"
-        :style="isPlaytakOption && !isPlaytakConnected ? 'opacity: 0.4' : ''"
-      >
+      <div class="relative-position">
+        <GameThumbnail
+          v-if="option.editingTPS"
+          :tps="option.editingTPS"
+          :config="option.config"
+          class="rounded-borders"
+        />
+        <GameThumbnail
+          v-else-if="option.state.tps"
+          :tps="option.state.tps"
+          :hl="option.state.ply"
+          :plyIsDone="option.state.plyIsDone"
+          :config="option.config"
+          class="rounded-borders"
+        />
+        <div v-else style="width: 60px; height: 60px" />
         <q-badge
-          v-if="unseen"
+          v-if="hasBadge"
           :text-color="primaryFG"
           :label="unseen"
           floating
         />
-      </q-icon>
+      </div>
     </q-item-section>
     <q-item-section class="fg-inherit">
       <div class="game-selector-text">
         <div class="game-selector-names">
-          <q-item-label>{{ option.label }}</q-item-label>
-          <template v-if="option.tags">
-            <q-item-label
-              v-if="option.tags.player1"
-              class="game-selector-player fg-inherit"
-            >
-              <q-icon name="player1">
-                <hint>{{ $t("Player1") }}</hint>
-              </q-icon>
-              <span class="ellipsis">{{ option.tags.player1 }}</span>
-              <span v-if="showRatings && option.tags.rating1" class="text-bold">
-                {{ option.tags.rating1 }}
-              </span>
+          <!-- Where the game is from, at the start of the title -->
+          <q-icon
+            v-if="hasIcon"
+            :name="icon"
+            :color="iconColor"
+            class="game-selector-source"
+            :class="{ 'is-offline': isPlaytakOption && !isPlaytakConnected }"
+          />
+          <q-badge
+            v-if="hasBadge && noThumbnail"
+            :text-color="primaryFG"
+            :label="unseen"
+          />
+          <div class="game-selector-title">
+            <q-item-label v-if="option.label">{{ option.label }}</q-item-label>
+            <template v-if="option.tags">
+              <q-item-label
+                v-if="option.tags.player1"
+                class="game-selector-player fg-inherit"
+              >
+                <q-icon name="player1">
+                  <hint>{{ $t("Player1") }}</hint>
+                </q-icon>
+                <span class="ellipsis">{{ option.tags.player1 }}</span>
+                <span
+                  v-if="showRatings && option.tags.rating1"
+                  class="text-bold"
+                >
+                  {{ option.tags.rating1 }}
+                </span>
+              </q-item-label>
+              <q-item-label
+                v-if="option.tags.player2"
+                class="game-selector-player fg-inherit"
+              >
+                <q-icon name="player2">
+                  <hint>{{ $t("Player2") }}</hint>
+                </q-icon>
+                <span class="ellipsis">{{ option.tags.player2 }}</span>
+                <span
+                  v-if="showRatings && option.tags.rating2"
+                  class="text-bold"
+                >
+                  {{ option.tags.rating2 }}
+                </span>
+              </q-item-label>
+            </template>
+            <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
+              <relative-time :value="datetime" class="fg-inherit" />
             </q-item-label>
-            <q-item-label
-              v-if="option.tags.player2"
-              class="game-selector-player fg-inherit"
-            >
-              <q-icon name="player2">
-                <hint>{{ $t("Player2") }}</hint>
-              </q-icon>
-              <span class="ellipsis">{{ option.tags.player2 }}</span>
-              <span v-if="showRatings && option.tags.rating2" class="text-bold">
-                {{ option.tags.rating2 }}
-              </span>
-            </q-item-label>
-          </template>
-          <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
-            <relative-time :value="datetime" class="fg-inherit" />
-          </q-item-label>
+          </div>
         </div>
         <div class="game-selector-details">
           <div class="game-selector-rules">
@@ -113,6 +128,20 @@
   .game-selector-names {
     flex: 1 1 0;
     min-width: 0;
+    display: flex;
+    align-items: flex-start;
+    column-gap: 4px;
+  }
+  .game-selector-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .game-selector-source {
+    flex: none;
+    height: 1.2em;
+    &.is-offline {
+      opacity: 0.4;
+    }
   }
   // On one line, its name cut short if need be
   .game-selector-player {
@@ -257,6 +286,12 @@ export default {
       } else {
         return null;
       }
+    },
+    hasIcon() {
+      return this.showIcon && Boolean(this.icon);
+    },
+    hasBadge() {
+      return this.hasIcon && Boolean(this.unseen);
     },
     // How many new moves there are, or that something else changed
     unseen() {

@@ -346,7 +346,7 @@ for (const width of [320, 375]) {
           // Past the row's edge, or over the button that closes the game
           overflow: Math.max(
             el.scrollWidth - el.clientWidth,
-            ...[...names.parentElement.querySelectorAll("*")].map(
+            ...[...names.closest(".q-item__section").querySelectorAll("*")].map(
               (part) =>
                 Math.floor(part.getBoundingClientRect().right) -
                 Math.ceil(
@@ -477,6 +477,44 @@ test("the selector lists online games as their tables do, and local ones by name
   await search(blackB, [blackB]);
   await search("PlayTak file", ["alice"]);
   await search("Our file", ["Our file"]);
+});
+
+test("an online game's row has its icon in the title, and its badge on the board", async ({
+  page,
+}) => {
+  const { b } = await openTwo(page);
+  await importPTN(page, "Our file", `[Size "6"]\n\n1. a1 f6\n`);
+  await setTakbotPlies(b, [...PLIES, "d4"]);
+  await expect(selectorBadge(page)).toHaveText("1", { timeout: TIMEOUT });
+  await field(page).click();
+  const rows = optionRows(page);
+  const local = rows.filter({ hasText: "Our file" });
+  const online = rows.filter({ hasText: takbotPlayers(b)[0] });
+  const icon = online.locator(".game-selector-source");
+  await expect(icon).toHaveCount(1);
+  await expect(online.locator(".q-badge")).toHaveText("1");
+  await expect(local.locator(".game-selector-source, .q-badge")).toHaveCount(0);
+
+  const sections = (row) => row.locator(".q-item__section");
+  expect(await sections(online).count()).toBe(await sections(local).count());
+  const box = (row, selector) => row.locator(selector).boundingBox();
+  const [source, title, badge, board, localTitle] = await Promise.all([
+    icon.boundingBox(),
+    online.locator(".q-icon").nth(1).boundingBox(),
+    box(online, ".q-badge"),
+    box(online, ".game-thumbnail"),
+    box(local, ".game-selector-title"),
+  ]);
+  // It starts where a local game's title does, level with the first line
+  expect(Math.abs(source.x - localTitle.x)).toBeLessThan(2);
+  expect(title.x).toBeGreaterThan(source.x + source.width);
+  const middle = ({ y, height }) => y + height / 2;
+  expect(Math.abs(middle(source) - middle(title))).toBeLessThan(3);
+  // On the board's top right corner
+  expect(badge.x).toBeLessThan(board.x + board.width);
+  expect(badge.x + badge.width).toBeGreaterThan(board.x + board.width);
+  expect(badge.y).toBeLessThan(board.y);
+  expect(badge.y + badge.height).toBeGreaterThan(board.y);
 });
 
 test("closing a game found by a search closes that game", async ({ page }) => {
