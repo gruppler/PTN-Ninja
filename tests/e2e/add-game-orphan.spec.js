@@ -11,7 +11,9 @@ test("adding a game whose name is taken by a stored game gets a new name", async
   page,
 }) => {
   await page.goto("/");
-  await page.waitForFunction(() => window.app && window.app.$store, {
+  // Once the app has opened the database: opened here first, it would be an
+  // empty one, which the app couldn't use
+  await page.waitForFunction(() => window.app?.$store?.state.game.init, null, {
     timeout: 30000,
   });
 
@@ -25,6 +27,8 @@ test("adding a game whose name is taken by a stored game gets a new name", async
           const db = request.result;
           const tx = db.transaction("games", "readwrite");
           tx.objectStore("games").put({
+            // What a local game is stored by
+            key: name,
             name,
             ptn: '[Size "8"]\n\n',
             lastSeen: new Date(),
