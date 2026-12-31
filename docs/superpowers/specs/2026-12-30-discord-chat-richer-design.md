@@ -2,7 +2,8 @@
 
 Follows plan 5 (`docs/superpowers/plans/2026-12-30-discord-chat.md`), which
 mirrors a game thread's chat as plain text and lets a signed-in Discord account
-post in it. Requested by the owner on 2026-12-30.
+post in it. Requested by the owner on 2026-12-30. Inline images and the viewer
+were added at the owner's request on 2026-12-31.
 
 ## Intent
 
@@ -11,8 +12,8 @@ in PTN Ninja do the ordinary things they'd do to their own messages in Discord.
 
 Two parts, each shippable alone:
 
-- **Part 1 — Reading:** formatting, mentions, custom emoji, and what a reply is
-  replying to.
+- **Part 1 — Reading:** formatting, mentions, custom emoji, what a reply is
+  replying to, and images.
 - **Part 2 — Acting:** editing and deleting your own messages, and reacting,
   from PTN Ninja.
 
@@ -28,11 +29,18 @@ Two parts, each shippable alone:
 4. From PTN Ninja, you can edit and delete the messages you sent from PTN
    Ninja, and add or remove a reaction on any message.
 5. Reactions made in Discord show in PTN Ninja with their counts.
+6. An image attached to a message shows in the chat, still shows after
+   Discord's own link to it has expired, and opens in a viewer that zooms, pans
+   and steps through the thread's images.
 
 ## Non-goals
 
-- Inline images, video, stickers and link embeds. Attachments stay links (and
-  their links may stop working; that's a separate problem).
+- Video, stickers, link embeds and other files. Attachments that aren't images
+  stay links, and those links stop working after about a day.
+- Sending images from PTN Ninja.
+- Copying the images of messages mirrored before this ships. They keep their
+  links, which may be dead.
+- Smaller copies for the chat. A thumbnail is the full image drawn small.
 - Replying to a specific message from PTN Ninja (see "What Discord won't
   allow").
 - A typing indicator, unread markers and notifications (plan 6).
@@ -87,6 +95,21 @@ These shape Part 2 and aren't ours to change.
    sign-in permissions, a stored token per user, and still can't react or edit
    through any scope Discord offers.
 
+**Keeping images**
+
+1. _takBot copies each image into our Firebase Storage_ as it mirrors the
+   message, and the message holds that address. **Chosen** (the owner's).
+2. _Keep Discord's link._ It carries a signature that expires after about a
+   day, so every image would break.
+3. _Ask Discord for a fresh link when someone looks._ Needs a function that
+   calls Discord for every reader, and shows nothing once the thread is gone.
+
+**The image viewer**
+
+1. _Port Northern Approach's_ `src/dialogs/ImageViewer.vue`. **Chosen** (the
+   owner's). It has no dependencies beyond Quasar.
+2. _Add a gallery library._ More to load, and a second look to theme.
+
 ## Part 1 — Reading
 
 ### What takBot stores
@@ -102,13 +125,75 @@ A chat document keeps every field it has now, and gains:
   display name). Empty maps are left out.
 - `replyTo` — for a reply: `{ id, discordId, name, text }`, where `text` is the
   first 120 characters of the answered message's plain text, or
-  `{ id, gone: true }` when it can't be fetched.
+  `{ id, gone: true }` when it can't be fetched. When the answered message has
+  images, their addresses are left out of `text`; if that leaves nothing, it's
+  the first image's file name **(my call)**.
+- `images` — the message's images, in order; left out when there are none:
+  `[{ id, name, contentType, width, height, spoiler, link, url }]`
+  - `id` is Discord's attachment id; `name` is the file name, cut at 200
+    characters; `width` and `height` are in pixels, as Discord gives them.
+  - `spoiler` is true when the sender hid the image behind a spoiler.
+  - `link` is Discord's own address, which expires.
+  - `url` is our copy's address, or null until there is one. An image with a
+    null `url` is shown as a link.
+
+An image's address is in `images`, so it isn't also appended to `content`. It
+stays in `text`, whose meaning doesn't change.
 
 `text` (the plain version) stays, for notifications, search, and messages no
 parser understands. Edits rewrite `content`, `mentions` and `text` together.
 
-Catch-up after a restart stores the same fields. Messages mirrored before this
-ships have no `content` and show their `text` as now **(my call: no backfill)**.
+Catch-up after a restart stores the same fields, and copies the images of what
+it stores. Messages mirrored before this ships have no `content` and show their
+`text` as now **(my call: no backfill)**.
+
+### Copying images
+
+**Which.** An attachment is an image when its content type is PNG, JPEG, GIF,
+WebP or AVIF: the ones every browser draws. SVG is left out because it can
+carry scripts, and HEIC because most browsers can't show it **(my call)**. It
+must also have a width and height, be at most 8 MB, and be among the message's
+first 10 images. Anything else stays a link in `content`, as now.
+
+**Where.** `<prefix>chat/<gameId>/<messageId>/<attachmentId>` in the project's
+bucket, where `<prefix>` is the mirror's `collectionPrefix` (`staging_` or
+nothing). A message's images share a folder, and so do a game's. The address
+stored in `url` is Firebase's plain download address for that path, with no
+token in it.
+
+**When.** The message is written first, with every `url` null, so copying never
+holds up the message. Then takBot copies its images, one at a time across the
+whole bot, straight from Discord to the bucket without holding a whole image in
+memory, and fills in each `url` as it lands. Until then the reader sees a link,
+usually for a second or two.
+
+**Edits and deletions.**
+
+- An edit that removes an attachment deletes our copy of it. The images that
+  stay keep theirs.
+- Attachments are compared by id, never by address, because Discord can sign
+  the same attachment's address anew.
+- Deleting a message in Discord deletes its copies, and removing a cancelled
+  game removes those of its whole chat.
+- If the message or attachment goes while its image is being copied, takBot
+  finds it has nowhere to put the address and deletes the copy.
+
+**When it goes wrong.**
+
+- A failed copy is tried three times in all, after 5 seconds and then a minute.
+  Discord refusing the address, or the image turning out larger than 8 MB,
+  isn't retried. The image then stays a link.
+- A failure is logged with the message's id, the image's id and a short reason.
+  Discord's address is never logged, as it holds a signature.
+- A restart between a message being written and its images being copied leaves
+  them as links. Nothing goes back for them **(my call)**.
+- A failed deletion is retried until takBot stops. One lost to a restart, or a
+  message deleted while takBot is down, leaves its copies behind, as such a
+  message itself is left behind today.
+
+Copying is on only when `mirror.json` names a `storageBucket`. Without one,
+attachments stay links in `content`, so takBot can ship before the bucket is
+ready.
 
 ### What PTN Ninja shows
 
@@ -128,6 +213,59 @@ ships have no `content` and show their `text` as now **(my call: no backfill)**.
 - A reply shows a one-line strip above the message: the answered author's name
   and `replyTo.text`, or "Original message was deleted". Pressing it scrolls
   to and briefly highlights that message if it's in the list.
+- An image is a thumbnail under the message's text, or on its own when there is
+  no text: at most 320 by 240 pixels, never enlarged, in its own proportions.
+  Its space is reserved from the stored width and height, so nothing moves as
+  images arrive. It loads only as it comes near the visible part of the list,
+  and its alt text is the file name.
+- An image with no `url`, or whose `url` fails to load, is a link named after
+  the file.
+- A spoiler image is covered until pressed, like spoiler text. The next press
+  opens it **(my call)**.
+
+The site is served with `Cross-Origin-Embedder-Policy: require-corp`, for the
+engines. A picture from another site is blocked under it unless it's asked for
+with `crossorigin="anonymous"`, as avatars already are. Our images need it, and
+so do custom emoji.
+
+### The image viewer
+
+Pressing a thumbnail opens the viewer on that image, over the whole window.
+
+Ported from Northern Approach:
+
+- the image fitted to the window, or at its own size if it's smaller;
+- zoom from 1× to 8×: wheel, pinch, the buttons, `+` and `-`; `0` or the
+  percentage resets; double-click zooms to the spot and back;
+- drag to pan when zoomed in;
+- previous and next, by button, arrow key or a sideways swipe, wrapping at the
+  ends, with "3 / 12" in the bar;
+- the file name, full screen on or off (remembered), open in a new tab, close.
+
+The gallery is every image of ours in the messages the chat has loaded (the
+latest 200), oldest first. It leaves out images that failed to load and spoilers
+not yet uncovered. It follows the chat while open: a new image joins the end,
+and the one on screen stays put. If that one is deleted, the nearest takes its
+place, and the viewer closes when none are left.
+
+Different here:
+
+- **The viewer hears keys before the game does.** PTN Ninja's hotkeys take the
+  arrow keys, Escape and others ahead of everything on the page, so a straight
+  port would step through the game's moves behind the viewer. While it's open,
+  no key reaches the board.
+- **It's part of the Chat tab, not a page address.** Northern Approach opens it
+  through a route with the image list in the address. The Chat tab lives at the
+  game's own address, which its dialogs' addresses replace.
+
+Left out:
+
+- _The Back button closing it_, which came with the route.
+- _A smaller picture first, then the original._ There's only one copy of each
+  image here.
+- _`imageGallery.js` finding images by searching the page._ The list comes from
+  the messages.
+- _Opening a single image with no list._ A list of one does the same.
 
 **The parser** is a library chosen during planning, after checking it's
 maintained, returns a tree (not HTML), handles Discord's rules (not
@@ -210,12 +348,48 @@ see which PTN Ninja users chose it. This is the limit described above, and the o
 
 ## Rules and limits
 
+- `storage.rules`, new to the project: anyone may get a file under
+  `chat/` or `staging_chat/`, as anyone may read the chat; nobody may list
+  files; no client may write or delete. takBot's service account isn't held to
+  these rules. Everything else in the bucket is closed to clients.
 - `chat` documents stay written only by takBot. The three new request types are
   added to the request rule with exact payload keys and sizes
   (`messageId` up to 32 characters, `text` 1 to 2,000, `emoji` up to 64, `on`
   Boolean).
 - A chat document's size is bounded: `content` 4,000, `mentions` at most 50
-  entries, `reactions` at most 20 emoji with `ptn` at most 50 ids each.
+  entries, `images` at most 10, `reactions` at most 20 emoji with `ptn` at most
+  50 ids each.
+- An image is at most 8 MB, checked against the size Discord gives and again as
+  it's copied.
+
+## What images cost
+
+- **Money.** The project's `appspot.com` bucket includes 5 GB stored and 1 GB
+  downloaded a day at no charge; beyond that it's roughly $0.03 per GB stored a
+  month and $0.12 per GB downloaded. A hundred 2 MB images a month is 2.4 GB a
+  year. Downloads matter more: one reader scrolling past fifty such images
+  fetches 100 MB.
+- **What keeps downloads down.** Images off screen aren't fetched, and a browser
+  keeps each one for a year. Only the reader's own browser may keep it, so a
+  deleted image isn't served from a shared cache.
+- **If it's not enough,** the next step is a smaller copy for the chat, with the
+  original only in the viewer.
+- **takBot's host** has little memory, so images are streamed one at a time and
+  the Storage library is loaded only when the first image arrives.
+
+## Rollout
+
+The owner's steps; the plan has them in full.
+
+1. Repair the bucket's link to Firebase. On 2026-12-31 Firebase Storage answered
+   every request for `ptn-ninja.appspot.com` with error 412, "A required service
+   account is missing necessary permissions". Until that's fixed no image can be
+   shown, whatever takBot does.
+2. Look at what the bucket holds and at its present rules, which ours replace.
+3. Let the `takbot-mirror` service account create, delete and list files in the
+   bucket.
+4. Push `online`, whose deploy publishes the storage rules.
+5. Add `storageBucket` to the host's `mirror.json`, then deploy takBot.
 
 ## Decisions
 
@@ -224,10 +398,16 @@ and editing, deleting and reacting from PTN Ninja. Reactions
 made from PTN Ninja showing in Discord as takBot's are fine. Deleting a message
 typed in Discord is left out.
 
+The owner's (2026-12-31): images show in the chat, takBot keeps a copy of each
+in our own storage, and pressing one opens a viewer ported from Northern
+Approach.
+
 Mine, marked above: no backfill; fall back to a hand-written subset if no
 parser passes; edit and delete only for messages sent from PTN Ninja; edits
 and deletes share sending's rate limit; Discord-side reactors aren't tracked
-individually; reaction limits.
+individually; reaction limits. For images: which types count; 8 MB and 10 per
+message; no second attempt after a restart; spoiler images stay covered;
+a reply to a bare image names the file.
 
 ## Open question for the owner
 
@@ -237,6 +417,7 @@ notifications?
 ## Left to the builder
 
 - The parser library, the render component's structure, and chip styling.
+- How thumbnails sit side by side when a message has several.
 - The emoji picker's contents and layout.
 - How the message menu opens on touch and with a mouse.
 
@@ -247,6 +428,14 @@ notifications?
 - A mention of a member shows their name; one of the reader shows highlighted;
   a custom emoji shows its image and falls back to `:name:` when it fails.
 - A reply shows its strip; the strip of a deleted original says so.
+- An image posted in Discord shows in PTN Ninja, and still shows two days later.
+  The list doesn't move as it loads.
+- Deleting that message in Discord removes the file from the bucket; so does
+  editing one image out of a message, for that image only.
+- With copying made to fail, the message still arrives, with a link, and the log
+  holds no Discord address.
+- The viewer zooms, pans, steps through the thread's images and closes on
+  Escape, and the game's position hasn't changed.
 - Editing a PTN Ninja message changes it in Discord and in both apps, marked
   edited; a typed `@everyone` in an edit pings nobody.
 - A request to edit or delete someone else's message, or a Discord-typed one,
