@@ -77,7 +77,8 @@
         <q-separator vertical />
 
         <!-- Undo Button: removes the last unsent ply. With none, takBot
-             takes back my last sent move, without asking the opponent. -->
+             takes back my last sent move, once confirmed, without asking the
+             opponent. -->
         <q-btn
           class="undo-button"
           @touchstart="vibrate"
@@ -96,7 +97,7 @@
 
         <!-- Draw Button: offers a draw. It's lit while an offer is pending:
              it then withdraws mine, or accepts the opponent's, which can't
-             be declined. -->
+             be declined. Each is confirmed first. -->
         <q-btn
           class="draw-button"
           :class="{
@@ -287,7 +288,13 @@ export default {
       if (this.canUndo) {
         this.undo();
       } else if (this.canUndoSent) {
-        this.askTakbot("undo", "UNDO_MOVE");
+        const count = this.syncedPlyCount;
+        this.confirm("Undo", "confirm.undoMove", () => {
+          // The opponent may have answered the move since then
+          if (this.canUndoSent && this.syncedPlyCount === count) {
+            this.askTakbot("undo", "UNDO_MOVE");
+          }
+        });
       }
     },
     draw() {
@@ -315,7 +322,12 @@ export default {
           this.askTakbot("draw", "OFFER_DRAW")
         );
       } else {
-        this.askTakbot("draw", "OFFER_DRAW");
+        this.confirm("Offer Draw", "confirm.offerDraw", () => {
+          // If the opponent has offered one since then, this would accept it
+          if (this.canDraw && !this.drawOffer) {
+            this.askTakbot("draw", "OFFER_DRAW");
+          }
+        });
       }
     },
     // Ask takBot to act. The button of the request's type is busy until takBot

@@ -547,6 +547,15 @@ test("my move can be taken back until the opponent replies", async ({
   await expectHint(page, "undo", "Undo");
 
   await control(page, "undo").click();
+  await expect(dialog(page)).toContainText("Take back your last move?");
+  await answerDialog(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(await requestsFor(id)).toEqual([]);
+  await expect(control(page, "undo")).toBeEnabled();
+
+  await control(page, "undo").click();
+  await answerDialog(page, "OK");
   await expectRequest(id, "undo", 4);
   stopTakbot();
   takbot(id, {
@@ -564,12 +573,67 @@ test("my move can be taken back until the opponent replies", async ({
   await expect(control(page, "undo")).toBeDisabled();
 });
 
-test("a draw is offered, and shown as mine", async ({ page }) => {
+test("a move the opponent answers while its undo is being confirmed stays", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 });
+  await expect(control(page, "undo")).toBeEnabled({ timeout: TIMEOUT });
+  await control(page, "undo").click();
+  await expect(dialog(page)).toBeVisible();
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"], { tps: AFTER_B2 });
+  await expectLocalPlies(page, [...PLIES, "d4", "b2"]);
+  await answerDialog(page, "OK");
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+test("Undo removes an unsent move at once, without asking", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await control(page, "undo").click();
+  await expectLocalPlies(page, PLIES);
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+test("a draw offered by the opponent meanwhile isn't accepted by offering one", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await control(page, "draw").click();
+  await expect(dialog(page)).toContainText("Offer a draw?");
+  await setDrawOffer(id, 1);
+  await expect(control(page, "draw")).toHaveClass(/opponent-request/, {
+    timeout: TIMEOUT,
+  });
+  await answerDialog(page, "OK");
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toEqual([]);
+});
+
+test("a draw is offered once confirmed, and shown as mine", async ({
+  page,
+}) => {
   const { id } = await openAsPlayer(page);
   await expectHint(page, "draw", "Offer Draw");
   await expect(control(page, "draw")).not.toHaveClass(/request-pending/);
 
   await control(page, "draw").click();
+  await expect(dialog(page)).toContainText("Offer a draw?");
+  await answerDialog(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(await requestsFor(id)).toEqual([]);
+  await expect(control(page, "draw")).toBeEnabled();
+  await expect(control(page, "draw")).not.toHaveClass(/request-pending/);
+
+  await control(page, "draw").click();
+  await answerDialog(page, "OK");
   await expectRequest(id, "draw", 3);
   takbot(id, { status: "done", apply: () => setDrawOffer(id, 2) });
 

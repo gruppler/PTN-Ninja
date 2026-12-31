@@ -664,6 +664,7 @@ export default {
       "Replace your settings with the file's and reload? Scrolling, layout and 2D or 3D view settings you've set on this device are kept.",
     mergeSavedResults:
       "Combine the saved results of {from} with those of {to}? This affects 1 position. | Combine the saved results of {from} with those of {to}? This affects {count} positions.",
+    offerDraw: "Offer a draw?",
     resign: "Are you sure you want to resign?",
     resetEmbed: "Reset embed settings to default?",
     resetGame: "Reset the game?",
@@ -672,6 +673,7 @@ export default {
     resetMaterials: "Reset the materials?",
     resetPNG: "Reset image export settings to default?",
     resetTheme: "Reset the theme?",
+    undoMove: "Take back your last move?",
     withdrawDraw: "Withdraw your draw offer?",
   },
 
