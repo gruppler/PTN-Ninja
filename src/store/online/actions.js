@@ -29,17 +29,40 @@ if (process.env.GAMES_PREFIX) {
 // One init promise per store instance (`this` in an action is the store)
 const initPromises = new WeakMap();
 
-// The claims of the token the SDK has stored, for when it can't be renewed
+// The accounts whose stored token was reported as unreadable
+const unreadableTokens = new WeakSet();
+
+// The claims of the token the SDK has stored, for when it can't be renewed. One
+// that can't be read has none, rather than keeping the app from starting
 const storedClaims = (user) => {
-  const payload = user.toJSON().stsTokenManager.accessToken.split(".")[1];
-  const binary = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(bytes));
+  try {
+    const payload = user.toJSON().stsTokenManager.accessToken.split(".")[1];
+    const binary = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch (error) {
+    if (!unreadableTokens.has(user)) {
+      unreadableTokens.add(user);
+      console.error("Couldn't read the stored token:", error);
+    }
+    return {};
+  }
 };
 
-// Commit the signed-in account, with its Discord account as its token says
+// Commit that nobody is signed in: a spectator of every online game
+const commitNobody = (commit) => {
+  commit("SET_USER", null);
+  commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
+};
+
+// Commit the signed-in account, with its Discord account as its token says, or
+// that there's none. Returns whether an account was committed
 const commitUser = async (commit) => {
   const user = auth.currentUser;
+  if (!user) {
+    commitNobody(commit);
+    return false;
+  }
   let claims;
   try {
     ({ claims } = await user.getIdTokenResult());
@@ -65,12 +88,6 @@ const commitUser = async (commit) => {
   return true;
 };
 
-// Commit that nobody is signed in: a spectator of every online game
-const commitNobody = (commit) => {
-  commit("SET_USER", null);
-  commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
-};
-
 // The signed-in user, for what only an account can do
 const requireUser = () => {
   if (!auth.currentUser) {
@@ -90,7 +107,7 @@ export const INIT = function ({ commit, dispatch, rootState }) {
       try {
         if (
           user &&
-          storedClaims(user).firebase.sign_in_provider === "anonymous"
+          storedClaims(user).firebase?.sign_in_provider === "anonymous"
         ) {
           // Left from when visitors were signed in as guests. Being signed out
           // comes back here
@@ -132,8 +149,12 @@ export const REFRESH_USER = async ({ commit }) => {
   await commitUser(commit);
 };
 
-// The sign-in under way at Discord: { state, returnTo }, in sessionStorage
+// The sign-in under way at Discord: { state, returnTo, at }, in localStorage,
+// as Discord may send the person back to another tab
 const DISCORD_REQUEST = "discordAuth";
+
+// How long there is to finish it
+const DISCORD_REQUEST_MS = 10 * 60 * 1000;
 
 const discordRedirectURI = () => `${window.location.origin}/auth/discord`;
 
@@ -146,8 +167,8 @@ const discordClientID = () =>
 
 // The stored request, which is good for one attempt only
 const takeDiscordRequest = () => {
-  const stored = sessionStorage.getItem(DISCORD_REQUEST);
-  sessionStorage.removeItem(DISCORD_REQUEST);
+  const stored = localStorage.getItem(DISCORD_REQUEST);
+  localStorage.removeItem(DISCORD_REQUEST);
   return JSON.parse(stored);
 };
 
@@ -165,7 +186,10 @@ export const DISCORD_START = async (
     window.crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, "0")
   ).join("");
-  sessionStorage.setItem(DISCORD_REQUEST, JSON.stringify({ state, returnTo }));
+  localStorage.setItem(
+    DISCORD_REQUEST,
+    JSON.stringify({ state, returnTo, at: Date.now() })
+  );
   const query = new URLSearchParams({
     client_id: clientID,
     response_type: "code",
@@ -188,7 +212,8 @@ export const DISCORD_FINISH = async (
     // Only the answer to a request made here is used: anyone can send someone
     // to the return address with a code of their own, to sign them in to the
     // sender's account or connect the sender's Discord to theirs
-    if (!request || !request.state || request.state !== state) {
+    const isCurrent = request && Date.now() - request.at < DISCORD_REQUEST_MS;
+    if (!isCurrent || !request.state || request.state !== state) {
       throw new Error("Discord sign-in expired");
     }
     if (discordError === "access_denied") {
@@ -214,7 +239,7 @@ export const DISCORD_FINISH = async (
       console.error("Failed to refresh the user:", error.code);
       if (result === "signedIn") {
         await commitUser(commit);
-      } else {
+      } else if (online.user) {
         // The token doesn't say yet, but the server did
         const account = {
           ...online.user,
@@ -245,7 +270,9 @@ export const CLAIM_NAME = async ({ commit, dispatch, state }, name) => {
   } catch (error) {
     // The name is theirs all the same
     console.error("Failed to refresh the user:", error.code);
-    commit("SET_USER", { ...state.user, displayName: claimed });
+    if (state.user) {
+      commit("SET_USER", { ...state.user, displayName: claimed });
+    }
   }
   return claimed;
 };
@@ -1569,11 +1596,9 @@ export const LISTEN_MY_GAMES = async function (
   { limit, next, error } = {}
 ) {
   const user = state.user;
-  if (!user) {
-    return [];
-  }
-  if (!user.discordId) {
-    // Disconnected: stop following the games of the account that was linked
+  if (!user || !user.discordId) {
+    // Signed out or disconnected: stop following the games of the account that
+    // was linked
     dispatch("UNLISTEN", "myGames/discord");
     commit("CLEAR_LIST", "gamesMineDiscord");
     return [];

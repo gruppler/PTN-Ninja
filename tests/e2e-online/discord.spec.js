@@ -667,7 +667,14 @@ const notice = (page, text) =>
   page.locator(".q-notification", { hasText: text });
 
 const storedRequest = (page) =>
-  page.evaluate(() => sessionStorage.getItem("discordAuth"));
+  page.evaluate(() => localStorage.getItem("discordAuth"));
+
+/** Store a sign-in begun `minutes` ago, as DISCORD_START does */
+const storeRequest = (page, { state, returnTo, minutes = 0 }) =>
+  page.evaluate(
+    (request) => localStorage.setItem("discordAuth", JSON.stringify(request)),
+    { state, returnTo, at: Date.now() - minutes * 60000 }
+  );
 
 async function clearDiscord(uid) {
   const response = await fetch(
@@ -813,6 +820,97 @@ test("logging out leaves nobody signed in", async ({ page }) => {
   expect(await nobody()).toEqual(expected);
 });
 
+/** Garble the token that Auth has stored for the signed-in account */
+const garbleStoredToken = (page) =>
+  page.evaluate(async () => {
+    const result = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const database = await result(indexedDB.open("firebaseLocalStorageDb"));
+    const store = database
+      .transaction("firebaseLocalStorage", "readwrite")
+      .objectStore("firebaseLocalStorage");
+    const [record] = await result(store.getAll());
+    record.value.stsTokenManager.accessToken = "garbled";
+    await result(store.put(record));
+    database.close();
+  });
+
+test("a stored token that can't be read doesn't keep the app from starting", async ({
+  page,
+}) => {
+  const { uid } = await signInRegistered(page);
+  // Done from a page without the app, whose Auth would write it anew
+  await page.goto("/icons/favicon-16x16.png");
+  await garbleStoredToken(page);
+  // Offline, so that Auth keeps the account as it was stored
+  await page.route(`${AUTH}/**`, (route) => route.abort());
+  const errors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && /stored token/.test(message.text())) {
+      errors.push(message.text());
+    }
+  });
+  await page.goto("/");
+  await waitForUser(page);
+  expect(await getUser(page)).toMatchObject({ uid, discordId: null });
+  expect(errors).toHaveLength(1);
+});
+
+test("an account signed out while it was being changed is nobody", async ({
+  page,
+}) => {
+  await signInRegistered(page);
+  await page.route(/accounts:update|setAccountInfo/, async (route) => {
+    await page.evaluate(() => window.auth.signOut());
+    await route.abort();
+  });
+  const code = await page.evaluate(() =>
+    window.app.$store
+      .dispatch("online/UPDATE_ACCOUNT", { email: "new@example.com" })
+      .then(
+        () => null,
+        (error) => error.code || String(error)
+      )
+  );
+  // Why it failed, not that there's no account to read
+  expect(code).toBe("auth/network-request-failed");
+  expect(await getUser(page)).toBe(null);
+});
+
+test("a connection answered to nobody makes no account", async ({ page }) => {
+  await interceptDiscord(page);
+  await interceptCallable(page, "discordAuth", () => ({
+    result: { result: "connected", discordId: "1", discordName: "Nobody" },
+  }));
+  await openApp(page);
+  await startDiscord(page, { returnTo: "/settings" });
+  await waitForReturn(page, "/settings");
+  expect(await getUser(page)).toBe(null);
+});
+
+test("with nobody signed in, their games are no longer followed", async ({
+  page,
+}) => {
+  await signInWithDiscord(page, discordAccount());
+  const followed = await page.evaluate(async () => {
+    const { dispatch, commit, state } = window.app.$store;
+    const isFollowed = () => "myGames/discord" in state.online.listeners;
+    await dispatch("online/LISTEN_MY_GAMES", { limit: 50 });
+    const before = isFollowed();
+    commit("online/SET_USER", null);
+    commit("online/SET", {
+      stateKey: "gamesMineDiscord",
+      doc: { id: "left" },
+    });
+    await dispatch("online/LISTEN_MY_GAMES", { limit: 50 });
+    return [before, isFollowed(), Object.keys(state.online.gamesMineDiscord)];
+  });
+  expect(followed).toEqual([true, false, []]);
+});
+
 test("connecting Discord keeps the registered account signed in", async ({
   page,
 }) => {
@@ -880,12 +978,7 @@ test("a return address with a forged state calls nothing", async ({ page }) => {
   expect(await getUser(page)).toBe(null);
 
   // With one started, which the attempt uses up
-  await page.evaluate(() =>
-    sessionStorage.setItem(
-      "discordAuth",
-      JSON.stringify({ state: "0".repeat(32), returnTo: "/login" })
-    )
-  );
+  await storeRequest(page, { state: "0".repeat(32), returnTo: "/login" });
   await page.goto("/auth/discord?code=x&state=forged");
   await waitForReturn(page, "/login");
   await expect(notice(page, EXPIRED)).toBeVisible();
@@ -908,6 +1001,62 @@ test("a return address works only once", async ({ page }) => {
   await expect(notice(page, EXPIRED)).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(await getUser(page)).toMatchObject({ uid });
+});
+
+test("a return in another tab finishes the sign-in", async ({
+  page,
+  context,
+}) => {
+  const name = `Disc${unique()}`;
+  // The first tab stays where it is: Discord's page goes on elsewhere
+  const asked = [];
+  await page.route("https://discord.com/oauth2/authorize**", (route) => {
+    asked.push(new URL(route.request().url()));
+    return route.fulfill({ status: 204 });
+  });
+  await openApp(page);
+  await startDiscord(page, { returnTo: "/account" });
+  await expect.poll(() => asked.length, { timeout: TIMEOUT }).toBe(1);
+  const state = asked[0].searchParams.get("state");
+
+  const other = await context.newPage();
+  const { calls, uids } = await interceptSignIn(other, discordAccount(), name);
+  await other.goto(`/auth/discord?code=x&state=${state}`);
+  await waitForReturn(other, "/account");
+  await expect(notice(other, "Signed in with Discord")).toBeVisible();
+  expect(calls).toHaveLength(1);
+  expect(await getUser(other)).toMatchObject({ uid: uids[0] });
+  expect(await storedRequest(page)).toBe(null);
+
+  // In either tab, only once
+  const again = await interceptCallable(page, "discordAuth");
+  await page.goto(`/auth/discord?code=x&state=${state}`);
+  await waitForReturn(page, "/");
+  await expect(notice(page, EXPIRED)).toBeVisible();
+  expect(again).toEqual([]);
+});
+
+test("a sign-in begun more than ten minutes ago has expired", async ({
+  page,
+}) => {
+  await signInRegistered(page);
+  const calls = await interceptCallable(page, "discordAuth", () => ({
+    result: { result: "connected", discordName: "Late" },
+  }));
+  const state = "0".repeat(32);
+  const back = `/auth/discord?code=x&state=${state}`;
+  await storeRequest(page, { state, returnTo: "/settings", minutes: 11 });
+  await page.goto(back);
+  await waitForReturn(page, "/settings");
+  await expect(notice(page, EXPIRED)).toBeVisible();
+  expect(await storedRequest(page)).toBe(null);
+  expect(calls).toEqual([]);
+
+  await storeRequest(page, { state, returnTo: "/settings", minutes: 9 });
+  await page.goto(back);
+  await waitForReturn(page, "/settings");
+  await expect(notice(page, "Discord connected")).toBeVisible();
+  expect(calls).toHaveLength(1);
 });
 
 test("cancelling at Discord calls nothing", async ({ page }) => {
