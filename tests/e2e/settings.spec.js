@@ -1,6 +1,6 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
-const { test, expect, openApp } = require("./helpers");
+const { test: base, expect, openApp } = require("./helpers");
 
 /** In the page: have no WebGL, so that no 3D scene is made */
 function noWebGL() {
@@ -14,13 +14,19 @@ function noWebGL() {
 // do without: the 2.5D board shows in its place. WebGL is software here, and
 // making a scene holds the page for seconds; leaving 3D while one is being made
 // and coming back, as tests that share the page do, held it for half a minute.
-const WITHOUT_SCENE = new WeakSet();
-test.beforeEach(async ({ page }) => {
-  if (!WITHOUT_SCENE.has(page)) {
-    WITHOUT_SCENE.add(page);
-    await page.addInitScript(noWebGL);
-    await page.evaluate(noWebGL);
-  }
+//
+// An init script can't be taken back, so it's given to the page as a fixture of
+// the worker: other specs, without it, are run by other workers, on their own
+// pages.
+const test = base.extend({
+  sharedPage: [
+    async ({ sharedPage }, use) => {
+      await sharedPage.addInitScript(noWebGL);
+      await sharedPage.evaluate(noWebGL);
+      await use(sharedPage);
+    },
+    { scope: "worker" },
+  ],
 });
 
 /**
