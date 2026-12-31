@@ -27,7 +27,12 @@
         :color="iconColor"
         :style="isPlaytakOption && !isPlaytakConnected ? 'opacity: 0.4' : ''"
       >
-        <q-badge v-if="unseen" :label="unseen" floating />
+        <q-badge
+          v-if="unseen"
+          :text-color="primaryFG"
+          :label="unseen"
+          floating
+        />
       </q-icon>
     </q-item-section>
     <q-item-section class="fg-inherit">
@@ -159,6 +164,9 @@ export default {
     unseen() {
       const unseen = this.option.config.unseen;
       return unseen === true ? "!" : unseen;
+    },
+    primaryFG() {
+      return this.$store.state.ui.theme.primaryDark ? "textLight" : "textDark";
     },
     komi() {
       return (

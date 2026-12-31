@@ -104,7 +104,7 @@
         <div class="row q-gutter-sm">
           <q-badge
             v-if="unseenCount"
-            text-color="ui"
+            :text-color="primaryFG"
             :label="unseenCount"
             class="q-mr-sm"
           />
@@ -268,6 +268,9 @@ export default {
           }
         }
       }
+    },
+    primaryFG() {
+      return this.$store.state.ui.theme.primaryDark ? "textLight" : "textDark";
     },
     unseenCount() {
       return this.games.filter((game) => game.config?.unseen).length;

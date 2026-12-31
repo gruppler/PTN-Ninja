@@ -297,6 +297,63 @@ test("nothing but the badge tells of a background game", async ({ page }) => {
   expect((await listedIDs(page))[0]).toBe(a);
 });
 
+/** The contrast ratio of an element's text with its background */
+const contrast = (locator) =>
+  locator.evaluate((el) => {
+    const { color, backgroundColor } = getComputedStyle(el);
+    const [a, b] = [color, backgroundColor].map((value) => {
+      const [red, green, blue] = value
+        .match(/[\d.]+/g)
+        .slice(0, 3)
+        .map((part) => {
+          const c = part / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    });
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+
+test("the badges' text can be read on dark and light primary colours", async ({
+  page,
+}) => {
+  const { b } = await openTwo(page);
+  await deleteTakbotGame(b);
+  await expectBadge(page, b, "!");
+  const themes = await page.evaluate(() => {
+    const { getters } = window.app.$store;
+    const isDark = (id) => getters["ui/theme"](id).primaryDark;
+    const light = getters["ui/themes"].find(({ id }) => !isDark(id));
+    return [
+      { id: "backlit", isDark: isDark("backlit") },
+      { id: light.id, isDark: isDark(light.id) },
+    ];
+  });
+  expect(themes.map(({ isDark }) => isDark)).toEqual([true, false]);
+  for (const { id } of themes) {
+    await page.evaluate(
+      (id) => window.app.$store.dispatch("ui/SET_UI", ["themeID", id]),
+      id
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.id))
+      .toBe(id);
+    await expect
+      .poll(() => contrast(selectorBadge(page)), { message: `field, ${id}` })
+      .toBeGreaterThan(4.5);
+    await page.locator(".game-selector .q-field__native").click();
+    const badge = page.locator(".game-selector-option .q-badge");
+    await expect
+      .poll(() => contrast(badge), { message: `row, ${id}` })
+      .toBeGreaterThan(4.5);
+    await page
+      .locator(".q-header .q-toolbar")
+      .first()
+      .click({ force: true, position: { x: 2, y: 2 } });
+    await expect(badge).toHaveCount(0);
+  }
+});
+
 test("a background game ended in Discord has a badge, and its notice once it's opened", async ({
   page,
 }) => {
