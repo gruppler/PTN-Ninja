@@ -78,12 +78,6 @@ const routes = [
     props: true,
   },
   {
-    name: "privateGame",
-    path: "/p/:gameID/:branchID?/:plyIndex?",
-    component: () => import("layouts/Main"),
-    props: true,
-  },
-  {
     name: "auth",
     path: "/auth",
     component: () => import("pages/Auth"),
@@ -199,11 +193,6 @@ const routes = [
         name: "info-edit",
         path: "/info/edit",
         component: () => import("../dialogs/EditGame"),
-      },
-      {
-        name: "join",
-        path: "/join",
-        component: () => import("../dialogs/JoinGame"),
       },
       {
         name: "login",

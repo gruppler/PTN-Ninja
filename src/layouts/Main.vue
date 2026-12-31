@@ -868,22 +868,17 @@ export default {
         this.maybeShowChangelog();
       }
     },
-    // Open the online game from a /g/ or /p/ link, and offer to join it once
+    // Open the online game from a /g/ link
     async openLinkedGame() {
       const id = this.gameID;
-      const isPrivate = this.$route.name === "privateGame";
-      let offerJoin = false;
       try {
         await this.$store.dispatch("online/INIT");
-        offerJoin = await openOnlineGame({ id, isPrivate });
+        await openOnlineGame({ id });
       } catch (error) {
         console.error(error);
         this.notifyError("Game unavailable");
       }
       await this.$router.replace("/").catch(() => {});
-      if (offerJoin) {
-        this.$router.push({ name: "join" });
-      }
     },
     clickNotification(event) {
       if (

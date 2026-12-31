@@ -97,16 +97,6 @@ export default {
         await this.$store.dispatch("game/RENAME_CURRENT_GAME", name);
       }
 
-      // if (this.$game.config.id) {
-      //   this.loading = true;
-      //   try {
-      //     await this.$store.dispatch("online/UPDATE_GAME", this.$game.json);
-      //     this.loading = false;
-      //   } catch (error) {
-      //     this.loading = false;
-      //     this.error = error;
-      //   }
-      // }
       this.showAll = false;
       this.close();
     },

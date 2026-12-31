@@ -168,21 +168,8 @@
           v-show="isVisible('player1', 'rating1')"
           class="row q-gutter-md q-mb-md"
         >
-          <!-- Player 1 Account -->
-          <PlayerName
-            v-if="game && game.config.isOnline && player === 1"
-            v-show="isVisible('player1')"
-            class="col-grow"
-            v-model="tags.player1"
-            :player="player"
-            :is-private="game.config.isPrivate"
-            hide-bottom-space
-            hide-hint
-          />
-
           <!-- Player 1 Name -->
           <q-input
-            v-else
             v-show="isVisible('player1')"
             class="col-grow"
             v-model="tags.player1"
@@ -195,14 +182,7 @@
             filled
           >
             <template v-slot:prepend>
-              <q-icon
-                :name="
-                  $store.getters['ui/playerIcon'](
-                    1,
-                    game && game.config.isPrivate
-                  )
-                "
-              />
+              <q-icon :name="$store.getters['ui/playerIcon'](1)" />
             </template>
           </q-input>
 
@@ -230,21 +210,8 @@
         </div>
 
         <div class="row q-gutter-md">
-          <!-- Player 2 Account -->
-          <PlayerName
-            v-if="game && game.config.isOnline && player === 2"
-            v-show="isVisible('player2')"
-            class="col-grow"
-            v-model="tags.player2"
-            :player="player"
-            :is-private="game.config.isPrivate"
-            hide-bottom-space
-            hide-hint
-          />
-
           <!-- Player 2 Name -->
           <q-input
-            v-else
             v-show="isVisible('player2')"
             class="col-grow"
             v-model="tags.player2"
@@ -257,14 +224,7 @@
             filled
           >
             <template v-slot:prepend>
-              <q-icon
-                :name="
-                  $store.getters['ui/playerIcon'](
-                    2,
-                    game && game.config.isPrivate
-                  )
-                "
-              />
+              <q-icon :name="$store.getters['ui/playerIcon'](2)" />
             </template>
           </q-input>
 
@@ -748,7 +708,6 @@
 </template>
 
 <script>
-import PlayerName from "./PlayerName";
 import PlyPreview from "./PlyPreview";
 import Result from "../PTN/Result";
 
@@ -761,7 +720,7 @@ import { map, throttle } from "lodash";
 
 export default {
   name: "GameInfo",
-  components: { PlayerName, PlyPreview, Result },
+  components: { PlyPreview, Result },
   props: {
     values: Object,
     showAll: Boolean,
@@ -940,18 +899,6 @@ export default {
           this.name = this.generatedName;
         }
         this.name = this.$store.getters["game/uniqueName"](this.name, true);
-      }
-
-      if (
-        this.game &&
-        this.game.config.isOnline &&
-        this.game.config.isPrivate &&
-        (this.player === 1 || this.player === 2)
-      ) {
-        this.$store.dispatch("ui/SET_UI", [
-          "playerName",
-          this.tags["player" + this.player],
-        ]);
       }
 
       this.$emit("submit", {

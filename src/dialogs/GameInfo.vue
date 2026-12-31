@@ -69,10 +69,7 @@
             size="md"
             style="font-size: 32px"
           />
-          <q-icon
-            v-else
-            :name="$store.getters['ui/playerIcon'](1, game.config.isPrivate)"
-          />
+          <q-icon v-else :name="$store.getters['ui/playerIcon'](1)" />
         </q-item-section>
         <q-item-section>
           <q-item-label caption>{{ $t("Player1") }}</q-item-label>
@@ -105,10 +102,7 @@
             size="md"
             style="font-size: 32px"
           />
-          <q-icon
-            v-else
-            :name="$store.getters['ui/playerIcon'](2, game.config.isPrivate)"
-          />
+          <q-icon v-else :name="$store.getters['ui/playerIcon'](2)" />
         </q-item-section>
         <q-item-section>
           <q-item-label caption>{{ $t("Player2") }}</q-item-label>
@@ -476,9 +470,7 @@ export default {
           : this.$store.getters["online/isMirrored"]
           ? "Discord Game"
           : this.game.config.isOnline
-          ? this.game.config.isPrivate
-            ? "Private Game"
-            : "Online Game"
+          ? "Online Game"
           : "Offline Game"
       );
     },

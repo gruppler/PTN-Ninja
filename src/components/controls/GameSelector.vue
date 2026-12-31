@@ -274,11 +274,7 @@ export default {
   methods: {
     account() {
       const user = this.$store.state.online.user;
-      const player = this.games[0].config.player;
-      // A game from Discord has no seat to join here
-      if (!player && !this.$store.getters["online/isMirrored"]) {
-        this.$router.push({ name: "join" });
-      } else if (user && !user.isAnonymous) {
+      if (user && !user.isAnonymous) {
         this.$router.push({ name: "account" });
       } else {
         this.$router.push({ name: "login" });

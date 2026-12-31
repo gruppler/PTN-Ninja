@@ -11,6 +11,4 @@ export const SEAMLESS_DIALOGS = [
 
 // Whether `route` shows a dialog that takes the board's input away
 export const isModalRoute = (route) =>
-  !["localGame", "publicGame", "privateGame", ...SEAMLESS_DIALOGS].includes(
-    route.name
-  );
+  !["localGame", "publicGame", ...SEAMLESS_DIALOGS].includes(route.name);

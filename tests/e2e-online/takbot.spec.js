@@ -134,6 +134,26 @@ const signInElsewhere = async (page) => {
   await connectDiscord(page, discordID());
 };
 
+test("the retired routes are gone", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => window.app && window.app.$router);
+  expect(
+    await page.evaluate(() => {
+      const router = window.app.$router;
+      const matched = (name) => router.resolve({ name }).route.matched.length;
+      const paths = (routes) =>
+        routes.flatMap((route) => [route.path, ...paths(route.children || [])]);
+      return {
+        privateGame: matched("privateGame"),
+        join: matched("join"),
+        paths: paths(router.options.routes).filter(
+          (path) => path.startsWith("/p/") || path === "/join"
+        ),
+      };
+    })
+  ).toEqual({ privateGame: 0, join: 0, paths: [] });
+});
+
 for (const [who, enter] of [
   ["a registered user", signInRegistered],
   ["a guest", signInAsGuest],
@@ -514,7 +534,7 @@ test("pasting moves into a locked game changes nothing for its player", async ({
   }
 });
 
-test("a player offers a draw through takBot, and can't take back the opponent's move", async ({
+test("a player may offer a draw, and can't undo the opponent's move", async ({
   page,
 }) => {
   await openAsPlayer(page);
@@ -522,11 +542,6 @@ test("a player offers a draw through takBot, and can't take back the opponent's 
   // A draw is offered through takBot; the last move isn't theirs to undo
   await expect(controls(page).locator(".draw-button")).toBeEnabled();
   await expect(controls(page).locator(".undo-button")).toBeDisabled();
-  expect(
-    await page.evaluate(
-      () => window.app.$store.getters["online/canRequestTakeback"]
-    )
-  ).toBe(false);
 });
 
 test("an account playing itself holds whichever side is to move", async ({
@@ -1112,11 +1127,6 @@ async function expectNoSeatWithoutDocument(page, id) {
     isPlayer: false,
     openPlayer: 0,
   });
-  await page.locator(".game-selector .q-field__prepend .q-btn").last().click();
-  await page.waitForTimeout(500);
-  await expect(
-    page.locator(".q-dialog", { hasText: "Join Game" })
-  ).toBeHidden();
 }
 
 test("a reopened takBot game offers no seat before its document arrives", async ({

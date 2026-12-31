@@ -107,29 +107,17 @@ export default {
     },
     async ok() {
       this.loading = true;
-      // Only the game left open (the last one) is offered to join
-      let offerJoin = false;
       for (const game of this.selectedGames) {
         try {
-          offerJoin = await openOnlineGame({
-            id: game.config.id,
-            isPrivate: game.config.isPrivate,
-          });
+          await openOnlineGame({ id: game.config.id });
         } catch (error) {
-          offerJoin = false;
           this.notifyError(error);
         }
       }
       this.loading = false;
 
       this.selectedGames = [];
-      if (offerJoin) {
-        // Leave this dialog without going back, then show the prompt
-        await this.$router.replace("/").catch(() => {});
-        this.$router.push({ name: "join" });
-      } else {
-        this.close();
-      }
+      this.close();
     },
   },
 };

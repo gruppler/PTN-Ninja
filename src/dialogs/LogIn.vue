@@ -92,7 +92,6 @@
 
         <message-output
           :error="error"
-          :warning="warning"
           :success="success"
           content-class="q-mt-md"
         />
@@ -177,17 +176,6 @@ export default {
     userEmail() {
       return this.user ? this.user.email : "";
     },
-    warning() {
-      if (
-        this.tab === "login" &&
-        this.user &&
-        this.user.isAnonymous &&
-        Object.values(this.$store.state.online.gamesPrivate).length
-      ) {
-        return this.$t("warning.logIn");
-      }
-      return "";
-    },
   },
   methods: {
     close() {
@@ -246,29 +234,25 @@ export default {
       }
       this.submitting = false;
     },
-    logIn() {
+    async logIn() {
       if (!this.validateLogIn()) {
         return;
       }
 
-      const logIn = async () => {
-        this.showError();
-        this.submitting = true;
-        try {
-          await this.$store.dispatch("online/LOG_IN", {
-            email: this.email,
-            password: this.password,
-          });
-          this.email = "";
-          this.password = "";
-          this.$router.replace({ name: "account" });
-        } catch (error) {
-          this.showError(error);
-        }
-        this.submitting = false;
-      };
-
-      this.confirmLeavingGames(logIn);
+      this.showError();
+      this.submitting = true;
+      try {
+        await this.$store.dispatch("online/LOG_IN", {
+          email: this.email,
+          password: this.password,
+        });
+        this.email = "";
+        this.password = "";
+        this.$router.replace({ name: "account" });
+      } catch (error) {
+        this.showError(error);
+      }
+      this.submitting = false;
     },
     logOut() {
       this.$store.dispatch("online/LOG_OUT");

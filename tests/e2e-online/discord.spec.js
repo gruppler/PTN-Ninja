@@ -254,12 +254,15 @@ const selectTab = (page, label) =>
 
 /** The games in the table, in order */
 const rows = (page) =>
-  page.evaluate(() =>
-    document.querySelector(".game-table").__vue__.data.map((game) => ({
+  page.evaluate(() => {
+    // Until it first updates, the element answers with GameTable itself,
+    // whose q-table is its child
+    const vm = document.querySelector(".game-table").__vue__;
+    return (vm.data ? vm : vm.$children[0]).data.map((game) => ({
       id: game.config.id,
       tps: game.state.tps,
-    }))
-  );
+    }));
+  });
 
 const expectRows = (page, ids) =>
   expect
@@ -304,17 +307,6 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
   await expect
     .poll(roles, { timeout: TIMEOUT })
     .toEqual(["Player 1", "Player 2"]);
-  // A native game has no Discord ids to be the same on both seats
-  expect(
-    await page.evaluate(() => {
-      const table = document.querySelector(".game-table").__vue__;
-      const role = table.columns.find(({ name }) => name === "role");
-      return [1, 2].map(
-        (player) => role.field({ config: { player }, state: {} }).label
-      );
-    })
-  ).toEqual(["Player 1", "Player 2"]);
-
   // A move made in Discord shows without reopening the list
   const tps = "x5/x5/x5/x5/1,x4 2 1";
   await setTakbotPlies(ongoing, ["a1", "e5"], { tps });
@@ -1022,39 +1014,6 @@ test("Account without a name asks for one, then goes back to Account", async ({
   await expect(dialog(page)).toContainText("Choose a name");
 });
 
-/** Wait to be sent to choose a name, and return where to go from there */
-async function sentToChooseName(page) {
-  await page.waitForURL((url) => url.pathname === "/choose-name", {
-    timeout: TIMEOUT,
-  });
-  await expect(dialog(page)).toContainText("Choose a name");
-  return new URL(page.url()).searchParams.get("returnTo");
-}
-
-test("joining a game without a name asks for one first", async ({
-  page,
-  browser,
-}) => {
-  const host = await (await browser.newContext()).newPage();
-  await signInRegistered(host);
-  const id = await host.evaluate(async () => {
-    const { data } = await window.functions.httpsCallable("createGame")({
-      config: { isPrivate: false, playerSeat: 1 },
-      tags: { size: 5, komi: 0, opening: "swap" },
-      tps: "x5/x5/x5/x5/x5 1 1",
-    });
-    return data.id;
-  });
-  await host.context().close();
-
-  const calls = await interceptCallable(page, "joinGame");
-  await signInWithDiscord(page, discordAccount());
-  await page.goto(`/g/${id}`);
-  await button(page, "Play").click();
-  expect(await sentToChooseName(page)).toBe("/join");
-  expect(calls).toEqual([]);
-});
-
 test("Choose a name goes where it was asked to, within the app only", async ({
   page,
 }) => {
@@ -1122,40 +1081,4 @@ test("a guest whose Discord sign-in is refused lands on Log In", async ({
   ).toBeVisible();
   await expect(button(page, "Sign in with Discord")).toBeVisible();
   expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
-});
-
-test("a guest with private games is asked before leaving for Discord", async ({
-  page,
-}) => {
-  const discord = await interceptDiscord(page);
-  const calls = await interceptCallable(page, "discordAuth", () => ({
-    error: { status: "UNAVAILABLE", message: "Discord unavailable" },
-  }));
-  await openApp(page);
-  await page.evaluate(() =>
-    window.app.$store.commit("online/SET_PLAYER_GAME", {
-      config: { id: "private", isPrivate: true },
-    })
-  );
-  await goTo(page, "/login");
-  const prompt = dialog(page).filter({
-    hasText: "Are you sure you want to proceed?",
-  });
-
-  await button(page, "Sign in with Discord").click();
-  await prompt.getByRole("button", { name: "Cancel" }).click();
-  await expect(prompt).toHaveCount(0);
-  expect(path(page)).toBe("/login");
-  expect(await storedRequest(page)).toBe(null);
-  expect(discord.asked).toEqual([]);
-  expect(calls).toEqual([]);
-
-  await button(page, "Sign in with Discord").click();
-  await prompt
-    .getByRole("button", { name: "Proceed and Abandon Games" })
-    .click();
-  await expect(
-    notice(page, "Couldn't reach Discord. Try again later.")
-  ).toBeVisible({ timeout: 30000 });
-  expect(discord.asked).toHaveLength(1);
 });

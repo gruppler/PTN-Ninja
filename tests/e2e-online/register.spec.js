@@ -1,12 +1,11 @@
 // @ts-check
 /**
- * Registering through the store's REGISTER flow ties the name to the account:
- * the server accepts the new account's name when it creates a game.
+ * Registering through the store's REGISTER flow ties the name to the account.
  */
 const { test, expect } = require("@playwright/test");
 const { signInAsGuest } = require("./helpers");
 
-test("a newly registered player creates a game under their registered name", async ({
+test("a newly registered player's name is claimed for their account", async ({
   page,
 }) => {
   const name = `Reg${Date.now().toString(36)}`;
@@ -36,18 +35,6 @@ test("a newly registered player creates a game under their registered name", asy
     name
   );
   expect(owner).toEqual({ uid });
-
-  // The server checks the token's name against the claim
-  const tags = await page.evaluate(async () => {
-    const { data } = await window.functions.httpsCallable("createGame")({
-      config: { isPrivate: false, playerSeat: 1 },
-      tags: { size: 5, komi: 0, opening: "swap" },
-      tps: "x5/x5/x5/x5/x5 1 1",
-    });
-    const game = await window.db.doc(`gamesPublic/${data.id}`).get();
-    return game.data().tags;
-  });
-  expect(tags.player1).toBe(name);
 });
 
 // The boot watchdog reloads a page that has no q-layout 10s after loading

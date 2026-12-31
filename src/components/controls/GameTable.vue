@@ -63,26 +63,14 @@
 
             <template v-else-if="col.name === 'players'">
               <div v-if="col.value.player1">
-                <q-icon
-                  :name="col.value.isRandom ? 'random' : playerIcon(1)"
-                  size="sm"
-                  left
-                >
-                  <hint>{{
-                    $t(col.value.isRandom ? "Random" : "Player1")
-                  }}</hint>
+                <q-icon :name="playerIcon(1)" size="sm" left>
+                  <hint>{{ $t("Player1") }}</hint>
                 </q-icon>
                 {{ col.value.player1 }}
               </div>
               <div v-if="col.value.player2">
-                <q-icon
-                  :name="col.value.isRandom ? 'random' : playerIcon(2)"
-                  size="sm"
-                  left
-                >
-                  <hint>{{
-                    $t(col.value.isRandom ? "Random" : "Player2")
-                  }}</hint>
+                <q-icon :name="playerIcon(2)" size="sm" left>
+                  <hint>{{ $t("Player2") }}</hint>
                 </q-icon>
                 {{ col.value.player2 }}
               </div>
@@ -113,26 +101,11 @@
               <Result :result="col.value" />
             </template>
 
-            <template v-else-if="col.name === 'close'">
-              <q-btn
-                v-if="col.value"
-                @click.stop="close(props.row)"
-                icon="close"
-                flat
-                dense
-              />
-            </template>
-
             <template v-else>{{ col.value }}</template>
           </q-td>
         </template>
         <td v-else :colspan="visibleColumns.length">
-          <GameSelectorOption
-            class="q-pa-none"
-            :option="props.row"
-            :show-close="canClose(props.row)"
-            @close="close(props.row)"
-          />
+          <GameSelectorOption class="q-pa-none" :option="props.row" />
         </td>
       </q-tr>
     </template>
@@ -145,13 +118,12 @@ import GameSelectorOption from "./GameSelectorOption.vue";
 import GameThumbnail from "./GameThumbnail.vue";
 import Result from "../PTN/Result";
 
-import { isMirrored, seatFor, turnOf } from "../../Game/online";
+import { seatFor, turnOf } from "../../Game/online";
 import { uiOptions } from "../../dialogs/GameInfo";
-import { compact, sortBy, uniqBy, without } from "lodash";
+import { compact, sortBy, without } from "lodash";
 
 const MAX_SELECTED = Infinity;
 const LIMIT = 50;
-const CREATED = { sortBy: "createdAt", descending: true };
 const UPDATED = { sortBy: "updatedAt", descending: true };
 
 export default {
@@ -201,21 +173,17 @@ export default {
           label: this.$t("Role"),
           icon: "account",
           field: (game) => {
-            let isRandom = game.config.playerSeat === "random";
             const seat = this.seatOf(game);
             const ids = game.config.discordIds || [];
             return {
-              label: isRandom
-                ? "?"
-                : seat && ids[0] && ids[0] === ids[1]
-                ? this.$t("Both Players")
-                : this.roleText(seat),
-              icon: isRandom
-                ? this.playerIcon("random")
-                : this.$store.getters["ui/onlineGameIcon"]({
-                    ...game,
-                    config: { ...game.config, player: seat },
-                  }),
+              label:
+                seat && ids[0] && ids[0] === ids[1]
+                  ? this.$t("Both Players")
+                  : this.roleText(seat),
+              icon: this.$store.getters["ui/onlineGameIcon"]({
+                ...game,
+                config: { ...game.config, player: seat },
+              }),
             };
           },
           align: "center",
@@ -233,10 +201,6 @@ export default {
           field: (game) => ({
             player1: game.tags.player1,
             player2: game.tags.player2,
-            isRandom:
-              game.config.isOnline &&
-              game.config.isOpen &&
-              game.config.playerSeat === "random",
           }),
           align: "left",
         },
@@ -280,11 +244,6 @@ export default {
           field: (game) => game.tags.result,
           align: "center",
         },
-        {
-          name: "close",
-          field: this.canClose,
-          align: "center",
-        },
       ],
     };
   },
@@ -308,53 +267,26 @@ export default {
       const { uid, discordId } = this.user || {};
       return uid ? `${uid}:${discordId || ""}` : "";
     },
-    // Every game the user is seated in or invited to, from both collections,
-    // and those their Discord account plays in
+    // The games the user's Discord account plays in
     myGames() {
-      const { uid, discordId } = this.user || {};
-      if (!uid) {
-        return [];
-      }
-      const {
-        gamesMinePublic,
-        gamesMinePrivate,
-        gamesInvitedPublic,
-        gamesInvitedPrivate,
-        gamesMineDiscord,
-      } = this.$store.state.online;
-      // A game being joined can be in both its seated and invited lists
-      return uniqBy(
-        [
-          ...Object.values(gamesMinePublic),
-          ...Object.values(gamesMinePrivate),
-          ...Object.values(gamesInvitedPublic),
-          ...Object.values(gamesInvitedPrivate),
-          ...Object.values(gamesMineDiscord),
-        ].filter(
-          (game) =>
-            (game.config.players || []).includes(uid) ||
-            game.config.reservedFor === uid ||
-            (!!discordId && (game.config.discordIds || []).includes(discordId))
-        ),
-        (game) => game.config.id
-      );
+      const { discordId } = this.user || {};
+      return discordId
+        ? Object.values(this.$store.state.online.gamesMineDiscord).filter(
+            (game) => (game.config.discordIds || []).includes(discordId)
+          )
+        : [];
     },
     games() {
       const hasEnded = (game) => !!(game.state && game.state.hasEnded);
       const time = (game, key) => (game[key] ? +new Date(game[key]) : 0);
-      const { gamesOpen, gamesOngoing, gamesRecent } = this.$store.state.online;
+      const { gamesOngoing, gamesRecent } = this.$store.state.online;
       let source;
       switch (this.filter) {
         case "mine":
           source = this.myGames;
           break;
         case "ongoing":
-          // Both lists are limited, and a busy list of games being played
-          // could leave out a game that waits for an opponent
-          source = uniqBy(
-            [...Object.values(gamesOpen), ...Object.values(gamesOngoing)],
-            (game) => game.config.id
-          );
+          source = Object.values(gamesOngoing);
           break;
         default:
           source = Object.values(gamesRecent);
@@ -374,16 +306,8 @@ export default {
             (game) => -time(game, "updatedAt"),
           ]);
         case "ongoing":
-          // Games waiting for an opponent first, newest first; then the
-          // games being played, by their latest move
-          return sortBy(
-            games.filter((game) => !hasEnded(game)),
-            [
-              (game) => (game.config.isOpen ? 0 : 1),
-              (game) =>
-                -time(game, game.config.isOpen ? "createdAt" : "updatedAt"),
-            ]
-          );
+          games = games.filter((game) => !hasEnded(game));
+          break;
         case "recent":
           games = games.filter((game) => hasEnded(game));
           break;
@@ -395,9 +319,6 @@ export default {
     },
     visibleColumns() {
       let columns = this.columns.map((col) => col.name);
-      if (this.filter !== "ongoing") {
-        columns = without(columns, "close");
-      }
       columns = without(columns, "name");
       if (this.filter === "ongoing") {
         columns = without(columns, "result");
@@ -412,10 +333,10 @@ export default {
       if (!this.user) {
         return;
       }
-      const loaded = new Set();
-      let total = 4;
+      // Only a Discord account has games of its own to wait for
+      let loaded = !this.user.discordId;
       const settle = () => {
-        if (this.pickFilter && (this.myGames.length || loaded.size >= total)) {
+        if (this.pickFilter && (this.myGames.length || loaded)) {
           this.pickFilter = false;
           // The first list shown: Mine if the user has any games
           this.$emit(
@@ -426,17 +347,17 @@ export default {
       };
       this.myListeners = await this.$store.dispatch("online/LISTEN_MY_GAMES", {
         limit: LIMIT,
-        next: (query, queries) => {
-          total = queries;
-          loaded.add(query);
+        next: (query) => {
+          loaded = loaded || query === "discord";
           settle();
         },
         error: (error) => {
-          loaded.add("error" + loaded.size);
+          loaded = true;
           settle();
           this.$store.dispatch("ui/NOTIFY_ERROR", error);
         },
       });
+      settle();
     },
     unlistenMine() {
       this.myListeners.forEach((listener) => {
@@ -444,15 +365,17 @@ export default {
       });
       this.myListeners = [];
     },
-    playerIcon(player, isPrivate) {
-      return this.$store.getters["ui/playerIcon"](player, isPrivate);
+    playerIcon(player) {
+      return this.$store.getters["ui/playerIcon"](player);
     },
-    // The viewer's seat in a listed game. A mirrored game's is by their
-    // Discord account, which the list's own data knows nothing of
+    // The viewer's seat in a listed game. It's by their Discord account, which
+    // the list's own data knows nothing of
     seatOf(game) {
-      return isMirrored(game)
-        ? seatFor(game.config, this.user, turnOf(game.state && game.state.tps))
-        : game.config.player;
+      return seatFor(
+        game.config,
+        this.user,
+        turnOf(game.state && game.state.tps)
+      );
     },
     roleText(player) {
       return player !== undefined
@@ -485,23 +408,6 @@ export default {
     isActive(game) {
       return this.activeGameIDs.includes(game.config.id);
     },
-    canClose(game) {
-      return (
-        !isMirrored(game) &&
-        game.config.isOpen &&
-        !!this.user &&
-        game.createdBy === this.user.uid
-      );
-    },
-    close(game) {
-      this.prompt({
-        title: this.$t("Confirm"),
-        message: this.$t("confirm.removeGame"),
-        success: () => {
-          this.$store.dispatch("online/REMOVE_GAME", game);
-        },
-      });
-    },
   },
   async created() {
     this.loading = true;
@@ -521,17 +427,6 @@ export default {
         stateKey: "gamesRecent",
         where: ["state.hasEnded", "==", true],
         pagination: UPDATED,
-        limit: LIMIT,
-        next,
-        error,
-      }),
-
-      // Open
-      await this.$store.dispatch("online/LISTEN_PUBLIC_GAMES", {
-        listenerPath: "publicGames/open",
-        stateKey: "gamesOpen",
-        where: ["config.isOpen", "==", true],
-        pagination: CREATED,
         limit: LIMIT,
         next,
         error,

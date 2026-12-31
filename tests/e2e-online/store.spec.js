@@ -9,22 +9,6 @@ const {
   PROJECT,
 } = require("./helpers");
 
-const CREATE_PRIVATE = {
-  config: { isPrivate: true, playerSeat: 1, playerName: "Guesty" },
-  tags: { size: 5, komi: 0, opening: "swap" },
-  tps: "x5/x5/x5/x5/x5 1 1",
-};
-
-/** Create a private game as the page's current (guest) user */
-function createPrivateGame(page) {
-  return page.evaluate(async (data) => {
-    const { data: result } = await window.functions.httpsCallable("createGame")(
-      data
-    );
-    return result;
-  }, CREATE_PRIVATE);
-}
-
 test("online/INIT does not register another auth listener once initialized", async ({
   page,
 }) => {
@@ -95,26 +79,4 @@ test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
   await write("after");
   await page.waitForTimeout(1500);
   expect(await probe()).toBe("before");
-});
-
-test("guest online/player is their seat in the current game", async ({
-  page,
-}) => {
-  await signInAsGuest(page);
-  const { id, isPrivate } = await createPrivateGame(page);
-  const seat = await page.evaluate(
-    async ({ id, isPrivate }) => {
-      const store = window.app.$store;
-      const snapshot = await window.db.doc(`gamesPrivate/${id}`).get();
-      store.commit("online/SET_CURRENT_GAME", {
-        id,
-        isPrivate,
-        game: snapshot.data(),
-        root: { uid: null, plies: [] },
-      });
-      return store.getters["online/player"];
-    },
-    { id, isPrivate }
-  );
-  expect(seat).toBe(1);
 });

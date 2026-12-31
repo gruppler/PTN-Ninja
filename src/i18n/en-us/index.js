@@ -3,7 +3,6 @@ export default {
   app_title: "PTN Ninja",
 
   About: "About",
-  Accept: "Accept",
   "Accept Draw": "Accept Draw",
   Account: "Account",
   Action: "Action",
@@ -106,7 +105,6 @@ export default {
   Custom: "Custom",
   Date: "Date",
   DateTime: "Date/Time",
-  Decline: "Decline",
   Delete: "Delete",
   "Delay Analysis": "Delay Analysis",
   "Delete Ply": "Delete Ply",
@@ -201,7 +199,6 @@ export default {
   "Import Theme": "Import Theme",
   Interface: "Interface",
   "Player Names": "Player Names",
-  "Join Game": "Join Game",
   Key: "Key",
   Komi: "Komi",
   "Larger Text": "Larger Text",
@@ -286,7 +283,6 @@ export default {
   "Opening Explorer": "Opening Explorer",
   Openings: "Openings",
   Opponent: "Opponent",
-  "Opponent Name": "Opponent Name",
   Other: "Other",
   Padding: "Padding",
   "Parent Branch": "Parent Branch",
@@ -297,7 +293,6 @@ export default {
   "Piece Shadows": "Piece Shadows",
   "Piece Sounds": "Piece Sounds",
   Pieces: "Pieces",
-  Play: "Play",
   "Play/Pause": "Play/Pause",
   "Play Button": "Play Button",
   "Play Mode": "Play Mode",
@@ -317,12 +312,9 @@ export default {
   "Previous Branch": "Previous Branch",
   "Previous Game": "Previous Game",
   "Previous releases": "Previous releases",
-  Private: "Private",
-  "Private Game": "Private Game",
   Promote: "Promote",
   PTN: "PTN",
   "PTN File": "PTN File",
-  Public: "Public",
   Puzzle: "Puzzle | Puzzles",
   "QR Code": "QR Code",
   Quality: "Quality",
@@ -344,7 +336,6 @@ export default {
   Removed: "Removed",
   Rename: "Rename",
   Replace: "Replace",
-  "Request Undo": "Request Undo",
   Reset: "Reset",
   "Reset Password": "Reset Password",
   "Reset to Defaults": "Reset to Defaults",
@@ -426,7 +417,6 @@ export default {
   Size: "Size",
   "Skip to End on Load": "Skip to End on Load",
   "Smaller Text": "Smaller Text",
-  Spectate: "Spectate",
   Spectator: "Spectator",
   Spotlight: "Spotlight",
   "Stack Counts": "Stack Counts",
@@ -489,8 +479,6 @@ export default {
   Volume: "Volume",
   Walls: "Walls",
   Width: "Width",
-  "Withdraw Draw Offer": "Withdraw Draw Offer",
-  "Withdraw Undo Request": "Withdraw Undo Request",
   "x days": "1 day | {n} days",
   Zoom: "Zoom",
   Normal: "Normal",
@@ -509,8 +497,6 @@ export default {
 
   request: {
     drawOffered: "You offered a draw",
-    drawRequested: "{player} offers a draw",
-    takebackRequested: "{player} asks to undo their move",
   },
 
   openings: {
@@ -677,13 +663,8 @@ export default {
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
       "Replace your settings with the file's and reload? Scrolling, layout and 2D or 3D view settings you've set on this device are kept.",
-    logInTitle: "Are you sure you want to proceed?",
-    logInMessage:
-      "Logging in will abandon all private games! Cancel and register a new account to avoid losing them.",
-    logInOK: "Proceed and Abandon Games",
     mergeSavedResults:
       "Combine the saved results of {from} with those of {to}? This affects 1 position. | Combine the saved results of {from} with those of {to}? This affects {count} positions.",
-    removeGame: "Are you sure you want to remove this game?",
     resign: "Are you sure you want to resign?",
     resetEmbed: "Reset embed settings to default?",
     resetGame: "Reset the game?",
@@ -697,7 +678,6 @@ export default {
   error: {
     "Add a password first":
       "Add an email and password first, or you won't be able to sign in again.",
-    "Already joined": "You have already joined the game",
     "Bot unavailable": "The selected bot is currently unavailable",
     "Branch already exists": "That branch already exists.",
     "Chat unavailable": "TakBot couldn't post that in the thread.",
@@ -744,7 +724,6 @@ export default {
     "Invalid materials": "That isn't valid materials code",
     "Invalid move": "Invalid move",
     "Invalid name": "That name can't be used. Try another.",
-    "Invalid opponent name": "Invalid opponent name",
     "Invalid player1": "Invalid player 1",
     "Invalid player2": "Invalid player 2",
     "Invalid player name": "Invalid player name",
@@ -766,7 +745,6 @@ export default {
     "Missing board size": "Missing board size",
     "Name already set": "This account already has a player name.",
     "No active game": "No game is open.",
-    "No open seats": "The game has no open seats",
     "Not allowed to post": "You can't post in that Discord channel.",
     "Not in the server": "You're not in that game's Discord server.",
     "Not signed in": "You're not signed in. Reload the page and try again.",
@@ -845,8 +823,6 @@ export default {
     deleteSyncedMoves: "Can't delete synced moves of an ongoing game.",
     editSyncedMainline: "Can't edit the synced moves of an ongoing game.",
     fullyAnalyzed: "There's nothing left to analyze.",
-    logIn:
-      "Logging in will abandon all private games! Register an account to keep them.",
     noWebGL:
       "This browser can't draw the 3D board, so the 2.5D board is shown instead.",
     trimToBoard: "Can't trim to board for ongoing games.",
@@ -904,14 +880,10 @@ export default {
     nextGameStarted: "A new game has started in this thread.",
     noChat: "Nothing has been said yet.",
     notAtLowQuality: "Not drawn at Low quality",
-    optional: "(Optional)",
     pasteCode: "Paste the code here",
     pasteMaterialsCode: "Paste materials code here",
     pasteThemeCode: "Paste theme code here",
-    playerNamePrivate: "Whatever you want to call yourself",
     playerNamePublic: "Your unique name",
-    privateGame: "This game is visible only to players",
-    publicGame: "This game is listed publicly",
     ptnColors:
       "Picked to read well on each background. Choose Custom to set your own.",
     rightClick: "Right-click: {action}",
@@ -921,10 +893,8 @@ export default {
     seamlessUniqueness: "One Piece is one pattern",
     sectionHarmony:
       "Overrides the theme's harmony for this section's automatic colors",
-    spectate: "Share this with other spectators",
     themeNameChanged: "Save makes a new theme. Rename changes this one's name.",
     tpsEditMode: "Edit in TPS Mode",
-    url: "Share this with your opponent and spectators",
   },
 
   hotkeys: {

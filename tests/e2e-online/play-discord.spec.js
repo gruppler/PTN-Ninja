@@ -1640,6 +1640,23 @@ test("trimming my branches keeps my held move, which still sends", async ({
   await insertPly(page, "b2");
   await expectLocalPlies(page, [...PLIES, "d4", "~b2"]);
 
+  // Not while a move is on its way
+  await page.evaluate(() => {
+    const { commit, getters, state } = window.app.$store;
+    const ply = state.game.ptn.allPlies.find(({ text }) => text === "d4");
+    window.setStatus = (status) =>
+      commit("online/SET_SEND_STATUS", {
+        plyIndex: getters["online/syncedPlyCount"],
+        plyID: ply.id,
+        text: ply.text,
+        status,
+      });
+    window.setStatus("sending");
+  });
+  await page.evaluate(() => window.app.$store.dispatch("game/TRIM_BRANCHES"));
+  await expectLocalPlies(page, [...PLIES, "d4", "~b2"]);
+  await page.evaluate(() => window.setStatus());
+
   await page.evaluate(() => window.app.$store.dispatch("game/TRIM_BRANCHES"));
   await expectLocalPlies(page, [...PLIES, "d4"]);
   expect(

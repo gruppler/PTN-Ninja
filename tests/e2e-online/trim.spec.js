@@ -3,10 +3,8 @@
 // played, which leaves the server's main line as it is
 const { test, expect } = require("@playwright/test");
 const {
-  createAccount,
   seedTakbotGame,
   setTakbotPlies,
-  signIn,
   signInAsGuest,
   takbotGameID,
 } = require("./helpers");
@@ -15,10 +13,6 @@ test.describe.configure({ timeout: 90000 });
 
 const TIMEOUT = 15000;
 
-let counter = 0;
-const uniqueName = (prefix) =>
-  `${prefix}${Date.now().toString(36)}${counter++}`;
-
 const dispatch = (page, action, payload) =>
   page.evaluate(
     async ([action, payload]) => {
@@ -26,9 +20,6 @@ const dispatch = (page, action, payload) =>
     },
     [action, payload]
   );
-
-const getter = (page, name) =>
-  page.evaluate((name) => window.app.$store.getters[name], name);
 
 const waitForGame = (page, id) =>
   page.waitForFunction(
@@ -201,87 +192,4 @@ test("a locked game's Trim menu is unavailable", async ({ page }) => {
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
   await expect(trimButton(page)).toHaveClass(/disabled/);
-});
-
-test("a player trims a scratchboard branch, and their next move sends", async ({
-  browser,
-}) => {
-  const pages = [];
-  for (const name of ["Alice", "Bob"]) {
-    const page = await (await browser.newContext()).newPage();
-    await signIn(page, await createAccount(uniqueName(name)));
-    pages.push(page);
-  }
-  const [alice, bob] = pages;
-  const call = (page, name, data) =>
-    page.evaluate(
-      async ({ name, data }) =>
-        (await window.functions.httpsCallable(name)(data)).data,
-      { name, data }
-    );
-  const game = await call(alice, "createGame", {
-    config: { isPrivate: false, playerSeat: 1, scratchboard: true },
-    tags: { size: 5, komi: 0, opening: "swap" },
-    tps: "x5/x5/x5/x5/x5 1 1",
-  });
-  await call(bob, "joinGame", game);
-  for (const page of pages) {
-    await dispatch(page, "online/OPEN_GAME", game);
-    await waitForGame(page, game.id);
-  }
-  const play = (page, square) =>
-    dispatch(page, "game/SELECT_SQUARE", {
-      square,
-      alt: false,
-      selectedPiece: { color: 1, type: "F" },
-    });
-  await play(alice, "a1");
-  await expectPlies(bob, ["a1"]);
-  await play(bob, "e5");
-  await expectPlies(alice, ["a1", "e5"]);
-
-  // Her next move is held, with a branch beside the moves already played
-  await dispatch(alice, "ui/SET_UI", ["onlineSendMode", "submit"]);
-  await dispatch(alice, "game/LAST");
-  await play(alice, "c3");
-  await expectPlies(alice, ["a1", "e5", "c3"]);
-  await branchOff(alice, 2, ["b2"]);
-  await expectPlies(alice, ["a1", "e5", "c3", "~b2"]);
-
-  // Not while a move is on its way
-  await alice.evaluate(() => {
-    const { commit, getters, state } = window.app.$store;
-    const ply = state.game.ptn.allPlies.find(({ text }) => text === "c3");
-    window.setStatus = (status) =>
-      commit("online/SET_SEND_STATUS", {
-        plyIndex: getters["online/syncedPlyCount"],
-        plyID: ply.id,
-        text: ply.text,
-        status,
-      });
-    window.setStatus("sending");
-  });
-  await dispatch(alice, "game/TRIM_BRANCHES");
-  await expectPlies(alice, ["a1", "e5", "c3", "~b2"]);
-  await alice.evaluate(() => window.setStatus());
-
-  await trimBranches(alice);
-  await expectPlies(alice, ["a1", "e5", "c3"]);
-  expect(await position(alice)).toMatchObject({ ply: "c3", branch: "" });
-  // The held move is still held, and sends
-  expect((await getter(alice, "online/heldPly")).text).toBe("c3");
-  await expectPlies(bob, ["a1", "e5"]);
-  await dispatch(alice, "online/SEND_PLY");
-  await expectPlies(bob, ["a1", "e5", "c3"]);
-  await play(bob, "d4");
-  await expectPlies(alice, ["a1", "e5", "c3", "d4"]);
-
-  // One completed after trimming is sent by itself
-  await dispatch(alice, "ui/SET_UI", ["onlineSendMode", "auto"]);
-  await branchOff(alice, 2, ["b2"]);
-  await trimBranches(alice);
-  await expectPlies(alice, ["a1", "e5", "c3", "d4"]);
-  await play(alice, "c4");
-  await expectPlies(bob, ["a1", "e5", "c3", "d4", "c4"]);
-  await Promise.all(pages.map((page) => page.context().close()));
 });

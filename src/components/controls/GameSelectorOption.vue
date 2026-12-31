@@ -36,8 +36,8 @@
       }}</q-item-label>
       <template v-if="option.tags">
         <q-item-label v-if="option.tags.player1" class="fg-inherit">
-          <q-icon :name="isRandomPlayer ? 'random' : 'player1'" class="q-mr-xs">
-            <hint>{{ $t(isRandomPlayer ? "Random" : "Player1") }}</hint>
+          <q-icon name="player1" class="q-mr-xs">
+            <hint>{{ $t("Player1") }}</hint>
           </q-icon>
           {{ option.tags.player1 }}
           <span v-if="showRatings && option.tags.rating1" class="text-bold">
@@ -45,8 +45,8 @@
           </span>
         </q-item-label>
         <q-item-label v-if="option.tags.player2" class="fg-inherit">
-          <q-icon :name="isRandomPlayer ? 'random' : 'player2'" class="q-mr-xs">
-            <hint>{{ $t(isRandomPlayer ? "Random" : "Player2") }}</hint>
+          <q-icon name="player2" class="q-mr-xs">
+            <hint>{{ $t("Player2") }}</hint>
           </q-icon>
           {{ option.tags.player2 }}
           <span v-if="showRatings && option.tags.rating2" class="text-bold">
@@ -170,13 +170,6 @@ export default {
       return (
         (this.option.tags && this.option.tags.opening) ||
         (this.option.config && this.option.config.opening)
-      );
-    },
-    isRandomPlayer() {
-      return (
-        this.option.config.isOnline &&
-        this.option.config.isOpen &&
-        this.option.config.playerSeat === "random"
       );
     },
     datetime() {
