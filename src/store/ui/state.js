@@ -104,7 +104,6 @@ const defaultState = {
   flatWinHighlights: true,
   gameTimer: true,
   hapticNavControls: true,
-  hasChat: false,
   // Keys an embed leaves to its host (App.vue): a list, or separated by commas
   hostKeys: [],
   highlighterSwatch: 2,
