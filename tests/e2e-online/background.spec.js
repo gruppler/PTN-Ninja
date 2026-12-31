@@ -495,6 +495,13 @@ test("an online game's row has its icon in the title, and its badge on the board
   await expect(online.locator(".q-badge")).toHaveText("1");
   await expect(local.locator(".game-selector-source, .q-badge")).toHaveCount(0);
 
+  // A name too long for its line can still be read
+  expect(
+    await online
+      .locator(".game-selector-player .ellipsis")
+      .evaluateAll((els) => els.map((el) => el.title))
+  ).toEqual(takbotPlayers(b));
+
   const sections = (row) => row.locator(".q-item__section");
   expect(await sections(online).count()).toBe(await sections(local).count());
   const box = (row, selector) => row.locator(selector).boundingBox();

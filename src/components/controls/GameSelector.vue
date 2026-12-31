@@ -436,8 +436,6 @@ export default {
 .game-selector-options {
   .q-badge {
     padding: 4px;
-    // (it sits in an icon, which is an <i>)
-    font-style: normal;
   }
 }
 </style>

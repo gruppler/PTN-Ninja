@@ -40,11 +40,6 @@
             class="game-selector-source"
             :class="{ 'is-offline': isPlaytakOption && !isPlaytakConnected }"
           />
-          <q-badge
-            v-if="hasBadge && noThumbnail"
-            :text-color="primaryFG"
-            :label="unseen"
-          />
           <div class="game-selector-title">
             <q-item-label v-if="option.label">{{ option.label }}</q-item-label>
             <template v-if="option.tags">
@@ -55,7 +50,9 @@
                 <q-icon name="player1">
                   <hint>{{ $t("Player1") }}</hint>
                 </q-icon>
-                <span class="ellipsis">{{ option.tags.player1 }}</span>
+                <span class="ellipsis" :title="option.tags.player1">{{
+                  option.tags.player1
+                }}</span>
                 <span
                   v-if="showRatings && option.tags.rating1"
                   class="text-bold"
@@ -70,7 +67,9 @@
                 <q-icon name="player2">
                   <hint>{{ $t("Player2") }}</hint>
                 </q-icon>
-                <span class="ellipsis">{{ option.tags.player2 }}</span>
+                <span class="ellipsis" :title="option.tags.player2">{{
+                  option.tags.player2
+                }}</span>
                 <span
                   v-if="showRatings && option.tags.rating2"
                   class="text-bold"
