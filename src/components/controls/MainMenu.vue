@@ -63,6 +63,7 @@
               :discord-id="user.discordId"
               size="sm"
               style="font-size: 24px"
+              @error="loadedURL = null"
             />
             <q-icon v-else name="account" />
           </q-item-section>
@@ -136,6 +137,12 @@ import {
 export default {
   name: "MainMenu",
   components: { PlayerAvatar },
+  data() {
+    return {
+      // The picture that has loaded, and so can be shown at once
+      loadedURL: null,
+    };
+  },
   computed: {
     user() {
       return this.$store.state.online.user;
@@ -148,7 +155,7 @@ export default {
         : null;
     },
     hasAvatar() {
-      return Boolean(this.avatar);
+      return Boolean(this.avatar) && this.avatar === this.loadedURL;
     },
     canDuplicate() {
       return this.$store.getters["game/canDuplicate"];
@@ -169,11 +176,22 @@ export default {
     loadAvatar() {
       if (this.avatar === undefined) {
         this.$store.dispatch("online/LOAD_AVATAR", this.user.discordId);
+      } else if (this.avatar && !this.hasAvatar) {
+        const url = this.avatar;
+        const image = new Image();
+        // As PlayerAvatar asks for it, so that it's cached for it
+        image.crossOrigin = "anonymous";
+        image.onload = () => {
+          if (url === this.avatar) {
+            this.loadedURL = url;
+          }
+        };
+        image.src = url;
       }
     },
   },
   watch: {
-    // Known before the menu is opened, so the item doesn't change in it. Also
+    // Loaded before the menu is opened, so the item doesn't change in it. Also
     // when someone else signs in
     avatar: "loadAvatar",
     "user.discordId": "loadAvatar",

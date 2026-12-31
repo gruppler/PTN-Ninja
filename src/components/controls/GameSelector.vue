@@ -144,6 +144,7 @@ import {
 } from "../../store/game/playtak";
 
 import Fuse from "fuse.js";
+import { isEqual } from "lodash";
 const fuseOptions = {
   keys: ["name", "players"],
   threshold: 0.25,
@@ -371,18 +372,23 @@ export default {
     },
   },
   watch: {
-    searchList() {
+    searchList(list, oldList) {
+      if (isEqual(list, oldList)) {
+        // Something else about the games changed, like a move being made
+        return;
+      }
       if (this.showSearch) {
         this.dirtyIndex = true;
       } else {
         this.updateIndex();
-        this.updateFiltered();
       }
     },
     showSearch(showSearch) {
-      if (!showSearch && this.dirtyIndex) {
-        this.updateIndex();
+      if (showSearch) {
+        // The games as they are now
         this.updateFiltered();
+      } else if (this.dirtyIndex) {
+        this.updateIndex();
       }
       this.$refs.select.refresh(-1);
     },

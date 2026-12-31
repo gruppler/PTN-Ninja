@@ -9,21 +9,36 @@ const textOf = (value) =>
     ? ""
     : String(value.valueText ?? value.text ?? value);
 
+const parseHeader = (ptn) => {
+  const texts = {};
+  let match;
+  while ((match = ptn.match(TAG))) {
+    texts[match[1].toLowerCase()] = match[2];
+    ptn = ptn.slice(match[0].length);
+  }
+  return texts;
+};
+
+// Each listed game's last read header ({ ptn, texts }), as a change to one game
+// has them all looked at again
+const headers = new WeakMap();
+
 // A listed game's tags as text, by their lowercase names. They're read from its
 // PTN's header, which is kept up to date, or else are those it was listed with
-const getTags = ({ ptn, tags }) => {
-  const texts = {};
+const getTags = (game) => {
+  const { ptn, tags } = game;
   if (typeof ptn === "string" && ptn) {
-    let match;
-    while ((match = ptn.match(TAG))) {
-      texts[match[1].toLowerCase()] = match[2];
-      ptn = ptn.slice(match[0].length);
+    let header = headers.get(game);
+    if (!header || header.ptn !== ptn) {
+      header = { ptn, texts: parseHeader(ptn) };
+      headers.set(game, header);
     }
-  } else {
-    Object.entries(tags || {}).forEach(([key, value]) => {
-      texts[key.toLowerCase()] = textOf(value);
-    });
+    return header.texts;
   }
+  const texts = {};
+  Object.entries(tags || {}).forEach(([key, value]) => {
+    texts[key.toLowerCase()] = textOf(value);
+  });
   return texts;
 };
 

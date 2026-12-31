@@ -893,6 +893,34 @@ test("a held key in play mode steps at Navigation Speed", async ({ page }) => {
   expect(await steps(page)).toEqual(taken);
 });
 
+test("a disabled board can't be undone in play mode", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  await sendManually(page);
+  const setDisabled = (isDisabled) =>
+    page.evaluate(
+      (isDisabled) =>
+        window.app.$store.dispatch("ui/SET_UI", ["disableBoard", isDisabled]),
+      isDisabled
+    );
+  // My unsent move, and then with none, the last I sent
+  await clickSquare(page, "d4");
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await expect(control(page, "undo")).toBeEnabled();
+  await setDisabled(true);
+  await expect(control(page, "undo")).toBeDisabled();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(500);
+  await expectLocalPlies(page, [...PLIES, "d4"]);
+  await setDisabled(false);
+  await page.keyboard.press("Control+z");
+  await expectLocalPlies(page, PLIES);
+
+  await setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 });
+  await expect(control(page, "undo")).toBeEnabled({ timeout: TIMEOUT });
+  await setDisabled(true);
+  await expect(control(page, "undo")).toBeDisabled();
+});
+
 test("the Undo shortcut removes only an unsent move", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   stopTakbot = answerRequests((request) =>
@@ -1555,6 +1583,49 @@ test("the main menu shows my Discord avatar, without Account opened", async ({
   const box = await item.locator(".player-avatar").boundingBox();
   expect([box.width, box.height]).toEqual([24, 24]);
 });
+
+for (const [what, fail] of [
+  ["until my Discord avatar loads", false],
+  ["when my Discord avatar fails to load", true],
+]) {
+  test(`the main menu keeps the Account icon ${what}`, async ({ page }) => {
+    const id = unique();
+    await seedProfile(id, { name: `Me ${id}`, avatar: avatarURL(id) });
+    // The picture is asked for, and comes when it's let
+    let answer;
+    const answered = new Promise((resolve) => (answer = resolve));
+    let isAsked = false;
+    await page.route("https://cdn.discordapp.com/**", async (route) => {
+      isAsked = true;
+      await answered;
+      await (fail
+        ? route.fulfill({ status: 404 })
+        : route.fulfill({
+            contentType: "image/png",
+            headers: { "access-control-allow-origin": "*" },
+            body: PNG,
+          }));
+    });
+    await signInAccount(page);
+    await connectDiscord(page, id);
+    const item = await openMenuAccount(page);
+    const icon = item.locator(".q-icon");
+    const img = item.locator("img");
+    await expect.poll(() => isAsked, { timeout: TIMEOUT }).toBe(true);
+    await expect(icon).toHaveCount(1);
+    await expect(img).toHaveCount(0);
+
+    answer();
+    if (fail) {
+      await page.waitForTimeout(1000);
+      await expect(icon).toHaveCount(1);
+      await expect(img).toHaveCount(0);
+    } else {
+      await expect(img).toHaveAttribute("src", avatarURL(id));
+      await expect(icon).toHaveCount(0);
+    }
+  });
+}
 
 test("the main menu keeps the Account icon without a Discord avatar", async ({
   page,

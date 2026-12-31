@@ -240,24 +240,18 @@ export default {
     },
     prev(half = false) {
       this.restartPlayTimer();
-      if (!this.isFirst) {
-        this.$store.dispatch("game/PREV", { half: half === true, times: 1 });
-      }
+      this.step("prev", half === true);
     },
     next(half = false) {
       this.restartPlayTimer();
       if (this.$store.state.game.error) {
         this.pause();
-        return false;
-      }
-      if (!this.isLast) {
-        this.$store.dispatch("game/NEXT", {
-          half: this.isPlaying || half === true,
-          times: 1,
-        });
-        if (this.isLast && this.isPlaying) {
-          this.pause();
-        }
+      } else if (
+        this.step("next", this.isPlaying || half === true) &&
+        this.isLast &&
+        this.isPlaying
+      ) {
+        this.pause();
       }
     },
     last() {

@@ -1,8 +1,8 @@
-// Backward and Forward buttons and hotkeys that step once at once, and then again
-// at Navigation Speed for as long as they're held.
+// Backward and Forward buttons and hotkeys that take a step as soon as they're
+// pressed, and more at Navigation Speed for as long as they're held.
 //
-// The component supplies `prev(half)` and `next(half)`, which take one step, and
-// binds these to each button (as `prev` here), with the class `nav-hold`:
+// The component binds these to each button (as `prev` here), with the class
+// `nav-hold`:
 //
 //   @pointerdown="press('prev', $event)"
 //   @click="click('prev', false)"
@@ -11,7 +11,8 @@
 //   v-shortkey="{ whole, half }"
 //   :disable="isFirst || plyInProgress"
 //
-// If it can also step by itself, it says when with its own `isStepping`.
+// If it can also step by itself, it says when with its own `isStepping`, and has
+// its own `prev(half)` and `next(half)`, which take one step with `step`.
 
 // Cmd on a Mac, the Windows key elsewhere ("OS" in older Firefox)
 const META = ["Meta", "OS"];
@@ -94,6 +95,27 @@ export default {
     },
   },
   methods: {
+    // Take one step, if there's one to take: returns whether there was
+    step(direction, half) {
+      if (direction === "prev") {
+        if (this.isFirst) {
+          return false;
+        }
+        this.$store.dispatch("game/PREV", { half, times: 1 });
+        return true;
+      }
+      if (this.$store.state.game.error || this.isLast) {
+        return false;
+      }
+      this.$store.dispatch("game/NEXT", { half, times: 1 });
+      return true;
+    },
+    prev(half = false) {
+      this.step("prev", half === true);
+    },
+    next(half = false) {
+      this.step("next", half === true);
+    },
     // A tap, click or right click: one step, unless the press already took it
     click(direction, half) {
       if (this.pressStepped) {

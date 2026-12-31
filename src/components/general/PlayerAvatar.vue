@@ -13,7 +13,7 @@
       :height="pixels"
       :crossorigin="imageURL ? 'anonymous' : null"
       :src="imageURL || icon"
-      @error="failedURL = imageURL"
+      @error="onError"
       alt=""
     />
   </div>
@@ -86,6 +86,10 @@ export default {
     isUnknown: "load",
   },
   methods: {
+    onError() {
+      this.failedURL = this.imageURL;
+      this.$emit("error");
+    },
     load() {
       if (this.isUnknown) {
         this.$store.dispatch("online/LOAD_AVATAR", this.discordId);

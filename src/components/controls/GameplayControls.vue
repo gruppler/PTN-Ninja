@@ -195,7 +195,7 @@ export default {
       return this.$store.getters["online/hasEnded"];
     },
     ...mapState({
-      isBoardDisabled: (state) => state.ui.isBoardDisabled,
+      isBoardDisabled: (state) => state.ui.disableBoard,
       sendMode: (state) => state.ui.onlineSendMode,
     }),
     ...mapGetters({
@@ -244,6 +244,7 @@ export default {
       return Boolean(
         !this.busy &&
           this.canUndoMove &&
+          !this.isBoardDisabled &&
           !this.lastUnsentPly &&
           !this.plyInProgress
       );
@@ -275,16 +276,6 @@ export default {
     last() {
       if (!this.isLast) {
         this.$store.dispatch("game/LAST");
-      }
-    },
-    prev(half = false) {
-      if (!this.isFirst) {
-        this.$store.dispatch("game/PREV", { half: half === true, times: 1 });
-      }
-    },
-    next(half = false) {
-      if (!this.isLast) {
-        this.$store.dispatch("game/NEXT", { half: half === true, times: 1 });
       }
     },
     undo() {
