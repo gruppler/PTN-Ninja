@@ -490,6 +490,28 @@ test("one author's messages in quick succession are grouped", async ({
   ).toBeVisible();
 });
 
+const separators = (page) => chat(page).locator('[data-test="chat-move"]');
+
+/** The chat's rows in order: each separator's move, and "message" for others */
+const expectRows = (page, rows) =>
+  expect
+    .poll(
+      () =>
+        chat(page)
+          .locator('[data-test="chat-move"], .q-message')
+          .evaluateAll((elements) =>
+            elements.map((el) =>
+              el.matches(".q-message")
+                ? "message"
+                : el
+                    .querySelector(".ptn.ply[data-ply-text]")
+                    .getAttribute("data-ply-text")
+            )
+          ),
+      { timeout: TIMEOUT }
+    )
+    .toEqual(rows);
+
 test("a separator shows the move made between messages", async ({ page }) => {
   const id = await seedGame("1", { plies: ["a1", "e5", "c3"] });
   const now = Date.now();
@@ -506,21 +528,42 @@ test("a separator shows the move made between messages", async ({ page }) => {
   await openGame(page, id);
   await openChat(page);
 
-  const separator = chat(page).locator('[data-test="chat-move"]');
-  await expect(separator).toHaveCount(1, { timeout: TIMEOUT });
-  await expect(separator.locator(".ptn.ply[data-ply-text]")).toHaveAttribute(
-    "data-ply-text",
-    "e5"
+  // Just before the first message said after each
+  await expectRows(page, [
+    "message",
+    "message",
+    "a1",
+    "message",
+    "message",
+    "e5",
+    "message",
+  ]);
+  await expect(separators(page).last().locator(".ptn.linenum")).toContainText(
+    "1."
   );
-  await expect(separator.locator(".ptn.linenum")).toContainText("1.");
-  // Just before the first message said after it
-  expect(
-    await chat(page)
-      .locator('[data-test="chat-move"], .q-message')
-      .evaluateAll((elements) =>
-        elements.map((el) => (el.matches(".q-message") ? "message" : "move"))
-      )
-  ).toEqual(["message", "message", "message", "message", "move", "message"]);
+});
+
+test("the first message shows the move before it, unless there's none", async ({
+  page,
+}) => {
+  const id = await seedGame("1", { plies: ["a1", "e5", "c3"] });
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  const now = Date.now();
+  const say = (n, plyIndex) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      text: `Message ${n}`,
+      plyIndex,
+      createdAt: new Date(now - 100000 + n * 1000),
+    });
+  await say(1, 2);
+  await expectRows(page, ["e5", "message"]);
+  // One said before any moves
+  await say(0, 0);
+  await expectRows(page, ["message", "e5", "message"]);
 });
 
 test("Enter sends, and the message arrives", async ({ page }) => {

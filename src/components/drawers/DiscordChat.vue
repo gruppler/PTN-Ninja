@@ -267,16 +267,17 @@ export default {
       });
       return plies;
     },
-    // Groups of messages, and between them the moves made since
+    // Groups of messages, and before each the last move made since the one
+    // before it, or since the start
     rows() {
       const rows = [];
       let group = null;
       let previous = null;
-      let plyIndex = null;
+      let plyIndex = 0;
       this.messages.forEach((message) => {
         // A message caught up later doesn't say when it was, in moves
         if (message.plyIndex !== null) {
-          if (plyIndex !== null && message.plyIndex > plyIndex) {
+          if (message.plyIndex > plyIndex) {
             const ply = this.mainLine[message.plyIndex - 1];
             if (ply) {
               rows.push({ key: `move:${message.id}`, ply });
