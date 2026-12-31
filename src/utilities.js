@@ -803,29 +803,38 @@ export const LISTEN_COLLECTION = function (
     );
   }
 
-  const unsubscribe = query.onSnapshot({
-    next: (snapshot) => {
-      snapshot.docChanges().forEach((change) => {
-        let stateID = change.doc.id;
-        if (isFunction(converter.getStateID)) {
-          stateID = converter.getStateID(change.doc.ref.path);
+  // `next` is given the snapshot's metadata too: offline, a list that isn't in
+  // the cache is also reported to be empty. If the server then confirms it, only
+  // the metadata changes
+  const unsubscribe = query.onSnapshot(
+    { includeMetadataChanges: true },
+    {
+      next: (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          let stateID = change.doc.id;
+          if (isFunction(converter.getStateID)) {
+            stateID = converter.getStateID(change.doc.ref.path);
+          }
+          if (change.type === "removed") {
+            commit("REMOVE", { stateKey, stateID });
+          } else {
+            commit("SET", { stateKey, stateID, doc: change.doc.data() });
+          }
+        });
+        if (isFunction(state.listeners[listenerPath].next)) {
+          state.listeners[listenerPath].next(
+            state[stateKey],
+            snapshot.metadata
+          );
         }
-        if (change.type === "removed") {
-          commit("REMOVE", { stateKey, stateID });
-        } else {
-          commit("SET", { stateKey, stateID, doc: change.doc.data() });
+      },
+      error: (error) => {
+        if (isFunction(state.listeners[listenerPath].error)) {
+          state.listeners[listenerPath].error(error);
         }
-      });
-      if (isFunction(state.listeners[listenerPath].next)) {
-        state.listeners[listenerPath].next(state[stateKey]);
-      }
-    },
-    error: (error) => {
-      if (isFunction(state.listeners[listenerPath].error)) {
-        state.listeners[listenerPath].error(error);
-      }
-    },
-  });
+      },
+    }
+  );
 
   commit("LISTEN", { path: listenerPath, unsubscribe, error, next });
   return listenerPath;

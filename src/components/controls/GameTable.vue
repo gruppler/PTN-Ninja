@@ -161,6 +161,11 @@ const UPDATED = { sortBy: "updatedAt", descending: true };
 const PUBLIC_LISTENERS = ["publicGames/recent", "publicGames/ongoing"];
 const MY_LISTENER = "myGames/discord";
 
+// Whether these games are what the list holds. Offline, it's empty unless it was
+// read before, which says nothing of what the server has
+const hasArrived = (games, { fromCache } = {}) =>
+  !fromCache || Object.keys(games).length > 0;
+
 export default {
   name: "GameTable",
   mixins: [rowPicking],
@@ -390,9 +395,11 @@ export default {
         where: ["state.hasEnded", "==", hasEnded],
         pagination: UPDATED,
         limit: LIMIT,
-        next: () => {
-          this.loading = false;
-          this.loaded[name] = true;
+        next: (games, metadata) => {
+          if (hasArrived(games, metadata)) {
+            this.loading = false;
+            this.loaded[name] = true;
+          }
         },
         error: (error) => {
           this.$store.dispatch("ui/NOTIFY_ERROR", error);
@@ -420,10 +427,12 @@ export default {
       };
       await this.$store.dispatch("online/LISTEN_MY_GAMES", {
         limit: LIMIT,
-        next: () => {
-          this.loaded.mine = true;
-          loaded = true;
-          settle();
+        next: (games, metadata) => {
+          if (hasArrived(games, metadata)) {
+            this.loaded.mine = true;
+            loaded = true;
+            settle();
+          }
         },
         error: (error) => {
           loaded = true;
