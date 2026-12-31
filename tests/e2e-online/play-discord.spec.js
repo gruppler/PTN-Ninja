@@ -1653,3 +1653,25 @@ test("trimming my branches keeps my held move, which still sends", async ({
     plyIndex: 3,
   });
 });
+
+test("once my game ends, I can explore it as both players", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await clickSquare(page, "b2");
+  await clickSquare(page, "b4");
+
+  const branches = () =>
+    page.evaluate(() =>
+      window.app.$game.plies
+        .filter((ply) => ply && ply.branch)
+        .map((ply) => [ply.text, ply.player])
+    );
+  await expect.poll(branches).toEqual([
+    ["b2", 1],
+    ["b4", 2],
+  ]);
+  await expectNothingAsked(page, id);
+});
