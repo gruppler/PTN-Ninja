@@ -355,7 +355,7 @@ test("before the app knows who is signed in, nothing says signed out", async ({
   await expectUnknown();
   for (const route of [
     "/online/ongoing",
-    "/add/new/discord",
+    "/add/online/discord/new",
     "/account",
     "/settings/account",
   ]) {

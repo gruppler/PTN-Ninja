@@ -57,7 +57,10 @@ const DIALOGS = [
   { name: "Discord", route: { name: "load-online" }, tabs: 2 },
   {
     name: "PlayTak",
-    route: { name: "add", params: { tab: "load", type: "playtak-game" } },
+    route: {
+      name: "add",
+      params: { tab: "online", type: "playtak", filter: "games" },
+    },
     tabs: 2,
   },
 ];

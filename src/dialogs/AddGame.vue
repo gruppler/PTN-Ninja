@@ -2,7 +2,7 @@
   <small-dialog
     ref="dialog"
     :value="true"
-    content-class="non-selectable"
+    content-class="non-selectable add-game"
     v-bind="$attrs"
   >
     <template v-slot:header>
@@ -12,18 +12,23 @@
         indicator-color="primary"
         align="justify"
       >
-        <q-tab name="load" :label="$t('Load Game')" />
-        <q-tab name="new" :label="$t('New Game')" />
+        <q-tab name="local" :label="$t('Local')" />
+        <q-tab name="online" :label="$t('Online')" />
       </q-tabs>
     </template>
 
     <q-card>
       <smooth-reflow>
         <q-tab-panels v-model="tab" keep-alive animated>
-          <q-tab-panel name="load" class="q-pa-none">
+          <q-tab-panel name="local" class="add-game-local q-pa-none">
             <q-list separator>
               <!-- Clipboard -->
-              <q-item @click="clipboard" clickable v-ripple>
+              <q-item
+                class="add-clipboard"
+                @click="clipboard"
+                clickable
+                v-ripple
+              >
                 <q-item-section avatar>
                   <q-icon name="clipboard" />
                 </q-item-section>
@@ -32,6 +37,7 @@
 
               <!-- Files -->
               <q-item
+                class="add-files"
                 @click="$store.dispatch('ui/OPEN', close)"
                 clickable
                 v-ripple
@@ -41,7 +47,24 @@
                 </q-item-section>
                 <q-item-section>{{ $t("Files") }}</q-item-section>
               </q-item>
+            </q-list>
+            <q-separator />
 
+            <div>
+              <GameInfo
+                ref="localInfo"
+                class="q-pa-md"
+                :values="tags"
+                :show-all="showAll"
+                @submit="createGame($event)"
+                tps-edit
+                tps-current-btn
+              />
+            </div>
+          </q-tab-panel>
+
+          <q-tab-panel name="online" class="add-game-online q-pa-none">
+            <q-list separator>
               <!-- Discord and online games -->
               <q-item :to="{ name: 'load-online' }" replace clickable v-ripple>
                 <q-item-section avatar>
@@ -58,36 +81,11 @@
                 <q-item-section>{{ $tc("PlayTak Game") }}</q-item-section>
               </q-item>
             </q-list>
-          </q-tab-panel>
+            <q-separator />
 
-          <q-tab-panel name="new" class="q-pa-none">
             <q-card-section class="q-pa-none">
-              <q-btn-toggle
-                class="highlight q-mx-md q-mt-md"
-                v-model="type"
-                :options="types"
-                :ripple="false"
-                spread
-                dense
-              />
-
-              <GameInfo
-                v-show="type === 'local'"
-                ref="localInfo"
-                class="q-pa-md"
-                :values="tags"
-                :show-all="showAll"
-                @submit="createGame($event)"
-                tps-edit
-                tps-current-btn
-              />
-
-              <!-- Discord: its own inputs, kept once shown -->
-              <div
-                v-if="discordShown"
-                v-show="type === 'discord'"
-                class="discord-game"
-              >
+              <!-- Discord: a new game there -->
+              <div class="discord-game relative-position">
                 <!-- Signed in to Discord: choose who, and how -->
                 <template v-if="isConnected">
                   <q-list class="q-mt-sm">
@@ -197,16 +195,17 @@
                 <div v-else-if="isKnown" class="column q-gutter-y-md q-pa-md">
                   <div>{{ $t("hint.discordGameSignIn") }}</div>
                   <q-btn
-                    @click="signInWithDiscord('/add/new/discord')"
+                    @click="signInWithDiscord('/add/online/discord/new')"
                     :label="$t('Sign in with Discord')"
                     icon="discord"
                     color="primary"
                     class="text-textDark"
                   />
                 </div>
+
+                <q-inner-loading :showing="isStarting" />
               </div>
             </q-card-section>
-            <q-inner-loading :showing="isNewDiscord && isStarting" />
           </q-tab-panel>
         </q-tab-panels>
       </smooth-reflow>
@@ -215,17 +214,15 @@
     <template v-slot:footer>
       <q-separator />
       <q-card-actions align="right">
-        <MoreToggle v-show="tab === 'new'" v-model="showAll" />
+        <MoreToggle v-model="showAll" />
         <div class="col-grow" />
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
         <q-btn
-          :label="isNewDiscord ? $t('Create') : $t('OK')"
-          @click="ok"
-          :disable="
-            tab === 'load' || (isNewDiscord && (!opponentId || isStarting))
-          "
-          :loading="isNewDiscord && isStarting"
-          :flat="!isNewDiscord || !canStart"
+          :label="$t('Create')"
+          @click="create"
+          :disable="isOnline && (!opponentId || isStarting)"
+          :loading="isOnline && isStarting"
+          :flat="!isOnline || !canStart"
           color="primary"
         />
       </q-card-actions>
@@ -310,7 +307,6 @@ export default {
       uiOptions,
       opponentId: null,
       discordValues,
-      discordShown: this.$route.params.type === "discord",
       isDiscordInfoValid: false,
       tags: {
         player1: this.$store.state.ui.player1,
@@ -324,36 +320,29 @@ export default {
     };
   },
   computed: {
+    // The tab in the route, or the one used last
     tab: {
       get() {
-        return this.$route.params.tab || "new";
+        const { tab } = this.$route.params;
+        return ["local", "online"].includes(tab)
+          ? tab
+          : this.$store.state.ui.addGameTab;
       },
       set(tab) {
-        this.$router.replace({ params: { tab } });
+        this.$router
+          .replace({ params: { tab, type: undefined, filter: undefined } })
+          .catch(() => {});
       },
     },
-    // Which kind of new game: "local" or "discord"
-    type: {
-      get() {
-        return this.$route.params.type === "discord" ? "discord" : "local";
-      },
-      set(type) {
-        this.$router.replace({
-          params: {
-            tab: "new",
-            type: type === "local" ? undefined : type,
-          },
-        });
-      },
+    isOnline() {
+      return this.tab === "online";
     },
-    types() {
-      return [
-        { label: this.$t("Local"), value: "local" },
-        { label: this.$t("Discord"), value: "discord" },
-      ];
-    },
-    isNewDiscord() {
-      return this.tab === "new" && this.type === "discord";
+    // Discord or PlayTak, if the route names one
+    place() {
+      const { type } = this.$route.params;
+      return this.isOnline && ["discord", "playtak"].includes(type)
+        ? type
+        : null;
     },
     user() {
       return this.$store.state.online.user;
@@ -391,39 +380,39 @@ export default {
     },
     showPTN: {
       get() {
-        return this.$route.params.type === "ptn";
+        return this.tab === "local" && this.$route.params.type === "ptn";
       },
       set(show) {
         if (!show && this.showPTN) {
           this.$router.back();
         } else if (show && !this.showPTN) {
-          this.$router.push({ params: { type: show ? "ptn" : null } });
+          this.pushParams("local", "ptn");
         }
       },
     },
     showPlayTak: {
       get() {
-        return this.$route.params.type === "playtak-game";
+        return (
+          this.place === "playtak" && this.$route.params.filter === "games"
+        );
       },
       set(show) {
         if (!show && this.showPlayTak) {
           this.$router.back();
         } else if (show && !this.showPlayTak) {
-          this.$router.push({
-            params: { type: show ? "playtak-game" : null },
-          });
+          this.pushParams("online", "playtak", "games");
         }
       },
     },
     showPlayTakID: {
       get() {
-        return this.$route.params.type === "playtak";
+        return this.place === "playtak" && !this.$route.params.filter;
       },
       set(show) {
         if (!show && this.showPlayTakID) {
           this.$router.back();
         } else if (show && !this.showPlayTakID) {
-          this.$router.push({ params: { type: show ? "playtak" : null } });
+          this.pushParams("online", "playtak");
         }
       },
     },
@@ -467,6 +456,9 @@ export default {
   methods: {
     close() {
       this.$refs.dialog.hide();
+    },
+    pushParams(tab, type, filter) {
+      this.$router.push({ params: { tab, type, filter } });
     },
     playerIcon(player) {
       return this.$store.getters["ui/playerIcon"](player);
@@ -585,30 +577,36 @@ export default {
         throw error;
       }
     },
-    ok() {
-      if (this.tab === "new") {
-        const info =
-          this.type === "discord"
-            ? this.$refs.discordInfo
-            : this.$refs.localInfo;
-        if (info) {
-          info.submit();
-        }
+    create() {
+      const info = this.isOnline
+        ? this.$refs.discordInfo
+        : this.$refs.localInfo;
+      if (info) {
+        info.submit();
       }
     },
   },
   created() {
     // Reopened while a game is being started: end as the dialog that asked
     // does, which shows the error
-    if (this.isStarting && this.isNewDiscord) {
+    if (this.isStarting && this.isOnline) {
       this.followDiscordStart().catch(() => {});
     }
   },
   watch: {
-    type(type) {
-      if (type === "discord") {
-        this.discordShown = true;
-      }
+    tab: {
+      handler(tab) {
+        this.$store.dispatch("ui/SET_UI", ["addGameTab", tab]);
+      },
+      immediate: true,
+    },
+    place: {
+      handler(place) {
+        if (place) {
+          this.$store.dispatch("ui/SET_UI", ["onlinePlace", place]);
+        }
+      },
+      immediate: true,
     },
     config: {
       handler(config) {

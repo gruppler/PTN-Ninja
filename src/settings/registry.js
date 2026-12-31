@@ -893,6 +893,7 @@ export const SETTINGS = [
  * shows, with its sync class.
  */
 export const UNLISTED = {
+  "ui:addGameTab": "never",
   "ui:analysisSections": "layout",
   "ui:annotationColors": "always",
   "ui:arrowSwatch": "always",
@@ -935,6 +936,7 @@ export const UNLISTED = {
   "ui:lastAnnotationMode": "always",
   "ui:offline": "never",
   "ui:offlineCache": "never",
+  "ui:onlinePlace": "never",
   "ui:onlineSendMode": "always",
   "ui:player": "always",
   "ui:player1": "always",

@@ -1187,8 +1187,7 @@ const go = (page, path) =>
     window.app.$router.push(path).catch(() => {});
   }, path);
 
-const newGameDialog = (page) =>
-  page.locator(".q-dialog", { hasText: "Load Game" });
+const newGameDialog = (page) => page.locator(".add-game");
 
 const discordForm = (page) => newGameDialog(page).locator(".discord-game");
 
@@ -1223,7 +1222,7 @@ async function openForm(page) {
   await serveAvatars(page);
   await signInAccount(page);
   await connectDiscord(page, me);
-  await go(page, "/add/new/discord");
+  await go(page, "/add/online/discord/new");
   await expect(discordForm(page)).toBeVisible();
   return { me, them, name };
 }
@@ -1234,12 +1233,14 @@ const chooseOpponent = async (page, { them, name }) => {
   await option(page, name).click();
 };
 
-test("New Game offers Local and Discord, and no Online", async ({ page }) => {
+test("Online offers Discord's new game form", async ({ page }) => {
   await openApp(page);
-  await go(page, "/add/new");
-  const toggle = newGameDialog(page).locator(".q-btn-toggle").first();
-  await expect(toggle.locator(".q-btn")).toHaveText(["Local", "Discord"]);
-  await expect(createButton(page)).toHaveCount(0);
+  await go(page, "/add/online");
+  await expect(discordForm(page)).toBeVisible();
+  await expect(newGameDialog(page).getByRole("tab")).toHaveText([
+    "Local",
+    "Online",
+  ]);
 });
 
 for (const [who, signInAs] of [
@@ -1248,7 +1249,7 @@ for (const [who, signInAs] of [
 ]) {
   test(`${who} is asked to sign in with Discord`, async ({ page }) => {
     await signInAs(page);
-    await go(page, "/add/new/discord");
+    await go(page, "/add/online/discord/new");
     await expect(discordForm(page)).toContainText(
       "Sign in with Discord to start a game there."
     );
@@ -1427,7 +1428,7 @@ test("reopened while a new game is being made, the form stays busy", async ({
 
   await newGameDialog(page).getByRole("button", { name: "Cancel" }).click();
   await expect(newGameDialog(page)).toBeHidden();
-  await go(page, "/add/new/discord");
+  await go(page, "/add/online/discord/new");
   // Its label gives way to a spinner, so it isn't found by name
   const actions = newGameDialog(page).locator(".q-card__actions");
   await expect(actions.locator(".q-btn").last()).toBeDisabled();

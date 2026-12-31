@@ -111,7 +111,7 @@ export default {
     add() {
       this.$router.replace({
         name: "add",
-        params: { tab: "new", type: "discord" },
+        params: { tab: "online", type: "discord", filter: "new" },
       });
     },
     close() {

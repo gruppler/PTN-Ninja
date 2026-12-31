@@ -572,7 +572,7 @@ test("New Game opens the editor on the clipboard's text", async ({ page }) => {
         window.created = action.payload.games.map((game) => game.ptn);
       }
     });
-    await router.push({ name: "add", params: { tab: "load", type: "ptn" } });
+    await router.push({ name: "add", params: { tab: "local", type: "ptn" } });
   });
   await page.locator(".ptn-editor .cm-content").waitFor();
   await expect.poll(() => editorText(page)).toContain("b1");

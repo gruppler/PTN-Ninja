@@ -12,6 +12,7 @@ import { TIERS } from "../../utils/quality";
 import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
+  addGameTab: "local", // "local" | "online"
   alignMoveColumns: true,
   offline: !navigator.onLine,
   // Whether an embed saves the app for offline use (register-service-worker.js)
@@ -125,6 +126,7 @@ const defaultState = {
   notifyAnalysisNotes: false,
   notifyGame: true,
   notifyNotes: true,
+  onlinePlace: "discord", // "discord" | "playtak"
   onlineSendMode: "auto", // "auto" | "submit"
   openDuplicate: "replace",
   perspective: 5,
