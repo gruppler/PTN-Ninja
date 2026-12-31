@@ -53,7 +53,8 @@ async function mockPlaytak(page) {
 }
 
 const DIALOGS = [
-  { name: "Discord", route: { name: "load-online" }, tabs: 3 },
+  // (no Mine tab for a signed-out visitor)
+  { name: "Discord", route: { name: "load-online" }, tabs: 2 },
   {
     name: "PlayTak",
     route: { name: "add", params: { tab: "load", type: "playtak-game" } },
