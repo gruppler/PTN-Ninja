@@ -198,9 +198,7 @@ chip.
   request per second per person **(my call)**.
 
 **What people in Discord see:** takBot's reaction, once per emoji. They can't
-see which PTN Ninja users chose it. This is the limit described above; the
-owner decides whether that's acceptable or reactions from PTN Ninja should be
-left out.
+see which PTN Ninja users chose it. This is the limit described above, and the owner has accepted it.
 
 ### What takBot needs
 
@@ -222,21 +220,19 @@ left out.
 ## Decisions
 
 The owner's (2026-12-30): build formatting, mentions, emoji and reply context;
-and editing, deleting and reacting from PTN Ninja.
+and editing, deleting and reacting from PTN Ninja. Reactions
+made from PTN Ninja showing in Discord as takBot's are fine. Deleting a message
+typed in Discord is left out.
 
 Mine, marked above: no backfill; fall back to a hand-written subset if no
 parser passes; edit and delete only for messages sent from PTN Ninja; edits
 and deletes share sending's rate limit; Discord-side reactors aren't tracked
 individually; reaction limits.
 
-## Open questions for the owner
+## Open question for the owner
 
-1. **Reactions from PTN Ninja show in Discord as takBot's.** Acceptable, or
-   leave reacting out and only show Discord's reactions?
-2. **Deleting a message you typed in Discord:** leave it out (as designed), or
-   offer it wherever takBot has Manage Messages?
-3. **Order:** Part 1 then Part 2 as two plans, after seeks and before
-   notifications?
+**Order:** Part 1 then Part 2 as two plans, after seeks and before
+notifications?
 
 ## Left to the builder
 
