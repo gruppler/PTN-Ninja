@@ -7,6 +7,10 @@
     },
     {
       "type": "added",
+      "description": "Chat with a Discord game's thread from the Chat tab, and send a move's notes along with it."
+    },
+    {
+      "type": "added",
       "description": "Discord avatars show for your account and for the players of Discord games."
     }
   ],
