@@ -23,6 +23,12 @@ service cloud.firestore {
       return true;
     }
 
+    // Every document listed is billed, and signed-out visitors can list these,
+    // so a query has to say how many it wants. The app asks for 500 at most.
+    function canListPublic() {
+      return canReadPublic() && request.query.limit <= 500;
+    }
+
     function canGetPublicBranch(branch) {
       return branch == 'root' && canReadPublic();
     }
@@ -44,7 +50,8 @@ service cloud.firestore {
     // Games are mirrored from Discord by takBot, which writes them with the
     // Admin SDK
     match /gamesPublic/{game} {
-      allow get, list: if canReadPublic();
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
       allow write: if false;
 
       match /branches/{branch} {
@@ -55,7 +62,8 @@ service cloud.firestore {
 
     // Where the takBot mirror's staging writes
     match /staging_gamesPublic/{game} {
-      allow get, list: if canReadPublic();
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
       allow write: if false;
 
       match /branches/{branch} {
@@ -67,22 +75,26 @@ service cloud.firestore {
     // Discord players' public profiles, and the takBot mirror's staging copy of
     // them. Written by takBot and Cloud Functions.
     match /profiles/{id} {
-      allow read: if true;
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
     }
 
     match /staging_profiles/{id} {
-      allow read: if true;
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
     }
 
     // A mirrored game's Discord chat, and the takBot mirror's staging copy of
     // it. Written by takBot; a client sends by creating a chat request.
     match /chat/{id} {
-      allow get, list: if canReadPublic();
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
       allow write: if false;
     }
 
     match /staging_chat/{id} {
-      allow get, list: if canReadPublic();
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
       allow write: if false;
     }
 

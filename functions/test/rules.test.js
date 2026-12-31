@@ -45,9 +45,9 @@ after(async () => {
 test("gamesPublic: anyone can get and list", async () => {
   await seedGame("gamesPublic", "g1", game());
   await assertSucceeds(as("zed").doc("gamesPublic/g1").get());
-  await assertSucceeds(as("zed").collection("gamesPublic").get());
+  await assertSucceeds(as("zed").collection("gamesPublic").limit(50).get());
   await assertSucceeds(noAuth().doc("gamesPublic/g1").get());
-  await assertSucceeds(noAuth().collection("gamesPublic").get());
+  await assertSucceeds(noAuth().collection("gamesPublic").limit(50).get());
 });
 
 test("gamesPublic: no client create or update", async () => {
@@ -249,10 +249,10 @@ test("profiles: anyone can get and list; nobody can write", async () => {
     await seed((db) => db.doc(`${table}/x`).set({ name: "X" }));
     for (const db of [as("zed"), registeredAs("alice", "Alice")]) {
       await assertSucceeds(db.doc(`${table}/x`).get());
-      await assertSucceeds(db.collection(table).get());
+      await assertSucceeds(db.collection(table).limit(500).get());
     }
     await assertSucceeds(noAuth().doc(`${table}/x`).get());
-    await assertSucceeds(noAuth().collection(table).get());
+    await assertSucceeds(noAuth().collection(table).limit(500).get());
     for (const db of [as("zed"), registeredAs("alice", "Alice"), noAuth()]) {
       await assertFails(db.doc(`${table}/new`).set({ name: "N" }));
       await assertFails(db.doc(`${table}/x`).update({ name: "N" }));
@@ -295,10 +295,10 @@ test("mirrored games: anyone can get and list", async () => {
   for (const table of mirrorTables) {
     await seedGame(table, "m", mirroredGame());
     await assertSucceeds(as("zed").doc(`${table}/m`).get());
-    await assertSucceeds(as("zed").collection(table).get());
+    await assertSucceeds(as("zed").collection(table).limit(500).get());
     await assertSucceeds(as("zed").doc(`${table}/m/branches/root`).get());
     await assertSucceeds(noAuth().doc(`${table}/m`).get());
-    await assertSucceeds(noAuth().collection(table).get());
+    await assertSucceeds(noAuth().collection(table).limit(500).get());
     await assertSucceeds(noAuth().doc(`${table}/m/branches/root`).get());
   }
 });
@@ -709,13 +709,28 @@ test("public games, their root branch, chat and profiles can be read signed out"
     });
     for (const table of ["gamesPublic", "chat", "profiles"]) {
       await assertSucceeds(noAuth().doc(`${prefix}${table}/x`).get());
-      await assertSucceeds(noAuth().collection(`${prefix}${table}`).get());
+      await assertSucceeds(
+        noAuth().collection(`${prefix}${table}`).limit(500).get()
+      );
     }
     const branches = noAuth().collection(`${prefix}gamesPublic/x/branches`);
     await assertSucceeds(branches.doc("root").get());
     // Nothing but the root
     await assertFails(branches.doc("alice").get());
     await assertFails(branches.get());
+  }
+});
+
+test("public collections are listed 500 documents at a time at most", async () => {
+  for (const prefix of prefixes) {
+    for (const table of ["gamesPublic", "chat", "profiles"]) {
+      for (const db of [as("zed"), registeredAs("alice", "Alice"), noAuth()]) {
+        const list = db.collection(`${prefix}${table}`);
+        await assertFails(list.get());
+        await assertSucceeds(list.limit(500).get());
+        await assertFails(list.limit(501).get());
+      }
+    }
   }
 });
 
