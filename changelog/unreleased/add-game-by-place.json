@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Add Game is split into Local and Online. Click a Discord or PlayTak game to open it."
+    },
+    {
+      "type": "fixed",
+      "description": "Opening a finished PlayTak game that's already open switches to it instead of adding a copy."
+    }
+  ]
+}
