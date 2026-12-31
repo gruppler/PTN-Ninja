@@ -306,7 +306,6 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
   await page
     .locator(".game-table tbody tr", { hasText: takbotPlayers(ongoing)[0] })
     .click();
-  await page.getByRole("button", { name: "OK", exact: true }).click();
   await page.waitForFunction(
     (id) => window.app.$store.state.game.config.id === id,
     ongoing,

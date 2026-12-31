@@ -20,6 +20,7 @@
           v-if="isDiscord"
           @click="$emit('new')"
           class="online-new"
+          :dense="$q.screen.xs"
           icon="add"
           :label="$q.screen.xs ? undefined : $t('New Game')"
           :aria-label="$t('New Game')"
@@ -30,8 +31,23 @@
         </q-btn>
 
         <q-btn
+          @click="toggleSelecting"
+          class="online-select"
+          :dense="$q.screen.xs"
+          :class="{ 'text-primary': selecting }"
+          icon="select_multiple"
+          :aria-label="$t('Select Several')"
+          :aria-pressed="String(selecting)"
+          stretch
+          flat
+        >
+          <hint>{{ $t("Select Several") }}</hint>
+        </q-btn>
+
+        <q-btn
           @click="$emit('update:tableView', !tableView)"
           class="game-list-view"
+          :dense="$q.screen.xs"
           :icon="tableView ? 'list' : 'table'"
           stretch
           flat
@@ -58,7 +74,7 @@
       />
 
       <q-linear-progress
-        v-show="isLoading"
+        v-show="isLoading || isOpening"
         class="game-list-progress"
         track-color="transparent"
         indeterminate
@@ -67,20 +83,26 @@
 
     <GameTable
       v-if="isDiscord"
-      v-model="selected"
       :filter="currentFilter"
       :pick-default="!validFilter"
       :table-view="tableView"
+      :selecting.sync="selecting"
+      :selected-ids="selected"
+      @open="$emit('open', [$event.config.id])"
+      @select="select($event.config.id)"
       @update:loading="isLoading = $event"
       @default-filter="setDefaultFilter"
     />
     <PlayTakGames
       v-else
-      v-model="selected"
+      ref="playtak"
       :filter="currentFilter"
       :table-view="tableView"
+      :selecting.sync="selecting"
+      :selected-ids="selected"
+      @open="$emit('open', $event)"
+      @select="select"
       @update:loading="isLoading = $event"
-      @submit="open"
     />
   </div>
 </template>
@@ -96,6 +118,10 @@ import resting from "../../utils/restingHeight";
  *
  * The list's own q-table has the class `game-list-table`, and `cards` when
  * it isn't shown as a table.
+ *
+ * `open` gives the games to open: Discord's by their ids, PlayTak's as
+ * PlayTakGames gives them. A click on a row opens one; while selecting, it
+ * ticks rows, which `openSelected` opens together.
  */
 export default {
   name: "OnlineGames",
@@ -107,11 +133,15 @@ export default {
     filter: String,
     // .sync: a table with a column for each detail
     tableView: Boolean,
+    // A game is being opened
+    isOpening: Boolean,
   },
   data() {
     return {
       isLoading: false,
-      // The games to open
+      // A click ticks a row instead of opening it
+      selecting: false,
+      // The ids of the ticked games, the last ticked last
       selected: [],
     };
   },
@@ -161,7 +191,14 @@ export default {
   },
   watch: {
     place() {
-      this.selected = [];
+      this.endSelecting();
+    },
+    // PlayTak's ongoing and finished games are opened differently, so can't be
+    // opened together
+    currentFilter() {
+      if (!this.isDiscord) {
+        this.endSelecting();
+      }
     },
     selected: {
       handler(selected) {
@@ -176,9 +213,40 @@ export default {
         this.$emit("update:filter", filter);
       }
     },
-    open() {
-      if (this.selected.length) {
-        this.$emit("open", this.selected);
+    endSelecting() {
+      this.selecting = false;
+      this.selected = [];
+    },
+    toggleSelecting() {
+      if (this.selecting) {
+        this.endSelecting();
+      } else {
+        this.selecting = true;
+      }
+    },
+    // Tick or untick a game. Unticking the last one ends selecting
+    select(id) {
+      const index = this.selected.indexOf(id);
+      if (index < 0) {
+        this.selected.push(id);
+      } else {
+        this.selected.splice(index, 1);
+        if (!this.selected.length) {
+          this.endSelecting();
+        }
+      }
+    },
+    // The one ticked last becomes the current game
+    openSelected() {
+      if (!this.selected.length) {
+        return;
+      }
+      if (this.isDiscord) {
+        // Opened in turn, so the last is the one shown
+        this.$emit("open", [...this.selected]);
+      } else {
+        // PlayTak's are loaded together, and the first is shown
+        this.$refs.playtak.open([...this.selected].reverse());
       }
     },
   },

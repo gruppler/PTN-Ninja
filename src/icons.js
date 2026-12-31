@@ -165,6 +165,7 @@ export default {
   scale_linked: "mdi-link-variant",
   scale_unlinked: "mdi-link-variant-off",
   search: "mdi-magnify",
+  select_multiple: "mdi-checkbox-multiple-marked-outline",
   send: "mdi-send",
   send_failed: "mdi-sync-alert",
   send_later: "mdi-send-clock",

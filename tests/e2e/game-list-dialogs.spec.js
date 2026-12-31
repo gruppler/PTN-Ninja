@@ -153,22 +153,88 @@ for (const { name, route, tabs } of DIALOGS) {
   }
 }
 
-test("PlayTak cards show the details, and select into the ID field", async ({
-  page,
-}) => {
+/** The PlayTak games loaded, the current one first */
+const loadedIDs = (page) =>
+  page.evaluate(() =>
+    window.app.$store.state.game.list
+      .map((game) => game.config && game.config.playtakID)
+      .filter(Boolean)
+  );
+
+test("PlayTak cards show the details", async ({ page }) => {
   await open(page, DIALOGS[1].route);
-  const dialog = dialogOf(page);
-  const card = dialog.locator("tbody tr", { hasText: "alice" });
+  const card = dialogOf(page).locator("tbody tr", { hasText: "alice" });
   for (const text of ["bob", "1500", "1600", "6x6", "2½", "10:0 +10"]) {
     await expect(card).toContainText(text);
   }
-  const ok = dialog.locator("footer .q-btn", { hasText: "OK" });
-  await expect(ok).toBeDisabled();
-  await card.click();
-  await expect(card).toHaveClass(/selected/);
-  await expect(dialog.getByLabel("PlayTak Game ID")).toHaveValue("101");
-  await expect(dialog.locator("footer")).toContainText("1 Game");
-  await expect(ok).toBeEnabled();
+});
+
+test("PlayTak's ID field opens several games by itself", async ({ page }) => {
+  await open(page, DIALOGS[1].route);
+  const dialog = dialogOf(page);
+  const button = dialog.locator(".playtak-id-open");
+  await expect(button).toBeDisabled();
+  await dialog.getByLabel("PlayTak Game ID").fill("101, 102");
+  await button.click();
+  await expect(dialog).toHaveCount(0);
+  // In the list's order, newest first
+  await expect.poll(() => loadedIDs(page)).toEqual(["102", "101"]);
+});
+
+test("scrolling the list cancels a held press", async ({ page }) => {
+  await open(page, DIALOGS[1].route);
+  await selectTab(page, "Recent");
+  const dialog = dialogOf(page);
+  const row = dialog.locator("tbody tr", { hasText: "white5000" });
+  await row.dispatchEvent("pointerdown");
+  await dialog
+    .locator(".q-table__middle")
+    .evaluate((el) => el.scrollTo(0, 100));
+  await page.waitForTimeout(700);
+  await expect(dialog.locator(".q-checkbox")).toHaveCount(0);
+  await expect(dialog.locator(".online-open")).toHaveCount(0);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 700 } });
+
+  test("the select button ticks with taps at 375 px", async ({ page }) => {
+    await open(page, DIALOGS[1].route);
+    const dialog = dialogOf(page);
+    const toggle = dialog.locator(".online-select");
+    const openButton = dialog.locator(".online-open");
+    const row = (name) => dialog.locator("tbody tr", { hasText: name });
+    const boxes = dialog.locator("tbody .q-checkbox");
+
+    // The header's buttons all fit
+    for (const selector of [".online-select", ".game-list-view"]) {
+      const { x, width } = await dialog.locator(selector).boundingBox();
+      expect(x + width).toBeLessThanOrEqual(375);
+    }
+    await expect(boxes).toHaveCount(0);
+    await toggle.tap();
+    await expect(boxes).toHaveCount(2);
+    await expect(openButton).toHaveCount(0);
+    await row("alice").tap();
+    await row("carol").tap();
+    await expect(openButton).toHaveText("Open 2");
+    await expect(row("alice")).toHaveClass(/selected/);
+    await expect(dialog.getByLabel("PlayTak Game ID")).toHaveValue("");
+
+    // The button again ends it, and what was ticked
+    await toggle.tap();
+    await expect(boxes).toHaveCount(0);
+    await expect(openButton).toHaveCount(0);
+    await toggle.tap();
+    await expect(row("alice")).not.toHaveClass(/selected/);
+
+    // The one ticked last is shown
+    await row("carol").tap();
+    await row("alice").tap();
+    await openButton.tap();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => loadedIDs(page)).toEqual(["101", "102"]);
+  });
 });
 
 for (const tableView of [false, true]) {

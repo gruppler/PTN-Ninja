@@ -130,6 +130,124 @@ const listRow = (page, id) =>
 const selectFilter = (page, label) =>
   page.locator(".game-list-tabs .q-btn", { hasText: label }).click();
 
+/** Open Add Game with the big button, on the Online tab it remembers */
+async function openOnlineTab(page) {
+  await page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["addGameTab", "online"])
+  );
+  await page.locator("#fab").click();
+  await expect(page.locator(".add-game .game-table")).toBeVisible();
+}
+
+/** Press on a row for longer than a click */
+async function holdRow(row) {
+  await row.dispatchEvent("pointerdown");
+  await row.page().waitForTimeout(600);
+  await row.dispatchEvent("pointerup");
+  await row.dispatchEvent("click");
+}
+
+const loadedOnline = (page) =>
+  page.evaluate(() =>
+    window.app.$store.state.game.list
+      .map((game) => game.config && game.config.id)
+      .filter(Boolean)
+  );
+
+/** Two ongoing games, and their rows in the Online tab */
+async function seedTwoRows(page) {
+  const ids = [takbotGameID(), takbotGameID()];
+  for (const id of ids) {
+    await seedTakbotGame(id, { plies: PLIES });
+  }
+  await openApp(page);
+  await openOnlineTab(page);
+  const rows = ids.map((id) => listRow(page, id));
+  for (const row of rows) {
+    await expect(row).toBeVisible({ timeout: TIMEOUT });
+  }
+  return { ids, rows };
+}
+
+test("an online game is two clicks from the board", async ({ page }) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, { plies: PLIES });
+  await openApp(page);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["addGameTab", "online"])
+  );
+  await page.locator("#fab").click();
+  await listRow(page, id).click({ timeout: TIMEOUT });
+  await waitForGame(page, id);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).pathname).not.toContain("/add");
+});
+
+test("Ctrl-click ticks rows, and Open 2 opens both", async ({ page }) => {
+  const { ids, rows } = await seedTwoRows(page);
+  const openButton = page.locator(".add-game .online-open");
+  await rows[0].click({ modifiers: ["Control"] });
+  await expect(openButton).toHaveText("Open 1");
+  await rows[1].click({ modifiers: ["Shift"] });
+  await expect(openButton).toHaveText("Open 2");
+  for (const row of rows) {
+    await expect(row.locator(".q-checkbox")).toHaveAttribute(
+      "aria-checked",
+      "true"
+    );
+  }
+  await openButton.click();
+  await waitForGame(page, ids[1]);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+  expect(await loadedOnline(page)).toEqual(expect.arrayContaining(ids));
+
+  // A game already open can't be picked
+  await openOnlineTab(page);
+  await rows[0].click();
+  await rows[0].click({ modifiers: ["Control"] });
+  await page.waitForTimeout(500);
+  await expect(page.locator(".add-game")).toBeVisible();
+  await expect(openButton).toHaveCount(0);
+});
+
+test("a held press starts selecting and doesn't open the game", async ({
+  page,
+}) => {
+  const { ids, rows } = await seedTwoRows(page);
+  await holdRow(rows[0]);
+  await expect(page.locator(".add-game")).toBeVisible();
+  await expect(rows[0].locator(".q-checkbox")).toHaveAttribute(
+    "aria-checked",
+    "true"
+  );
+  await expect(page.locator(".add-game .online-open")).toHaveText("Open 1");
+  await page.waitForTimeout(500);
+  expect(await loadedOnline(page)).not.toContain(ids[0]);
+});
+
+test("unticking the last row leaves selecting", async ({ page }) => {
+  const { ids, rows } = await seedTwoRows(page);
+  await holdRow(rows[0]);
+  await rows[0].click();
+  await expect(page.locator(".add-game .online-open")).toHaveCount(0);
+  await expect(page.locator(".add-game .q-checkbox")).toHaveCount(0);
+  await rows[0].click();
+  await waitForGame(page, ids[0]);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+});
+
+test("in the table, Enter opens a row or ticks it", async ({ page }) => {
+  const { ids, rows } = await seedTwoRows(page);
+  await page.locator(".add-game .game-list-view").click();
+  await page.locator(".add-game .online-select").click();
+  await rows[0].press("Enter");
+  await expect(page.locator(".add-game .online-open")).toHaveText("Open 1");
+  await page.locator(".add-game .online-select").click();
+  await rows[1].press("Enter");
+  await waitForGame(page, ids[1]);
+  await expect(page.locator(".add-game")).toHaveCount(0);
+});
+
 const discordID = () => `${Date.now()}${counter++}`;
 
 const signInElsewhere = async (page) => {
@@ -191,7 +309,6 @@ for (const [who, enter] of [
       await expect(row).toContainText(name);
     }
     await row.click();
-    await page.getByRole("button", { name: "OK", exact: true }).click();
     await waitForGame(page, id);
     await expect(page.locator(".game-table")).toBeHidden();
     await expectPanelPlies(page, PLIES);

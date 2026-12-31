@@ -5,7 +5,7 @@
         ref="input"
         class="col q-pa-sm"
         v-model="gameID"
-        @keyup.enter.capture.prevent="$emit('submit')"
+        @keyup.enter.capture.prevent="submit"
         :label="$t('PlayTak Game ID')"
         :rules="[!gameID?.length || validateGameID]"
         :autofocus="!$q.platform.is.mobile"
@@ -24,6 +24,16 @@
           />
         </template>
       </q-input>
+
+      <q-btn
+        class="playtak-id-open q-mr-xs"
+        @click="submit"
+        :label="$t('Open')"
+        :disable="!typedIDs.length"
+        :flat="!typedIDs.length"
+        color="primary"
+        no-caps
+      />
 
       <q-btn
         icon="open_in_new"
@@ -77,14 +87,17 @@
 
     <PlayTakGameTable
       :games="games"
-      :selected-ids="selectedGameIDs"
+      :selected-ids="selectedIds"
+      :selecting="selecting"
       :table-view="tableView"
       :show-date="isRecent"
       :show-result="isRecent"
       :show-load-more-placeholder="isRecent && pastGamesHasMore"
       :error="listError"
       :empty-text="$t('No Games')"
-      @select="selectGame"
+      @open="open([normalizeGameID($event.id)])"
+      @select="$emit('select', normalizeGameID($event.id))"
+      @update:selecting="$emit('update:selecting', $event)"
       @reach-end="handleTableReachEnd"
     />
 
@@ -102,8 +115,9 @@ import { PLAYTAK_GAMES_URL } from "../../store/game/playtak";
  * PlayTak's games: its game ID field, the filters of its finished games, and
  * the list, kept up to date while it's on screen.
  *
- * `input` gives the games to open: each its `id`, with what the list says of
- * it if it's listed. `submit` asks to open them.
+ * `open` gives the games to open: each its `id`, with what the list says of
+ * it if it's listed. While selecting, `select` gives the id of a row ticked or
+ * unticked.
  */
 export default {
   name: "PlayTakGames",
@@ -115,6 +129,10 @@ export default {
     filter: String,
     // A table with a column for each detail, instead of a card for each game
     tableView: Boolean,
+    // .sync: a click ticks a row instead of opening it
+    selecting: Boolean,
+    // The ids of the ticked games
+    selectedIds: Array,
   },
   data() {
     return {
@@ -122,7 +140,6 @@ export default {
       listLoading: false,
       listError: "",
       gameID: "",
-      selectedGameIDs: [],
       ongoingGames: [],
       pastGames: [],
       pastGamesPage: 0,
@@ -196,20 +213,11 @@ export default {
         { label: this.$t("Tournament"), value: "Tournament" },
       ];
     },
-    // The games to open, in the list's order
-    targets() {
-      const ids = this.getLoadTargetIDs();
-      const meta = this.buildMetaForIDs(ids);
-      return ids.map((id) => ({ id, ...meta[id] }));
+    typedIDs() {
+      return this.parseGameIDs(this.gameID);
     },
   },
   watch: {
-    targets: {
-      handler(targets) {
-        this.$emit("input", targets);
-      },
-      immediate: true,
-    },
     listLoading: {
       handler(loading) {
         this.$emit("update:loading", loading);
@@ -510,49 +518,25 @@ export default {
       }
       return String(Number(text));
     },
-    selectedIDsInTableOrder(selectedIDs = this.selectedGameIDs) {
-      const selectedSet = new Set(
-        (Array.isArray(selectedIDs) ? selectedIDs : []).map((id) => String(id))
+    // Open these games, with what the list says of those in it
+    open(ids) {
+      const meta = this.buildMetaForIDs(ids);
+      this.$emit(
+        "open",
+        ids.map((id) => ({ id, ...meta[id] }))
       );
-      return this.games
-        .map((game) => this.normalizeGameID(game && game.id))
-        .filter((id) => !!id && selectedSet.has(id));
     },
-    syncInputFromSelection() {
-      const orderedIDs = this.selectedIDsInTableOrder();
-      this.selectedGameIDs = orderedIDs;
-      this.gameID = this.formatGameIDs(orderedIDs);
-    },
-    getLoadTargetIDs() {
-      const inputIDs = this.parseGameIDs(this.gameID);
-      if (inputIDs.length) {
-        const inputSet = new Set(inputIDs);
-        const listedInputIDs = this.games
-          .map((game) => this.normalizeGameID(game && game.id))
-          .filter((id) => !!id && inputSet.has(id));
-        const listedSet = new Set(listedInputIDs);
-        const extras = inputIDs.filter((id) => !listedSet.has(id));
-        return [...listedInputIDs, ...extras];
-      }
-
-      return [];
-    },
-    selectGame(game) {
-      const id = this.normalizeGameID(game && game.id);
-      if (!id) {
+    // Open the IDs in the field: the listed ones first, in the list's order
+    submit() {
+      if (!this.typedIDs.length) {
         return;
       }
-
-      const index = this.selectedGameIDs.findIndex(
-        (selectedID) => String(selectedID) === id
-      );
-      if (index >= 0) {
-        this.selectedGameIDs.splice(index, 1);
-      } else {
-        this.selectedGameIDs.push(id);
-      }
-
-      this.syncInputFromSelection();
+      const typed = new Set(this.typedIDs);
+      const listed = this.games
+        .map((game) => this.normalizeGameID(game && game.id))
+        .filter((id) => typed.has(id));
+      const others = this.typedIDs.filter((id) => !listed.includes(id));
+      this.open([...listed, ...others]);
     },
     openPlayTakGamesPage() {
       window.open(PLAYTAK_GAMES_URL, "_blank", "noopener");
@@ -689,9 +673,7 @@ export default {
     async clipboard() {
       try {
         this.gameID = await this.$store.dispatch("ui/PASTE");
-        const parsedIDs = this.parseGameIDs(this.gameID);
-        this.selectedGameIDs = parsedIDs;
-        this.gameID = this.formatGameIDs(parsedIDs);
+        this.gameID = this.formatGameIDs(this.parseGameIDs(this.gameID));
       } catch (error) {
         console.error(error);
       }
@@ -701,7 +683,7 @@ export default {
       // komi, flats, caps, ratings, and time-control) so ADD_PLAYTAK_GAMES
       // can build a placeholder Game for ongoing IDs that the history API
       // can't return (they're still ongoing) and encode the Clock tag. Only
-      // entries for IDs the user actually selected are returned.
+      // entries for the IDs asked for are returned.
       const meta = {};
       if (!Array.isArray(ids) || !ids.length) {
         return meta;
@@ -744,9 +726,7 @@ export default {
       try {
         const text = await this.$store.dispatch("ui/PASTE");
         if (this.validateGameID(text) && (replace || !this.gameID)) {
-          const parsedIDs = this.parseGameIDs(text);
-          this.selectedGameIDs = parsedIDs;
-          this.gameID = this.formatGameIDs(parsedIDs);
+          this.gameID = this.formatGameIDs(this.parseGameIDs(text));
           // So that Enter opens them. The field itself is focused: q-input's
           // own focus() waits for as long as Quasar thinks a dialog or tooltip
           // is opening, which can be for good once the + button's hint has

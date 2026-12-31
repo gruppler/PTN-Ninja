@@ -9,8 +9,6 @@
     :row-key="(row) => row.config.id"
     :visible-columns="visibleColumns"
     :pagination.sync="pagination"
-    :selection="selectionMode || 'multiple'"
-    :selected.sync="selected"
     :virtual-scroll="games.length > 50"
     :virtual-scroll-sticky-size-start="tableView ? 48 : 0"
     color="primary"
@@ -40,20 +38,36 @@
     <template v-slot:body="props">
       <q-tr
         :props="props"
-        @click="select(props.row)"
+        tabindex="0"
+        @click.native="rowClick(props.row, $event)"
+        @keydown.native.enter.prevent="rowEnter(props.row, $event)"
+        @pointerdown.native="rowPress(props.row, $event)"
+        @contextmenu.native="rowContextmenu(props.row, $event)"
         class="non-selectable"
         :class="{
           active: props.row.isActive,
+          selected: isSelected(props.row),
+          'cursor-pointer': !props.row.isActive,
         }"
         :no-hover="props.row.isActive"
         :key="props.row.id"
       >
-        <td><!-- Hidden checkbox --></td>
         <template v-if="tableView">
           <q-td v-for="col in props.cols" :key="col.name" :props="props">
-            <template v-if="col.name === 'thumbnail'">
+            <div
+              v-if="col.name === 'thumbnail'"
+              class="row items-center no-wrap"
+            >
+              <q-checkbox
+                v-if="selecting"
+                :value="isSelected(props.row)"
+                :disable="props.row.isActive"
+                class="no-pointer-events q-mr-sm"
+                tabindex="-1"
+                dense
+              />
               <GameThumbnail v-bind="col.value" class="rounded-borders" />
-            </template>
+            </div>
 
             <template v-else-if="col.name === 'role'">
               <q-icon v-if="col.value" :name="col.value.icon" size="md">
@@ -105,7 +119,17 @@
           </q-td>
         </template>
         <td v-else :colspan="visibleColumns.length">
-          <GameSelectorOption class="q-pa-none" :option="props.row" />
+          <div class="row items-center no-wrap">
+            <q-checkbox
+              v-if="selecting"
+              :value="isSelected(props.row)"
+              :disable="props.row.isActive"
+              class="no-pointer-events q-mr-sm"
+              tabindex="-1"
+              dense
+            />
+            <GameSelectorOption class="col q-pa-none" :option="props.row" />
+          </div>
         </td>
       </q-tr>
     </template>
@@ -117,12 +141,12 @@ import GameRules from "./GameRules.vue";
 import GameSelectorOption from "./GameSelectorOption.vue";
 import GameThumbnail from "./GameThumbnail.vue";
 import Result from "../PTN/Result";
+import rowPicking from "../../mixins/rowPicking";
 
 import { seatFor, turnOf } from "../../Game/online";
 import { uiOptions } from "../../dialogs/GameInfo";
 import { compact, sortBy, without } from "lodash";
 
-const MAX_SELECTED = Infinity;
 const LIMIT = 50;
 const UPDATED = { sortBy: "updatedAt", descending: true };
 // The keys of what it listens to in state.online.listeners
@@ -131,6 +155,7 @@ const MY_LISTENER = "myGames/discord";
 
 export default {
   name: "GameTable",
+  mixins: [rowPicking],
   components: {
     GameRules,
     GameSelectorOption,
@@ -138,8 +163,8 @@ export default {
     Result,
   },
   props: {
-    value: Array,
-    selectionMode: String,
+    // The ids of the ticked games
+    selectedIds: Array,
     // Which games: "mine", "ongoing" or "recent"
     filter: String,
     // Say which list to show first (`default-filter`), once it's known
@@ -252,17 +277,6 @@ export default {
   computed: {
     user() {
       return this.$store.state.online.user;
-    },
-    maxSelected() {
-      return this.selectionMode === "single" ? 1 : MAX_SELECTED;
-    },
-    selected: {
-      get() {
-        return this.value;
-      },
-      set(value) {
-        this.$emit("input", value);
-      },
     },
     isKnown() {
       return this.$store.getters["online/isKnown"];
@@ -420,22 +434,14 @@ export default {
           )
         : "";
     },
-    select(game) {
-      if (game.isActive) {
-        return;
-      }
-
-      const index = this.selected.findIndex(
-        (g) => g.config.id === game.config.id
+    // A game already open can't be opened again
+    canPick(game) {
+      return !game.isActive;
+    },
+    isSelected(game) {
+      return (
+        Boolean(this.selectedIds) && this.selectedIds.includes(game.config.id)
       );
-      if (index >= 0) {
-        this.selected.splice(index, 1);
-      } else {
-        this.selected.unshift(game);
-        if (this.selected.length > this.maxSelected) {
-          this.selected.splice(this.maxSelected);
-        }
-      }
     },
     isActive(game) {
       return this.activeGameIDs.includes(game.config.id);
@@ -465,13 +471,3 @@ export default {
   },
 };
 </script>
-
-<style lang="scss">
-.game-table {
-  // The hidden checkbox
-  thead tr:first-child > th:first-child,
-  tbody tr > td:first-child {
-    display: none;
-  }
-}
-</style>

@@ -73,6 +73,7 @@
               :filter.sync="listFilter"
               :table-view.sync="tableView"
               :selected-count.sync="selectedCount"
+              :is-opening="isOpening"
               @open="openGames"
               @new="showDiscordForm"
             />
@@ -219,18 +220,14 @@
       <q-separator />
       <q-card-actions align="right">
         <MoreToggle v-if="hasForm" v-model="showAll" />
-        <div v-else-if="isListing && selectedCount" class="q-px-sm">
-          {{ $tc("n_games", selectedCount) }}
-        </div>
         <div class="col-grow" />
         <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
         <q-btn
-          v-if="isListing"
-          :label="$t('OK')"
-          @click="$refs.onlineGames.open()"
-          :disable="!selectedCount"
+          v-if="isListing && selectedCount"
+          class="online-open"
+          :label="$t('Open n', { n: selectedCount })"
+          @click="$refs.onlineGames.openSelected()"
           :loading="isOpening"
-          :flat="!selectedCount"
           color="primary"
         />
         <q-btn
@@ -573,14 +570,14 @@ export default {
         ? this.openPlayTakGames(games)
         : this.openDiscordGames(games);
     },
-    async openDiscordGames(games) {
+    async openDiscordGames(ids) {
       if (this.isOpening) {
         return;
       }
       this.isOpening = true;
-      for (const game of [...games]) {
+      for (const id of ids) {
         try {
-          await openOnlineGame({ id: game.config.id });
+          await openOnlineGame({ id });
         } catch (error) {
           this.notifyError(error);
         }
@@ -592,6 +589,10 @@ export default {
       }
     },
     openPlayTakGames(games) {
+      // (asked twice, as by a double click)
+      if (this.isLeaving) {
+        return;
+      }
       const ids = games.map(({ id }) => id);
       // What the list says of those in it
       const meta = {};

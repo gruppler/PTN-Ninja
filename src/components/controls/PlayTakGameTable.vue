@@ -126,29 +126,42 @@
       <q-tr
         v-else
         :props="props"
-        @click="$emit('select', props.row)"
+        tabindex="0"
+        @click.native="rowClick(props.row, $event)"
+        @keydown.native.enter.prevent="rowEnter(props.row, $event)"
+        @pointerdown.native="rowPress(props.row, $event)"
+        @contextmenu.native="rowContextmenu(props.row, $event)"
         class="non-selectable cursor-pointer"
         :class="{ selected: isSelected(props.row) }"
       >
         <td v-if="!tableView" :colspan="props.cols.length">
-          <GameSelectorOption
-            class="q-pa-none"
-            :option="cardOption(props.row)"
-            no-thumbnail
-            show-ratings
-          >
-            <template v-slot:details>
-              <div class="row justify-end items-center q-gutter-x-xs">
-                <q-icon
-                  v-if="gameTypeIcon(props.row)"
-                  :name="gameTypeIcon(props.row)"
-                >
-                  <hint>{{ formatGameType(props.row) }}</hint>
-                </q-icon>
-                <span>{{ rowTimeControl(props.row) }}</span>
-              </div>
-            </template>
-          </GameSelectorOption>
+          <div class="row items-center no-wrap">
+            <q-checkbox
+              v-if="selecting"
+              :value="isSelected(props.row)"
+              class="no-pointer-events q-mr-sm"
+              tabindex="-1"
+              dense
+            />
+            <GameSelectorOption
+              class="col q-pa-none"
+              :option="cardOption(props.row)"
+              no-thumbnail
+              show-ratings
+            >
+              <template v-slot:details>
+                <div class="row justify-end items-center q-gutter-x-xs">
+                  <q-icon
+                    v-if="gameTypeIcon(props.row)"
+                    :name="gameTypeIcon(props.row)"
+                  >
+                    <hint>{{ formatGameType(props.row) }}</hint>
+                  </q-icon>
+                  <span>{{ rowTimeControl(props.row) }}</span>
+                </div>
+              </template>
+            </GameSelectorOption>
+          </div>
         </td>
         <q-td
           v-else
@@ -157,11 +170,18 @@
           :props="props"
           :class="{ 'playtak-id-col': col.name === 'id' }"
         >
-          <template v-if="col.name === 'id'">
+          <div v-if="col.name === 'id'" class="row items-center no-wrap">
+            <q-checkbox
+              v-if="selecting"
+              :value="isSelected(props.row)"
+              class="no-pointer-events q-mr-sm"
+              tabindex="-1"
+              dense
+            />
             <span class="text-weight-medium">{{
               formatGameID(props.row.id)
             }}</span>
-          </template>
+          </div>
 
           <template v-else-if="col.name === 'players'">
             <div class="column no-wrap players-cell">
@@ -248,11 +268,13 @@
 import GameRules from "./GameRules";
 import GameSelectorOption from "./GameSelectorOption";
 import PtnResult from "../PTN/Result";
+import rowPicking from "../../mixins/rowPicking";
 import { formatPlaytakClockTag } from "../../store/game/playtak";
 import { gameCardTags } from "../../utils/onlineGame";
 
 export default {
   name: "PlayTakGameTable",
+  mixins: [rowPicking],
   components: {
     GameRules,
     GameSelectorOption,
@@ -266,10 +288,6 @@ export default {
     selectedIds: {
       type: Array,
       default: () => [],
-    },
-    selectedId: {
-      type: [String, Number],
-      default: null,
     },
     // A table with a column for each detail, instead of a card for each game
     tableView: Boolean,
@@ -607,14 +625,7 @@ export default {
         return false;
       }
 
-      const selectedIds = Array.isArray(this.selectedIds)
-        ? this.selectedIds
-        : [];
-      if (selectedIds.length) {
-        return selectedIds.some((id) => String(id) === String(game.id));
-      }
-
-      return String(game.id) === String(this.selectedId || "");
+      return this.selectedIds.some((id) => String(id) === String(game.id));
     },
     formatGameID(id) {
       const value = Number(id) || 0;
