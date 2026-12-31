@@ -1255,6 +1255,60 @@ test("a reopened takBot game offers no seat before its document arrives", async 
   await expectNoSeatWithoutDocument(page, id);
 });
 
+/** Have the page think it's hidden, or shown again */
+const setHidden = (page, isHidden) =>
+  page.evaluate((isHidden) => {
+    const value = isHidden ? "hidden" : "visible";
+    for (const [key, get] of [
+      ["visibilityState", () => value],
+      ["hidden", () => isHidden],
+    ]) {
+      Object.defineProperty(document, key, { configurable: true, get });
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, isHidden);
+
+for (const [what, lose] of [
+  // As good as dead, until it's switched off and on
+  ["its connection dead", () => window.db.disableNetwork()],
+  [
+    "its listeners dropped by an error",
+    () => {
+      const { dispatch, state } = window.app.$store;
+      return dispatch("online/UNLISTEN_GAME", state.game.config.id);
+    },
+  ],
+]) {
+  test(`a move made while the app was away shows on returning, ${what}`, async ({
+    page,
+  }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: PLIES });
+    await openApp(page);
+    await openLink(page, id);
+    await expectPanelPlies(page, PLIES);
+
+    await setHidden(page, true);
+    await page.evaluate(lose);
+    await setTakbotPlies(id, [...PLIES, "d4"]);
+    await page.waitForTimeout(5500);
+    await expectPanelPlies(page, PLIES);
+    await setHidden(page, false);
+    await expectPanelPlies(page, [...PLIES, "d4"]);
+    // On the board too
+    const position = () =>
+      page.evaluate(() => {
+        const { ply, plyIsDone } = window.app.$store.state.game.position;
+        return [ply.text, plyIsDone];
+      });
+    await expect.poll(position).toEqual(["d4", true]);
+
+    // And it's followed from then on
+    await setTakbotPlies(id, [...PLIES, "d4", "c4"]);
+    await expectPanelPlies(page, [...PLIES, "d4", "c4"]);
+  });
+}
+
 test("an undo in Discord removes the moves", async ({ page }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: [...PLIES, "d4"] });

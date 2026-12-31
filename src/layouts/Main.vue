@@ -432,6 +432,8 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 
 // Excluded from Embed layout:
 import onlineStore from "../store/online";
+import { followReturns } from "../store/online/resume";
+import { db } from "../boot/firebase";
 import analysisStore from "../store/analysis";
 import GameSelector from "../components/controls/GameSelector";
 import MainMenu from "../components/controls/MainMenu";
@@ -1460,6 +1462,12 @@ export default {
   mounted() {
     this.init();
 
+    // Show what happened in online games while the app was in the background
+    this.stopFollowingReturns = followReturns({
+      db,
+      onReturn: () => this.$store.dispatch("online/LISTEN_CURRENT_GAME"),
+    });
+
     // Listen for dropped files
     if (window.File && window.FileReader && window.FileList && window.Blob) {
       window.addEventListener("drop", this.openFiles, true);
@@ -1468,6 +1476,7 @@ export default {
     }
   },
   beforeDestroy() {
+    this.stopFollowingReturns();
     window.removeEventListener("drop", this.openFiles);
     window.removeEventListener("dragover", this.nop);
     window.removeEventListener("dragleave", this.nop);

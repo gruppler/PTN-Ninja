@@ -1087,6 +1087,16 @@ export const LISTEN_GAME = async function ({ dispatch, state }, { id }) {
   ]);
 };
 
+// Follow the current game, if it's an online one that isn't followed: an error
+// ends its listeners, and only opening it again would bring them back
+export const LISTEN_CURRENT_GAME = ({ dispatch, rootState, state }) => {
+  const config = rootState.game.config;
+  // (INIT does it once it's known who's signed in, if anyone)
+  if (state.initialized && config && config.isOnline && config.id) {
+    return dispatch("LISTEN_GAME", { id: config.id });
+  }
+};
+
 export const UNLISTEN_GAME = function ({ commit, dispatch, state }, id) {
   // It's about the game being left
   nextGameNotices.get(this)?.get(id)?.();
