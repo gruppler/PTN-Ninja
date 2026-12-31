@@ -12,7 +12,7 @@
           :options="places"
           :ripple="false"
           toggle-color="primary"
-          :padding="$q.screen.xs ? 'xs sm' : undefined"
+          :padding="placePadding"
           no-caps
           unelevated
           stretch
@@ -175,6 +175,10 @@ export default {
     // Too narrow for the places' names beside buttons large enough to tap
     isNarrow() {
       return this.$q.screen.width < 360;
+    },
+    // As wide as the other buttons without the names
+    placePadding() {
+      return this.$q.screen.xs && !this.isNarrow ? "xs sm" : this.buttonPadding;
     },
     // 48px wide with their icon
     buttonPadding() {

@@ -274,7 +274,9 @@ test("PlayTak's ongoing games aren't said to be none while loading or on an erro
     // Whether the text has been shown at any time
     window.wasSaid = false;
     new MutationObserver(() => {
-      window.wasSaid = window.wasSaid || document.body.innerText.includes(text);
+      // (there's no body yet as the page starts)
+      window.wasSaid =
+        window.wasSaid || Boolean(document.body?.innerText.includes(text));
     }).observe(document, { childList: true, subtree: true });
   }, NO_GAMES);
   await page.goto("/");
@@ -288,6 +290,38 @@ test("PlayTak's ongoing games aren't said to be none while loading or on an erro
     dialogOf(page).locator(".game-list-table .text-negative")
   ).toContainText("Could not connect to PlayTak", { timeout: 15000 });
   expect(await page.evaluate(() => window.wasSaid)).toBe(false);
+});
+
+test("a PlayTak list found empty before isn't said to be while it loads again", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[1].route);
+  const dialog = dialogOf(page);
+  const message = dialog.getByText(NO_GAMES);
+  let answer = () => {};
+  let isAnswered = Promise.resolve();
+  let requests = 0;
+  await page.route("**/v1/games-history*", async (route) => {
+    requests += 1;
+    await isAnswered;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    });
+  });
+  await selectTab(page, "Recent");
+  await expect(message).toBeVisible();
+  await selectTab(page, "Ongoing");
+  await expect(rowOf(page, "alice")).toBeVisible();
+
+  isAnswered = new Promise((resolve) => (answer = resolve));
+  const before = requests;
+  await selectTab(page, "Recent");
+  await expect.poll(() => requests).toBeGreaterThan(before);
+  await expect(rowOf(page, "alice")).toHaveCount(0);
+  await expect(message).toHaveCount(0);
+  answer();
+  await expect(message).toBeVisible();
 });
 
 test("PlayTak cards show the details", async ({ page }) => {
@@ -707,9 +741,7 @@ for (const width of [320, 375]) {
       expect(found.buttons).toHaveLength(name === "Discord" ? 5 : 4);
       for (const button of found.buttons) {
         const message = JSON.stringify(button);
-        expect(button.width, message).toBeGreaterThanOrEqual(
-          button === found.buttons[0] || button === found.buttons[1] ? 40 : 44
-        );
+        expect(button.width, message).toBeGreaterThanOrEqual(44);
         expect(button.height, message).toBeGreaterThanOrEqual(44);
         expect(button.right, message).toBeLessThanOrEqual(width);
       }
