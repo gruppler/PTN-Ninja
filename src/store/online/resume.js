@@ -37,6 +37,9 @@ export const followReturns = ({
   const logError = (error) =>
     console.error("Couldn't catch up with the server:", error);
 
+  // Not left off for whatever else uses it
+  const switchOnForGood = () => db.enableNetwork().catch(logError);
+
   const switchOn = async () => {
     if (isStale) {
       isOff = true;
@@ -56,7 +59,9 @@ export const followReturns = ({
     } catch (error) {
       logError(error);
       isRunning = false;
-      if (!isStopped) {
+      if (isStopped) {
+        switchOnForGood();
+      } else {
         retryTimer = win.setTimeout(check, retryDelay);
         retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
       }
@@ -106,8 +111,7 @@ export const followReturns = ({
     win.removeEventListener("pageshow", onPageShow);
     win.removeEventListener("online", check);
     if (isOff && !isRunning) {
-      // Not left off for whatever else uses it
-      db.enableNetwork().catch(logError);
+      switchOnForGood();
     }
   };
 };

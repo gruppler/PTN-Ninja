@@ -6,7 +6,12 @@ import assert from "node:assert/strict";
 import { followReturns } from "../../src/store/online/resume.js";
 
 /** A page to hide and show, with its own clock, timers and Firestore */
-function setUp({ failures = 0, isOnline = true, onReturn } = {}) {
+function setUp({
+  failures = 0,
+  disableFailures = 0,
+  isOnline = true,
+  onReturn,
+} = {}) {
   const win = new EventTarget();
   win.document = new EventTarget();
   win.document.visibilityState = "visible";
@@ -35,6 +40,10 @@ function setUp({ failures = 0, isOnline = true, onReturn } = {}) {
     db: {
       disableNetwork: async () => {
         calls.push("disable");
+        if (disableFailures > 0) {
+          disableFailures -= 1;
+          throw new Error("Couldn't disable");
+        }
         network.isOn = false;
       },
       enableNetwork: async () => {
@@ -240,6 +249,65 @@ test("stopping ends the retries, with a last one", async (t) => {
   assert.equal(network.isOn, true);
   await pass(60000);
   assert.deepEqual(calls, ["disable", "enable", "enable"]);
+});
+
+test("a reconnect under way that fails once stopped switches the network on", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { calls, gate, network, hide, show, pass, stop, timers } = setUp({
+    failures: 1,
+  });
+  let open;
+  gate.promise = new Promise((resolve) => (open = resolve));
+  hide(6000);
+  show();
+  await settled();
+  stop();
+  await settled();
+  assert.deepEqual(calls, ["disable", "enable"]);
+  open();
+  await settled();
+  assert.deepEqual(calls, ["disable", "enable", "enable"]);
+  assert.equal(network.isOn, true);
+  assert.equal(log.mock.callCount(), 1);
+  // And that's all
+  assert.equal(timers(), 0);
+  await pass(60000);
+  assert.equal(enables(calls), 2);
+});
+
+test("the last try once stopped is only logged if it fails", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { calls, gate, hide, show, pass, stop, timers } = setUp({
+    failures: 2,
+  });
+  let open;
+  gate.promise = new Promise((resolve) => (open = resolve));
+  hide(6000);
+  show();
+  await settled();
+  stop();
+  open();
+  await settled();
+  await pass(60000);
+  assert.equal(enables(calls), 2);
+  assert.equal(log.mock.callCount(), 2);
+  assert.equal(timers(), 0);
+});
+
+test("a network that won't go off is tried again", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { calls, network, hide, show, pass, timers } = setUp({
+    disableFailures: 1,
+  });
+  hide(6000);
+  show();
+  await settled();
+  assert.deepEqual(calls, ["disable"]);
+  assert.equal(log.mock.callCount(), 1);
+  await pass(2000);
+  assert.deepEqual(calls, ["disable", ...ONCE]);
+  assert.equal(network.isOn, true);
+  assert.equal(timers(), 0);
 });
 
 test("once stopped, a return does nothing", async () => {
