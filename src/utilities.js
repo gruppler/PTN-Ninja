@@ -4,7 +4,7 @@ import { i18n } from "./boot/i18n";
 import Ply, { annotateLine } from "./Game/PTN/Ply";
 import { isMirrored } from "./Game/online";
 import { toDate } from "date-fns";
-import { isArray, isFunction, isObject, isString, omit, pick } from "lodash";
+import { isArray, isFunction, isObject, isString, pick } from "lodash";
 import Vue from "vue";
 import { Dialog, LocalStorage, Notify } from "quasar";
 
@@ -437,32 +437,9 @@ const toPlayerTag = (name) =>
     .replace(/}/g, ")")
     .trim() || "?";
 
+// Reads a public game. Only takBot writes them, so there is no toFirestore, which
+// Firestore calls only to write.
 export const gameConverter = {
-  toFirestore(game) {
-    // Convert Game object to Firestore document format
-    // Note: Branches are stored in a subcollection, not in the main document
-    const data = {
-      name: game.name || "",
-      config: omit(game.jsonConfig, [
-        "id",
-        "collection",
-        "path",
-        "isOnline",
-        "player",
-      ]),
-      tags: game.jsonTags,
-      state: game.jsonState,
-      notes: game.jsonNotes || [],
-    };
-
-    // Add metadata if available
-    if (game.createdBy) data.createdBy = game.createdBy;
-    if (game.createdAt) data.createdAt = game.createdAt;
-    if (game.updatedBy) data.updatedBy = game.updatedBy;
-    if (game.updatedAt) data.updatedAt = game.updatedAt;
-
-    return data;
-  },
   fromFirestore(snapshot, options) {
     // Convert Firestore document to Game-compatible data
     const data = snapshot.data(options);
@@ -506,19 +483,8 @@ export const gameConverter = {
   },
 };
 
+// Reads a branch of a public game, likewise
 export const branchConverter = {
-  toFirestore(branch) {
-    // Convert branch data to Firestore format
-    return {
-      parent: branch.parent || null,
-      name: branch.name || "",
-      player: branch.player || 1,
-      plies: branch.plies || [],
-      uid: branch.uid || null,
-      createdAt: branch.createdAt || new Date(),
-      updatedAt: branch.updatedAt || new Date(),
-    };
-  },
   fromFirestore(snapshot, options) {
     // Convert Firestore branch document to usable format
     const data = snapshot.data(options);
