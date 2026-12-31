@@ -1354,9 +1354,8 @@ export const ADD_PLAYTAK_GAMES = async function (
     }
   }
 
-  // For ongoing follows, reuse any existing library entry for the same
-  // PlayTakID rather than adding a duplicate (mirrors the previous
-  // ongoing-only behavior). Past-game imports still allow duplicates.
+  // Reuse any existing library entry for the same PlayTakID rather than
+  // adding a duplicate.
   // ADD_GAMES below activates state.list[0] and dispatches SET_GAME —
   // same title update path as any other import — and we explicitly
   // re-activate the first selected id afterwards if it was an existing
@@ -1366,10 +1365,9 @@ export const ADD_PLAYTAK_GAMES = async function (
 
   for (const game of games) {
     const gameID = getPlaytakIDFromGame(game);
-    const existingIndex =
-      ongoing && gameID
-        ? state.list.findIndex((g) => getPlaytakIDFromGame(g) === gameID)
-        : -1;
+    const existingIndex = gameID
+      ? state.list.findIndex((g) => getPlaytakIDFromGame(g) === gameID)
+      : -1;
     if (existingIndex >= 0) {
       existingByID.set(gameID, state.list[existingIndex]);
       continue;

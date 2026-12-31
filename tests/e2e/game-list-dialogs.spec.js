@@ -15,9 +15,11 @@ const gameLine = (id, player1, player2) =>
 
 /** Stand in for playtak.com: two ongoing games, and pages of past ones */
 async function mockPlaytak(page) {
+  const server = { ws: null };
   await page.routeWebSocket(
     (url) => String(url).includes("/ws"),
     (ws) => {
+      server.ws = ws;
       ws.onMessage((message) => {
         if (!String(message).trim().startsWith("Login ")) {
           return;
@@ -51,6 +53,14 @@ async function mockPlaytak(page) {
       }),
     });
   });
+  // A finished game's PTN
+  await page.route("**/v1/games-history/ptn/*", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: '[Site "PlayTak.com"]\n[Player1 "white"]\n[Player2 "black"]\n[Size "6"]\n[Result "R-0"]\n\n1. a1 f6 2. a2 a3 R-0\n',
+    })
+  );
+  return server;
 }
 
 const DIALOGS = [
@@ -77,7 +87,7 @@ const SIZES = [
 const dialogOf = (page) => page.locator(".add-game");
 
 async function open(page, route) {
-  await mockPlaytak(page);
+  const server = await mockPlaytak(page);
   await page.goto("/");
   await page.waitForFunction(() => window.app && window.app.$store, null, {
     timeout: 30000,
@@ -88,6 +98,15 @@ async function open(page, route) {
   await expect(dialogOf(page).locator(".game-list-table")).toBeVisible();
   // Past the opening transition
   await page.waitForTimeout(600);
+  return server;
+}
+
+/** Press on a row for longer than a click */
+async function holdRow(row) {
+  await row.dispatchEvent("pointerdown");
+  await row.page().waitForTimeout(700);
+  await row.dispatchEvent("pointerup");
+  await row.dispatchEvent("click");
 }
 
 async function selectTab(page, label) {
@@ -186,6 +205,12 @@ test("scrolling the list cancels a held press", async ({ page }) => {
   await selectTab(page, "Recent");
   const dialog = dialogOf(page);
   const row = dialog.locator("tbody tr", { hasText: "white5000" });
+  // Held still, it does tick
+  await holdRow(row);
+  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
+  await dialog.locator(".online-select").click();
+  await expect(dialog.locator(".q-checkbox")).toHaveCount(0);
+
   await row.dispatchEvent("pointerdown");
   await dialog
     .locator(".q-table__middle")
@@ -193,6 +218,157 @@ test("scrolling the list cancels a held press", async ({ page }) => {
   await page.waitForTimeout(700);
   await expect(dialog.locator(".q-checkbox")).toHaveCount(0);
   await expect(dialog.locator(".online-open")).toHaveCount(0);
+});
+
+/** Every game in the list: its PlayTak id, or "local" */
+const gameList = (page) =>
+  page.evaluate(() =>
+    window.app.$store.state.game.list.map(
+      (game) => (game.config && game.config.playtakID) || "local"
+    )
+  );
+
+const rowOf = (page, name) =>
+  dialogOf(page).locator("tbody tr", { hasText: name });
+
+const reopen = async (page) => {
+  await page.evaluate(() => {
+    window.app.$router.push("/add/online/playtak/recent");
+  });
+  await expect(rowOf(page, "white5000")).toBeVisible();
+  await page.waitForTimeout(600);
+};
+
+for (const [way, act] of [
+  ["a click", (row) => row.click()],
+  ["Enter", (row) => row.press("Enter")],
+]) {
+  test(`${way} on a PlayTak row opens that game`, async ({ page }) => {
+    await open(page, DIALOGS[1].route);
+    await act(rowOf(page, "carol"));
+    await expect(dialogOf(page)).toHaveCount(0);
+    await expect.poll(() => loadedIDs(page)).toEqual(["102"]);
+  });
+}
+
+for (const [way, act] of [
+  ["Ctrl-click", (row) => row.click({ modifiers: ["Control"] })],
+  ["a held press", holdRow],
+]) {
+  test(`${way} ticks a PlayTak row without opening it`, async ({ page }) => {
+    await open(page, DIALOGS[1].route);
+    const row = rowOf(page, "carol");
+    await act(row);
+    await expect(dialogOf(page).locator(".online-open")).toHaveText("Open 1");
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await expect(rowOf(page, "alice")).toHaveAttribute(
+      "aria-selected",
+      "false"
+    );
+    expect(await loadedIDs(page)).toEqual([]);
+  });
+}
+
+test("Space ticks and unticks while selecting, without scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await open(page, DIALOGS[1].route);
+  await selectTab(page, "Recent");
+  const dialog = dialogOf(page);
+  const row = rowOf(page, "white5000");
+  await expect(row).toBeVisible();
+  await expect(row).not.toHaveAttribute("aria-selected");
+  await dialog.locator(".online-select").click();
+  await row.press("Space");
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
+  await page.waitForTimeout(300);
+  expect(
+    await dialog.locator(".q-table__middle").evaluate((el) => el.scrollTop)
+  ).toBe(0);
+  await row.press("Space");
+  await expect(dialog.locator(".online-open")).toHaveCount(0);
+});
+
+for (const view of ["cards", "table"]) {
+  test(`an open PlayTak game can't be picked again (${view})`, async ({
+    page,
+  }) => {
+    await open(page, DIALOGS[1].route);
+    await selectTab(page, "Recent");
+    const dialog = dialogOf(page);
+    await rowOf(page, "white5000").click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => loadedIDs(page)).toEqual(["5000"]);
+    const games = await gameList(page);
+
+    await reopen(page);
+    if (view === "table") {
+      await dialog.locator(".game-list-view").click();
+    }
+    const row = rowOf(page, "white5000");
+    await row.click();
+    await row.press("Enter");
+    await row.click({ modifiers: ["Control"] });
+    await page.waitForTimeout(500);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator(".online-open")).toHaveCount(0);
+    expect(await gameList(page)).toEqual(games);
+
+    await dialog.locator(".online-select").click();
+    await expect(row.locator(".q-checkbox")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+    await expect(
+      rowOf(page, "white4999").locator(".q-checkbox")
+    ).not.toHaveAttribute("aria-disabled", "true");
+
+    // Nor does its ID, typed, add a second copy
+    await dialog.getByLabel("PlayTak Game ID").fill("5000");
+    await dialog.locator(".playtak-id-open").click();
+    await expect(dialog).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    expect(await gameList(page)).toEqual(games);
+  });
+}
+
+test("a ticked game that leaves PlayTak's list is unticked", async ({
+  page,
+}) => {
+  const server = await open(page, DIALOGS[1].route);
+  const dialog = dialogOf(page);
+  const openButton = dialog.locator(".online-open");
+  await rowOf(page, "alice").click({ modifiers: ["Control"] });
+  await rowOf(page, "carol").click();
+  await expect(openButton).toHaveText("Open 2");
+
+  server.ws.send(gameLine(102, "carol", "dave").replace("Add", "Remove"));
+  await expect(rowOf(page, "carol")).toHaveCount(0, { timeout: 10000 });
+  await expect(openButton).toHaveText("Open 1");
+  await openButton.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => loadedIDs(page)).toEqual(["101"]);
+});
+
+test("when every ticked game leaves the list, selecting ends", async ({
+  page,
+}) => {
+  await open(page, DIALOGS[1].route);
+  await selectTab(page, "Recent");
+  const dialog = dialogOf(page);
+  await rowOf(page, "white5000").click({ modifiers: ["Control"] });
+  await expect(dialog.locator(".online-open")).toHaveText("Open 1");
+  await dialog.getByLabel("Player Name").fill("nobody");
+  await page.route("**/v1/games-history?*", (route) =>
+    route.fulfill({ contentType: "application/json", body: '{"items":[]}' })
+  );
+  await expect(dialog.locator(".online-open")).toHaveCount(0);
+  await expect(dialog.locator(".online-select")).toHaveAttribute(
+    "aria-pressed",
+    "false"
+  );
 });
 
 test.describe("on a touch screen", () => {

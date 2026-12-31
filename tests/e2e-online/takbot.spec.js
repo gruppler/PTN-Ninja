@@ -236,6 +236,29 @@ test("unticking the last row leaves selecting", async ({ page }) => {
   await expect(page.locator(".add-game")).toHaveCount(0);
 });
 
+test("a ticked game that leaves the list is unticked", async ({ page }) => {
+  const { ids, rows } = await seedTwoRows(page);
+  const openButton = page.locator(".add-game .online-open");
+  await rows[0].click({ modifiers: ["Control"] });
+  await rows[1].click();
+  await expect(openButton).toHaveText("Open 2");
+
+  // A look at the other tab and back keeps both
+  const dialog = page.locator(".add-game");
+  await dialog.getByRole("tab", { name: "Local" }).click();
+  await dialog.getByRole("tab", { name: "Online" }).click();
+  await expect(rows[0]).toBeVisible({ timeout: TIMEOUT });
+  await expect(openButton).toHaveText("Open 2");
+
+  // One ends, and leaves Ongoing
+  await setTakbotPlies(ids[1], PLIES, { hasEnded: true, result: "R-0" });
+  await expect(rows[1]).toHaveCount(0, { timeout: TIMEOUT });
+  await expect(openButton).toHaveText("Open 1");
+  await openButton.click();
+  await waitForGame(page, ids[0]);
+  expect(await loadedOnline(page)).not.toContain(ids[1]);
+});
+
 test("in the table, Enter opens a row or ticks it", async ({ page }) => {
   const { ids, rows } = await seedTwoRows(page);
   await page.locator(".add-game .game-list-view").click();

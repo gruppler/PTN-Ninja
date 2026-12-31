@@ -129,16 +129,25 @@
         tabindex="0"
         @click.native="rowClick(props.row, $event)"
         @keydown.native.enter.prevent="rowEnter(props.row, $event)"
+        @keydown.native.space="rowSpace(props.row, $event)"
+        :aria-selected="selecting ? String(isSelected(props.row)) : null"
+        :data-own-keys="selecting ? '' : null"
         @pointerdown.native="rowPress(props.row, $event)"
         @contextmenu.native="rowContextmenu(props.row, $event)"
-        class="non-selectable cursor-pointer"
-        :class="{ selected: isSelected(props.row) }"
+        class="non-selectable"
+        :class="{
+          active: isOpen(props.row),
+          selected: isSelected(props.row),
+          'cursor-pointer': !isOpen(props.row),
+        }"
+        :no-hover="isOpen(props.row)"
       >
         <td v-if="!tableView" :colspan="props.cols.length">
           <div class="row items-center no-wrap">
             <q-checkbox
               v-if="selecting"
               :value="isSelected(props.row)"
+              :disable="isOpen(props.row)"
               class="no-pointer-events q-mr-sm"
               tabindex="-1"
               dense
@@ -174,6 +183,7 @@
             <q-checkbox
               v-if="selecting"
               :value="isSelected(props.row)"
+              :disable="isOpen(props.row)"
               class="no-pointer-events q-mr-sm"
               tabindex="-1"
               dense
@@ -269,7 +279,10 @@ import GameRules from "./GameRules";
 import GameSelectorOption from "./GameSelectorOption";
 import PtnResult from "../PTN/Result";
 import rowPicking from "../../mixins/rowPicking";
-import { formatPlaytakClockTag } from "../../store/game/playtak";
+import {
+  formatPlaytakClockTag,
+  getPlaytakIDFromGame,
+} from "../../store/game/playtak";
 import { gameCardTags } from "../../utils/onlineGame";
 
 export default {
@@ -417,6 +430,12 @@ export default {
     this.unbindResizeObserver();
   },
   computed: {
+    // The PlayTak ids of the games open in the app
+    openIDs() {
+      return new Set(
+        this.$store.state.game.list.map(getPlaytakIDFromGame).filter(Boolean)
+      );
+    },
     placeholderRowHeight() {
       return this.tableView ? 57 : 75;
     },
@@ -619,6 +638,13 @@ export default {
         return "justify-end";
       }
       return "justify-start";
+    },
+    isOpen(game) {
+      return this.openIDs.has(String(game.id));
+    },
+    // A game already open can't be opened again
+    canPick(game) {
+      return !this.isOpen(game);
     },
     isSelected(game) {
       if (!game || !game.id) {

@@ -41,6 +41,9 @@
         tabindex="0"
         @click.native="rowClick(props.row, $event)"
         @keydown.native.enter.prevent="rowEnter(props.row, $event)"
+        @keydown.native.space="rowSpace(props.row, $event)"
+        :aria-selected="selecting ? String(isSelected(props.row)) : null"
+        :data-own-keys="selecting ? '' : null"
         @pointerdown.native="rowPress(props.row, $event)"
         @contextmenu.native="rowContextmenu(props.row, $event)"
         class="non-selectable"
@@ -178,6 +181,8 @@ export default {
       loading: false,
       isListening: false,
       pickFilter: false,
+      // Which lists have arrived since they were last listened to
+      loaded: { mine: false, ongoing: false, recent: false },
       // Rows are ordered by the "games" computed property
       pagination: {
         rowsPerPage: 0,
@@ -333,6 +338,12 @@ export default {
       }
       return sortBy(games, (game) => -time(game, "updatedAt"));
     },
+    // The ids of the games in the list, once it has arrived
+    listedIDs() {
+      return this.loaded[this.filter]
+        ? this.games.map((game) => game.config.id)
+        : null;
+    },
     activeGameIDs() {
       return compact(this.$store.state.game.list.map((game) => game.config.id));
     },
@@ -354,6 +365,8 @@ export default {
       this.isListening = true;
       this.loading = true;
       this.pickFilter = this.pickDefault;
+      this.loaded.ongoing = false;
+      this.loaded.recent = false;
       this.listenPublic("recent", "gamesRecent", true);
       this.listenPublic("ongoing", "gamesOngoing", false);
       this.listenMine();
@@ -373,6 +386,7 @@ export default {
         limit: LIMIT,
         next: () => {
           this.loading = false;
+          this.loaded[name] = true;
         },
         error: (error) => {
           this.$store.dispatch("ui/NOTIFY_ERROR", error);
@@ -382,6 +396,7 @@ export default {
     // Listen to my games, and pick the default filter from the first results
     async listenMine() {
       this.$store.dispatch("online/UNLISTEN", MY_LISTENER);
+      this.loaded.mine = false;
       if (!this.isListening || !this.isKnown) {
         return;
       }
@@ -400,6 +415,7 @@ export default {
       await this.$store.dispatch("online/LISTEN_MY_GAMES", {
         limit: LIMIT,
         next: () => {
+          this.loaded.mine = true;
           loaded = true;
           settle();
         },
@@ -448,6 +464,8 @@ export default {
     },
   },
   created() {
+    // Each list's ids when it last changed, kept out of reactivity
+    this.lastListed = {};
     this.start();
   },
   // (kept alive while the dialog is on its other tab)
@@ -468,6 +486,18 @@ export default {
       immediate: true,
     },
     myKey: "listenMine",
+    // Say which games have left a list since it was last seen
+    listedIDs(ids) {
+      if (!ids) {
+        return;
+      }
+      const before = this.lastListed[this.filter] || [];
+      this.lastListed[this.filter] = ids;
+      const removed = before.filter((id) => !ids.includes(id));
+      if (removed.length) {
+        this.$emit("removed", removed);
+      }
+    },
   },
 };
 </script>

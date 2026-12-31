@@ -6,6 +6,8 @@
 //   tabindex="0"
 //   @click="rowClick(row, $event)"
 //   @keydown.enter.prevent="rowEnter(row, $event)"
+//   @keydown.space="rowSpace(row, $event)"
+//   :data-own-keys="selecting ? '' : null" (so Space isn't a game hotkey)
 //   @pointerdown="rowPress(row, $event)"
 //   @contextmenu="rowContextmenu(row, $event)"
 //
@@ -61,6 +63,15 @@ export default {
     rowEnter(row, event) {
       if (!event.repeat) {
         this.activateRow(row, event);
+      }
+    },
+    // While selecting, Space ticks instead of scrolling the list
+    rowSpace(row, event) {
+      if (this.selecting) {
+        event.preventDefault();
+        if (!event.repeat) {
+          this.pickRow(row);
+        }
       }
     },
     rowPress(row, event) {

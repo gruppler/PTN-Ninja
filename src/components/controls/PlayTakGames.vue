@@ -117,7 +117,7 @@ import { PLAYTAK_GAMES_URL } from "../../store/game/playtak";
  *
  * `open` gives the games to open: each its `id`, with what the list says of
  * it if it's listed. While selecting, `select` gives the id of a row ticked or
- * unticked.
+ * unticked. `listed` gives the ids in the list whenever it changes.
  */
 export default {
   name: "PlayTakGames",
@@ -218,6 +218,12 @@ export default {
     },
   },
   watch: {
+    games(games) {
+      this.$emit(
+        "listed",
+        games.map((game) => this.normalizeGameID(game.id))
+      );
+    },
     listLoading: {
       handler(loading) {
         this.$emit("update:loading", loading);

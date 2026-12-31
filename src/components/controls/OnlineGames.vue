@@ -90,6 +90,7 @@
       :selected-ids="selected"
       @open="$emit('open', [$event.config.id])"
       @select="select($event.config.id)"
+      @removed="untick"
       @update:loading="isLoading = $event"
       @default-filter="setDefaultFilter"
     />
@@ -102,6 +103,7 @@
       :selected-ids="selected"
       @open="$emit('open', $event)"
       @select="select"
+      @listed="keepListed"
       @update:loading="isLoading = $event"
     />
   </div>
@@ -224,17 +226,29 @@ export default {
         this.selecting = true;
       }
     },
-    // Tick or untick a game. Unticking the last one ends selecting
+    // Tick or untick a game
     select(id) {
-      const index = this.selected.indexOf(id);
-      if (index < 0) {
-        this.selected.push(id);
+      if (this.selected.includes(id)) {
+        this.untick([id]);
       } else {
-        this.selected.splice(index, 1);
-        if (!this.selected.length) {
-          this.endSelecting();
-        }
+        this.selected.push(id);
       }
+    },
+    // Unticking the last one ends selecting
+    untick(ids) {
+      const kept = this.selected.filter((id) => !ids.includes(id));
+      if (kept.length === this.selected.length) {
+        return;
+      }
+      if (kept.length) {
+        this.selected = kept;
+      } else {
+        this.endSelecting();
+      }
+    },
+    // A game no longer listed can't be seen or unticked, so it isn't kept
+    keepListed(ids) {
+      this.untick(this.selected.filter((id) => !ids.includes(id)));
     },
     // The one ticked last becomes the current game
     openSelected() {
