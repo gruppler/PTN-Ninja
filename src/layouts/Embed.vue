@@ -135,6 +135,7 @@
     </q-drawer>
 
     <q-footer class="bg-panel">
+      <q-resize-observer @resize="liftNotifications" />
       <ToolbarAnalysis v-if="hasAnalysis" :analysis="currentAnalysis" />
 
       <div class="relative-position">
@@ -301,6 +302,13 @@ export default {
     },
   },
   methods: {
+    // Keep the bottom toasts clear of the footer, whatever its height
+    liftNotifications({ height }) {
+      document.documentElement.style.setProperty(
+        "--footer-height",
+        height + "px"
+      );
+    },
     getGame() {
       if (!this.ptn) {
         return this.$store.dispatch(

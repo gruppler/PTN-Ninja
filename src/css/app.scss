@@ -553,3 +553,9 @@ kbd,
   max-width: var(--maximized-width, 800px) !important;
   margin: 0 auto;
 }
+
+// Bottom toasts stay above dialogs, so they're lifted over the footer rather
+// than moved into the page
+.q-notifications__list--bottom.items-center {
+  bottom: var(--footer-height, 0px);
+}

@@ -316,6 +316,7 @@
     </q-drawer>
 
     <q-footer class="bg-panel">
+      <q-resize-observer @resize="liftNotifications" />
       <ToolbarAnalysis v-if="hasAnalysis && $q.screen.height >= singleWidth" />
 
       <div class="relative-position">
@@ -636,6 +637,13 @@ export default {
     },
   },
   methods: {
+    // Keep the bottom toasts clear of the footer, whatever its height
+    liftNotifications({ height }) {
+      document.documentElement.style.setProperty(
+        "--footer-height",
+        height + "px"
+      );
+    },
     // Right-clicking the tab's settings button opens its Settings section
     openTabSettings() {
       const sections = {
