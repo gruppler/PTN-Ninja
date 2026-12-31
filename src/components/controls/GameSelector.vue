@@ -94,10 +94,18 @@
           :option="scope.opt"
           :show-icon="hasOnlineGames"
           :show-close="games.length > 1"
+          show-ratings
           @close="close"
           v-bind="scope.itemProps"
           v-on="scope.itemEvents"
-        />
+        >
+          <template
+            v-if="scope.opt.tags && scope.opt.tags.clock"
+            v-slot:details
+          >
+            <span>{{ scope.opt.tags.clock }}</span>
+          </template>
+        </GameSelectorOption>
       </template>
 
       <template v-slot:append>
@@ -126,6 +134,7 @@
 <script>
 import GameSelectorOption from "./GameSelectorOption";
 import account from "../../mixins/account";
+import { getListedGameTags } from "../../utils/onlineGame";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -136,7 +145,7 @@ import {
 
 import Fuse from "fuse.js";
 const fuseOptions = {
-  keys: ["name"],
+  keys: ["name", "players"],
   threshold: 0.25,
   ignoreLocation: true,
 };
@@ -160,24 +169,38 @@ export default {
     config() {
       return this.$store.state.game.config;
     },
+    // What's shown of each online game in place of its name. Apart from `games`,
+    // as moving through a game doesn't change it
+    gameTags() {
+      return this.$store.state.game.list.map(getListedGameTags);
+    },
     games() {
       return this.$store.state.game.list.map((game, index) => {
+        const tags = this.gameTags[index];
         const playtakID = getPlaytakIDFromGame(game);
         return {
           key: (game.config && game.config.id) || game.name,
-          label: game.name,
+          label: tags ? "" : game.name,
+          tags,
           value: index,
           config: game.config,
           state: game.state,
           editingTPS: game.editingTPS,
+          updatedAt:
+            tags && game.config.seen ? game.config.seen.updatedAt : null,
           playtakID,
           playtakResult: playtakID ? getPlaytakResultFromGame(game) : "",
           playtakFinished: playtakID ? isPlaytakGameMainlineEnded(game) : false,
         };
       });
     },
-    gameList() {
-      return this.$store.state.game.list.map((g) => g.name);
+    // What a search looks through: every game's name, and an online game's
+    // players, as it's shown by
+    searchList() {
+      return this.$store.state.game.list.map(({ name }, index) => ({
+        name,
+        players: this.playersOf(index),
+      }));
     },
     hasOnlineGames() {
       return this.games.some((game) => {
@@ -248,26 +271,7 @@ export default {
       return null;
     },
     name() {
-      const name = this.games[0].label;
-      if (!this.config.isOnline || this.$q.screen.gt.sm) {
-        return name;
-      } else {
-        let player = this.config.player;
-        let otherPlayer = player ? (player === 1 ? 2 : 1) : 0;
-        if (!otherPlayer) {
-          return name;
-        } else {
-          otherPlayer = this.$store.state.game.ptn.tags["player" + otherPlayer];
-          if (otherPlayer) {
-            return name.replace(
-              /[^"]+ vs [^"]+( \dx\d)/,
-              "vs " + otherPlayer + "$1"
-            );
-          } else {
-            return name;
-          }
-        }
-      }
+      return this.playersOf(0) || this.games[0].label;
     },
     primaryFG() {
       return this.$store.state.ui.theme.primaryDark ? "textLight" : "textDark";
@@ -277,6 +281,13 @@ export default {
     },
   },
   methods: {
+    // "Player 1 vs Player 2" for an online game, or nothing for a local one
+    playersOf(index) {
+      const tags = this.gameTags[index];
+      return tags
+        ? this.$t("vs", { player1: tags.player1, player2: tags.player2 })
+        : "";
+    },
     account() {
       this.$router.push(this.accountRoute);
     },
@@ -304,7 +315,7 @@ export default {
       let filteredIndex = -1;
       if (this.showSearch && this.index) {
         filteredIndex = this.filteredGames.findIndex(
-          (game) => game.label === this.gameList[index]
+          (game) => game.value === index
         );
         this.filteredGames.forEach((option) => {
           if (option.value > index) {
@@ -347,9 +358,9 @@ export default {
     },
     updateIndex() {
       if (!this.index) {
-        this.index = new Fuse(this.gameList, fuseOptions);
+        this.index = new Fuse(this.searchList, fuseOptions);
       } else {
-        this.index.setCollection(this.gameList);
+        this.index.setCollection(this.searchList);
       }
       this.dirtyIndex = false;
     },
@@ -360,7 +371,7 @@ export default {
     },
   },
   watch: {
-    gameList() {
+    searchList() {
       if (this.showSearch) {
         this.dirtyIndex = true;
       } else {

@@ -11,6 +11,7 @@ const {
   signIn,
   openApp,
   takbotGameID,
+  takbotPlayers,
 } = require("./helpers");
 
 test.describe.configure({ timeout: 90000 });
@@ -110,9 +111,9 @@ const select = async (page, id) =>
   });
 
 /** Open two mirrored games signed out: `b` in the background, `a` current */
-async function openTwo(page, config = {}) {
+async function openTwo(page, config = {}, players = undefined) {
   const [a, b] = [takbotGameID(), takbotGameID()];
-  await seedTakbotGame(b, { plies: PLIES, config });
+  await seedTakbotGame(b, { plies: PLIES, config, players });
   await seedTakbotGame(a, { plies: ["b1", "b5"] });
   await openApp(page);
   for (const [id, plies] of [
@@ -295,6 +296,121 @@ test("nothing but the badge tells of a background game", async ({ page }) => {
   expect(await soundsAskedFor()).toBe(sounds);
   await expectBadge(page, b, "!");
   expect((await listedIDs(page))[0]).toBe(a);
+});
+
+const optionRows = (page) => page.locator(".game-selector-option");
+
+const field = (page) => page.locator(".game-selector .q-field__native");
+
+/** Close the game selector's list, or stop searching it */
+async function closeSelector(page) {
+  await page
+    .locator(".q-header .q-toolbar")
+    .first()
+    .click({ force: true, position: { x: 2, y: 2 } });
+  await expect(optionRows(page)).toHaveCount(0);
+}
+
+/** Add a game to the list as importing its PTN does */
+const importPTN = (page, name, ptn) =>
+  page.evaluate(
+    async ([name, ptn]) => {
+      const Game = window.app.$game.constructor;
+      await window.app.$store.dispatch("game/ADD_GAMES", {
+        games: [new Game({ name, ptn })],
+      });
+    },
+    [name, ptn]
+  );
+
+test("the selector lists online games as their tables do, and local ones by name", async ({
+  page,
+}) => {
+  const [whiteB, blackB] = ["Zebedee", "Quillon"];
+  const { a, b } = await openTwo(page, {}, [whiteB, blackB]);
+  const [whiteA, blackA] = takbotPlayers(a);
+  await expect(field(page)).toHaveText(`${whiteA} vs ${blackA}`);
+
+  const TAGS = `[Player1 "alice"]
+[Player2 "bob"]
+[Rating1 "1500"]
+[Rating2 "1600"]
+[Size "6"]
+[Komi "2"]
+[Clock "10:0 +10"]
+[Date "2024.03.05"]
+[Time "12:34:56"]
+[Result "R-0"]`;
+  await importPTN(page, "Our file", `${TAGS}\n\n1. a1 f6\n`);
+  await expect(field(page)).toHaveText("Our file");
+  await importPTN(
+    page,
+    "PlayTak file",
+    `[PlayTakID "869820"]\n${TAGS}\n\n1. a1 f6\n`
+  );
+  await expect(field(page)).toHaveText("alice vs bob");
+
+  const names = await page.evaluate(() =>
+    window.app.$store.state.game.list.map(({ name }) => name)
+  );
+  await field(page).click();
+  const rows = optionRows(page);
+  await expect(rows).toHaveCount(names.length);
+
+  const playtak = rows.nth(0);
+  for (const text of ["alice", "1500", "bob", "1600", "10:0 +10", "6x6"]) {
+    await expect(playtak).toContainText(text);
+  }
+  await expect(playtak).not.toContainText("PlayTak file");
+  await expect(playtak.locator(".result")).toHaveText(/R\s*0/);
+  await expect(playtak.locator(".relative-time")).toContainText("ago");
+  await expect(playtak.locator(".q-btn")).toHaveCount(1);
+
+  const local = rows.nth(1);
+  await expect(local).toContainText("Our file");
+  await expect(local).not.toContainText("alice");
+
+  for (const [row, id, players] of [
+    [rows.nth(2), a, [whiteA, blackA]],
+    [rows.nth(3), b, [whiteB, blackB]],
+  ]) {
+    for (const player of players) {
+      await expect(row).toContainText(player);
+    }
+    await expect(row, id).not.toContainText(" vs ");
+    await expect(row).toContainText("5x5");
+    await expect(row.locator(".relative-time")).toContainText("ago");
+    await expect(row.locator(".q-btn")).toHaveCount(1);
+  }
+  await closeSelector(page);
+
+  // Found by a player or by file name; only online games show their players
+  const search = async (query, expected) => {
+    await page.locator(".game-selector .mdi-magnify").click();
+    await page.locator(".game-selector input").fill(query);
+    await expect(rows, query).toHaveCount(expected.length);
+    for (const [i, text] of expected.entries()) {
+      await expect(rows.nth(i), query).toContainText(text);
+    }
+    await page.locator(".game-selector input").fill("");
+    await closeSelector(page);
+  };
+  await search("alice", ["alice"]);
+  await search(blackB, [blackB]);
+  await search("PlayTak file", ["alice"]);
+  await search("Our file", ["Our file"]);
+});
+
+test("closing a game found by a search closes that game", async ({ page }) => {
+  const { a, b } = await openTwo(page, {}, ["Zebedee", "Quillon"]);
+  await page.locator(".game-selector .mdi-magnify").click();
+  await page.locator(".game-selector input").fill("quillon");
+  const rows = optionRows(page);
+  await expect(rows).toHaveCount(1);
+  await rows.locator(".q-btn").click();
+  await expect.poll(() => listedIDs(page)).not.toContain(b);
+  await expect(rows).toHaveCount(0);
+  expect(await listedIDs(page)).toContain(a);
 });
 
 /** The contrast ratio of an element's text with its background */

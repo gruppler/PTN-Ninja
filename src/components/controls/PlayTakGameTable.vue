@@ -249,6 +249,7 @@ import GameRules from "./GameRules";
 import GameSelectorOption from "./GameSelectorOption";
 import PtnResult from "../PTN/Result";
 import { formatPlaytakClockTag } from "../../store/game/playtak";
+import { gameCardTags } from "../../utils/onlineGame";
 
 export default {
   name: "PlayTakGameTable",
@@ -718,9 +719,9 @@ export default {
         value: game.id,
         config: { size: game.size },
         state: {},
-        tags: {
-          player1: game.player1 || "?",
-          player2: game.player2 || "?",
+        tags: gameCardTags({
+          player1: game.player1,
+          player2: game.player2,
           rating1: this.playerRating(game, 1),
           rating2: this.playerRating(game, 2),
           size: game.size,
@@ -728,7 +729,7 @@ export default {
           opening: game.opening,
           result: this.showResult ? game.result : null,
           date: this.showDate ? this.toDateOrNull(game.date) : null,
-        },
+        }),
       };
     },
     isTruthyFlag(value) {

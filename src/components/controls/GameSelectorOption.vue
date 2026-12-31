@@ -90,9 +90,15 @@
 </template>
 
 <style lang="scss">
-.game-selector-option .game-thumbnail {
-  border: 1px solid;
-  border-color: var(--q-color-bg);
+.game-selector-option {
+  // A player's name without spaces, on a narrow screen
+  .q-item__label {
+    overflow-wrap: anywhere;
+  }
+  .game-thumbnail {
+    border: 1px solid;
+    border-color: var(--q-color-bg);
+  }
 }
 </style>
 

@@ -476,6 +476,7 @@ export default {
   "View Game Info": "View Game Info",
   "Visualize Suggestions": "Visualize Suggestions",
   Volume: "Volume",
+  vs: "{player1} vs {player2}",
   Walls: "Walls",
   Width: "Width",
   "Withdraw Draw Offer": "Withdraw Draw Offer",

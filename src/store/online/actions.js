@@ -878,6 +878,8 @@ const getRemoteConfig = (game, user) => {
     seen: {
       plyIndex: (game.state && game.state.plyIndex) || 0,
       tps: (game.state && game.state.tps) || "",
+      // (when that was, for the game selector to show)
+      updatedAt: timeOf(game),
     },
   };
 };
