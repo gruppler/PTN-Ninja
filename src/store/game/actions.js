@@ -11,7 +11,6 @@ import {
 import { TPStoPNG } from "tps-ninja/src/TPStoPNG.js";
 import { TPStoSVGString } from "tps-ninja/src/TPStoSVG.js";
 import { imageOptions } from "../../utils/imageExport";
-import { getSyncedMainlinePlyIDs } from "../../bots/liveFollow";
 import { openLocalDB, getGameKey } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
@@ -2649,22 +2648,15 @@ export const PARENT_MAIN_BRANCH = function ({ state, dispatch, getters }) {
     return;
   }
 
-  // On the main line of a live game, past what has been played: back to the
-  // latest move played
+  // On the main line of an online or live game, past what has been played:
+  // back to the latest move played
   if (!positionPly.branch) {
-    const config = state.config;
-    if (
-      !config ||
-      !config.playtakLive ||
-      !config.playtakID ||
-      getters.isProtectedMainlinePly(positionPly.id)
-    ) {
+    if (!getters.canReturnToMain) {
       return;
     }
-    const synced = Number(config.playtakSyncedMainline) || 0;
-    const ids = synced ? getSyncedMainlinePlyIDs(ptn.allPlies, config) : null;
-    if (ids && ids.length) {
-      selectBranchPly(dispatch, ptn.allPlies[ids[ids.length - 1]]);
+    const played = getters.playedMainlinePlies;
+    if (played.length) {
+      selectBranchPly(dispatch, played[played.length - 1]);
     } else {
       dispatch("FIRST");
     }

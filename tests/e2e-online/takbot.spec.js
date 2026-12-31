@@ -1687,6 +1687,85 @@ test("a spectator's line stays on the main line while the game matches it, and b
   await expectLine(page, [...PLIES, "d4", "d2"], ["b2"], 5);
 });
 
+const returnButton = (page) => page.locator('[data-test="parent-main"]');
+
+const positionText = (page) =>
+  page.evaluate(() => {
+    const { ply, plyIsDone } = window.app.$store.state.game.position;
+    return ply ? ply.text + (plyIsDone ? "" : " (not done)") : null;
+  });
+
+const expectReturn = async (page, isLit) => {
+  const button = returnButton(page);
+  await expect(button).toHaveCount(1);
+  if (isLit) {
+    await expect(button).toBeEnabled({ timeout: TIMEOUT });
+    await expect(button).toHaveClass(/text-primary/);
+  } else {
+    await expect(button).toBeDisabled({ timeout: TIMEOUT });
+    await expect(button).not.toHaveClass(/text-primary/);
+  }
+};
+
+test("moves planned past the game lead back to its last move, until they're played", async ({
+  page,
+}) => {
+  const id = await watch(page);
+  const last = PLIES[PLIES.length - 1];
+  await expectReturn(page, false);
+  await playAhead(page, ["d4", "b2"]);
+  await expectReturn(page, true);
+  await returnButton(page).click();
+  await expect.poll(() => positionText(page)).toBe(last);
+  await expectReturn(page, false);
+
+  // The hotkey does the same
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await expectReturn(page, true);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect.poll(() => positionText(page)).toBe(last);
+
+  // The first of them is played: it's a move of the game, the other isn't yet
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await setTakbotPlies(id, [...PLIES, "d4"]);
+  await expectLine(page, [...PLIES, "d4", "b2"], [], PLIES.length + 1);
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await expectReturn(page, true);
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"]);
+  await expectReturn(page, false);
+
+  // It ends with another planned, which stays past its last move
+  await playAhead(page, ["c4"]);
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"], {
+    hasEnded: true,
+    result: "1-0",
+  });
+  await expect
+    .poll(
+      () => page.evaluate(() => window.app.$store.state.game.config.hasEnded),
+      { timeout: TIMEOUT }
+    )
+    .toBe(true);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2", "c4"]);
+  await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  await expectReturn(page, true);
+  await returnButton(page).click();
+  await expect.poll(() => positionText(page)).toMatch(/^b2/);
+  await expectReturn(page, false);
+});
+
+test("moves planned before a game's first lead back to the start", async ({
+  page,
+}) => {
+  await watch(page, { plies: [] });
+  await expectReturn(page, false);
+  await playAhead(page, ["a1", "e5"]);
+  await expectReturn(page, true);
+  await returnButton(page).click();
+  await expect.poll(() => positionText(page)).toBe("a1 (not done)");
+  await expectReturn(page, false);
+});
+
 /** The page's local undo history: its length and position */
 const undoHistory = (page) =>
   page.evaluate(() => ({

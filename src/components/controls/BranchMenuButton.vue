@@ -1,8 +1,8 @@
 <template>
   <q-btn
     v-shortkey="branchControls"
-    @shortkey="branchKey"
-    :disable="branches.length < 2 || plyInProgress"
+    @shortkey.native="branchKey"
+    :disable="isDisabled"
     :color="fg"
     icon="branch"
     v-bind="$attrs"
@@ -55,6 +55,9 @@ export default {
     plyInProgress() {
       return this.$store.state.game.selected.pieces.length !== 0;
     },
+    isDisabled() {
+      return this.branches.length < 2 || this.plyInProgress;
+    },
     branchIndex() {
       return this.$refs.branchMenu ? this.$refs.branchMenu.selected : 0;
     },
@@ -65,6 +68,13 @@ export default {
       this.$store.dispatch("game/GO_TO_PLY", { plyID: ply.id, isDone: true });
     },
     branchKey({ srcKey }) {
+      // Without branches there may still be a main line to go back to
+      if (
+        this.isDisabled &&
+        (srcKey !== "parentMainBranch" || this.plyInProgress)
+      ) {
+        return;
+      }
       if (srcKey === "branchMenu") {
         this.branchMenu = !this.branchMenu;
         return;

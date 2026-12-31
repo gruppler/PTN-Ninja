@@ -295,20 +295,57 @@ const canTrim = (state, getters, rootState, rootGetters) => {
 export const canTrimToBoard = canTrim;
 export const canTrimToPly = canTrim;
 
+// How many main-line plies an online or live game's server owns. Mirrors
+// Game#syncedMainlineCount
+const syncedCountInState = (state) => {
+  const { isOnline, syncedMainline, playtakSyncedMainline } = state.config;
+  const count = parseInt(isOnline ? syncedMainline : playtakSyncedMainline, 10);
+  // With no count, an online game has synced nothing, and all of a PlayTak
+  // game's main line is protected
+  return Number.isFinite(count) ? Math.max(0, count) : isOnline ? 0 : Infinity;
+};
+
 // Whether an online or live game has anything besides the moves really played:
 // branches, or the viewer's own moves past them on the main line. Mirrors
 // Game#trimBranches
 const hasOwnMoves = (state) => {
-  const { isOnline, syncedMainline, playtakSyncedMainline } = state.config;
   const plies = (state.ptn && state.ptn.allPlies) || [];
   if (plies.some((ply) => ply && ply.branch)) {
     return true;
   }
-  const count = parseInt(isOnline ? syncedMainline : playtakSyncedMainline, 10);
-  // With no count, an online game has synced nothing, and all of a PlayTak
-  // game's main line is protected
-  const synced = Number.isFinite(count) ? count : isOnline ? 0 : Infinity;
-  return getMainlinePlies(plies).length > synced;
+  return getMainlinePlies(plies).length > syncedCountInState(state);
+};
+
+// The moves really played in an online or live game, as main-line plies. Read
+// from state, so it follows moves as they arrive. Null for any other game
+export const playedMainlinePlies = (state) =>
+  hasProtectedMainlineInState(state)
+    ? getMainlinePlies(state.ptn && state.ptn.allPlies).slice(
+        0,
+        syncedCountInState(state)
+      )
+    : null;
+
+// Whether there's a main line to return to: from a branch, and from past the
+// moves played on the main line of an online or live game
+export const canReturnToMain = (state, getters) => {
+  const { ply, plyIsDone } = state.position || {};
+  if (!ply) {
+    return false;
+  }
+  if (ply.branch) {
+    return true;
+  }
+  const played = getters.playedMainlinePlies;
+  return (
+    Boolean(played) &&
+    getLiveFrontierPlace(
+      getMainlinePlies(state.ptn && state.ptn.allPlies),
+      played.length,
+      ply.id,
+      plyIsDone
+    ) === "ahead"
+  );
 };
 
 // Whether the branches can be trimmed. Not from a locked game, nor while a move
