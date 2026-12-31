@@ -7,10 +7,15 @@
 // How long the page must have been away for its connection to be in doubt
 const AWAY_MS = 5000;
 
+// How long to wait before trying again to switch the network on: this at first,
+// then twice as long each time, up to a limit
+const RETRY_MS = 2000;
+const MAX_RETRY_MS = 30000;
+
 /**
  * Reconnect `db` each time the page is returned to after being hidden for
  * AWAY_MS, then call `onReturn`. Returns a function that stops it. The rest is
- * for tests: the window and its document, and the time in ms.
+ * for tests: the window, with its document and timers, and the time in ms.
  */
 export const followReturns = ({
   db,
@@ -20,27 +25,59 @@ export const followReturns = ({
 }) => {
   const doc = win.document;
   let hiddenAt = doc.visibilityState === "hidden" ? now() : null;
-  // Whether the page has been away, and the connection not yet renewed. That
-  // stays so if it fails, which may have left the network off
+  // Whether the page has been away since the connection was last renewed
   let isStale = false;
+  // Whether the network may have been left off. Nothing arrives until it's on
+  let isOff = false;
   let isRunning = false;
+  let isStopped = false;
+  let retryTimer = null;
+  let retryDelay = RETRY_MS;
+
+  const logError = (error) =>
+    console.error("Couldn't catch up with the server:", error);
+
+  const switchOn = async () => {
+    if (isStale) {
+      isOff = true;
+      await db.disableNetwork();
+      isStale = false;
+    }
+    await db.enableNetwork();
+    isOff = false;
+  };
 
   const reconnect = async () => {
     isRunning = true;
-    isStale = false;
+    win.clearTimeout(retryTimer);
     try {
-      await db.disableNetwork();
-      await db.enableNetwork();
-      await onReturn();
+      await switchOn();
+      retryDelay = RETRY_MS;
     } catch (error) {
-      isStale = true;
-      console.error("Couldn't catch up with the server:", error);
-    } finally {
+      logError(error);
       isRunning = false;
+      if (!isStopped) {
+        retryTimer = win.setTimeout(check, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
+      }
+      return;
     }
+    if (!isStopped) {
+      try {
+        await onReturn();
+      } catch (error) {
+        logError(error);
+      }
+    }
+    isRunning = false;
+    // The page may have been away again in the meantime
+    check();
   };
 
   const check = () => {
+    if (isStopped) {
+      return;
+    }
     if (doc.visibilityState === "hidden") {
       hiddenAt = hiddenAt === null ? now() : hiddenAt;
       return;
@@ -49,8 +86,9 @@ export const followReturns = ({
       isStale = isStale || now() - hiddenAt >= AWAY_MS;
       hiddenAt = null;
     }
-    // Without a network, once there's one: that's an `online` event
-    if (isStale && !isRunning && win.navigator.onLine !== false) {
+    // Without a connection, a stale one is renewed once there is: that's an
+    // `online` event
+    if (!isRunning && (isOff || (isStale && win.navigator.onLine !== false))) {
       reconnect();
     }
   };
@@ -62,8 +100,14 @@ export const followReturns = ({
   win.addEventListener("pageshow", onPageShow);
   win.addEventListener("online", check);
   return () => {
+    isStopped = true;
+    win.clearTimeout(retryTimer);
     doc.removeEventListener("visibilitychange", check);
     win.removeEventListener("pageshow", onPageShow);
     win.removeEventListener("online", check);
+    if (isOff && !isRunning) {
+      // Not left off for whatever else uses it
+      db.enableNetwork().catch(logError);
+    }
   };
 };
