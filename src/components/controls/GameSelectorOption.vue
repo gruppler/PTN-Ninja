@@ -36,52 +36,60 @@
       </q-icon>
     </q-item-section>
     <q-item-section class="fg-inherit">
-      <q-item-label style="word-wrap: break-word">{{
-        option.label
-      }}</q-item-label>
-      <template v-if="option.tags">
-        <q-item-label v-if="option.tags.player1" class="fg-inherit">
-          <q-icon name="player1" class="q-mr-xs">
-            <hint>{{ $t("Player1") }}</hint>
-          </q-icon>
-          {{ option.tags.player1 }}
-          <span v-if="showRatings && option.tags.rating1" class="text-bold">
-            {{ option.tags.rating1 }}
-          </span>
-        </q-item-label>
-        <q-item-label v-if="option.tags.player2" class="fg-inherit">
-          <q-icon name="player2" class="q-mr-xs">
-            <hint>{{ $t("Player2") }}</hint>
-          </q-icon>
-          {{ option.tags.player2 }}
-          <span v-if="showRatings && option.tags.rating2" class="text-bold">
-            {{ option.tags.rating2 }}
-          </span>
-        </q-item-label>
-      </template>
-      <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
-        <relative-time :value="datetime" class="fg-inherit" />
-      </q-item-label>
-    </q-item-section>
-    <q-item-section class="fg-inherit" side>
-      <div class="row justify-end q-gutter-xs fg-inherit">
-        <GameRules class="q-mr-xs" :komi="komi" :opening="opening" inline />
-        <span class="text-bold">
-          {{ option.config.size || option.tags.size }}x{{
-            option.config.size || option.tags.size
-          }}
-        </span>
+      <div class="game-selector-text">
+        <div class="game-selector-names">
+          <q-item-label>{{ option.label }}</q-item-label>
+          <template v-if="option.tags">
+            <q-item-label
+              v-if="option.tags.player1"
+              class="game-selector-player fg-inherit"
+            >
+              <q-icon name="player1">
+                <hint>{{ $t("Player1") }}</hint>
+              </q-icon>
+              <span class="ellipsis">{{ option.tags.player1 }}</span>
+              <span v-if="showRatings && option.tags.rating1" class="text-bold">
+                {{ option.tags.rating1 }}
+              </span>
+            </q-item-label>
+            <q-item-label
+              v-if="option.tags.player2"
+              class="game-selector-player fg-inherit"
+            >
+              <q-icon name="player2">
+                <hint>{{ $t("Player2") }}</hint>
+              </q-icon>
+              <span class="ellipsis">{{ option.tags.player2 }}</span>
+              <span v-if="showRatings && option.tags.rating2" class="text-bold">
+                {{ option.tags.rating2 }}
+              </span>
+            </q-item-label>
+          </template>
+          <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
+            <relative-time :value="datetime" class="fg-inherit" />
+          </q-item-label>
+        </div>
+        <div class="game-selector-details">
+          <div class="game-selector-rules">
+            <GameRules :komi="komi" :opening="opening" inline />
+            <span class="text-bold">
+              {{ option.config.size || option.tags.size }}x{{
+                option.config.size || option.tags.size
+              }}
+            </span>
+          </div>
+          <slot name="details" />
+          <div v-if="uiOptions.length" class="game-selector-ui-options">
+            <q-icon v-for="o in uiOptions" :key="o.key" :name="o.icon">
+              <hint>{{ $t(o.label) }}</hint>
+            </q-icon>
+          </div>
+          <Result
+            v-if="option.tags && option.tags.result"
+            :result="option.tags.result"
+          />
+        </div>
       </div>
-      <slot name="details" />
-      <div v-if="uiOptions.length" class="row justify-end q-gutter-xs q-mt-xs">
-        <q-icon v-for="o in uiOptions" :key="o.key" :name="o.icon">
-          <hint>{{ $t(o.label) }}</hint>
-        </q-icon>
-      </div>
-      <Result
-        v-if="option.tags && option.tags.result"
-        :result="option.tags.result"
-      />
     </q-item-section>
     <q-item-section v-if="showClose" class="fg-inherit" side>
       <q-btn @click.stop="close" icon="close" flat dense />
@@ -91,10 +99,94 @@
 
 <style lang="scss">
 .game-selector-option {
-  // A player's name without spaces, on a narrow screen
+  // A file's name without spaces, on a narrow screen
   .q-item__label {
     overflow-wrap: anywhere;
   }
+  .game-selector-text {
+    // (its section would let it grow past the edge)
+    width: 100%;
+    display: flex;
+    align-items: center;
+    column-gap: 16px;
+  }
+  .game-selector-names {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  // On one line, its name cut short if need be
+  .game-selector-player {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    .q-icon,
+    .text-bold {
+      flex: none;
+    }
+  }
+  .game-selector-details {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .game-selector-rules,
+  .game-selector-ui-options {
+    display: flex;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .game-selector-ui-options {
+    margin-top: 4px;
+    column-gap: 4px;
+  }
+
+  // On a phone the details go under the names, on as many lines as they need,
+  // unless both fit side by side
+  @media (max-width: $breakpoint-xs-max) {
+    .game-selector-text {
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+    .game-selector-names {
+      flex-basis: auto;
+      max-width: 100%;
+    }
+    .game-selector-details {
+      flex-flow: row wrap;
+      align-items: center;
+      max-width: 100%;
+      gap: 4px 8px;
+      .result,
+      .game-selector-ui-options {
+        margin: 0;
+      }
+    }
+    .relative-time {
+      white-space: normal !important;
+    }
+    // (its parts flow with the other details)
+    .game-selector-rules {
+      display: contents;
+    }
+    .game-rules {
+      flex-wrap: wrap;
+    }
+  }
+
+  // (the Game Selector's list is narrower than the screen)
+  .game-selector-options & {
+    @media (max-width: $breakpoint-xs-max) {
+      padding-left: 8px;
+      padding-right: 4px;
+      .q-item__section--side {
+        padding-right: 8px;
+      }
+      .q-item__section--main ~ .q-item__section--side {
+        padding: 0;
+      }
+    }
+  }
+
   .game-thumbnail {
     border: 1px solid;
     border-color: var(--q-color-bg);

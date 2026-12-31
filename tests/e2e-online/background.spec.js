@@ -298,6 +298,84 @@ test("nothing but the badge tells of a background game", async ({ page }) => {
   expect((await listedIDs(page))[0]).toBe(a);
 });
 
+/** Show a Discord game with much to say of it among the open games */
+async function openWide(page) {
+  const id = takbotGameID();
+  // (this opening keeps the first moves off the edge)
+  const plies = ["b2", "d4"];
+  await seedTakbotGame(id, {
+    plies,
+    players: ["Its_Just_Boris_2", "Bartholomew_Gruppler"],
+    tags: { komi: 1, opening: "no-edge swap" },
+  });
+  await openApp(page);
+  await dispatch(page, "online/OPEN_GAME", { id });
+  await waitForGame(page, id);
+  await expectPlies(page, plies);
+  await importPTN(
+    page,
+    "PlayTak_game_between_two_very_long_names",
+    `[Player1 "alice"]\n[Player2 "bob"]\n[Size "6"]\n[Komi "2"]\n[Opening "no-edge swap"]\n[Result "R-0"]\n\n1. a1 f6\n`
+  );
+  await importPTN(
+    page,
+    "A PlayTak file",
+    `[PlayTakID "869820"]\n[Player1 "Its_Just_Boris_2"]\n[Player2 "Bartholomew_Gruppler"]\n[Rating1 "1500"]\n[Rating2 "1600"]\n[Size "6"]\n[Komi "2"]\n[Opening "no-edge swap"]\n[Clock "10:0 +10"]\n[Result "R-0"]\n\n1. a1 f6\n`
+  );
+}
+
+for (const width of [320, 375]) {
+  test(`the selector's rows fit a screen ${width}px wide`, async ({ page }) => {
+    await openWide(page);
+    await page.setViewportSize({ width, height: 700 });
+    await page.locator(".game-selector .q-field__native").click();
+    const rows = page.locator(".game-selector-option");
+    await expect(rows).toHaveCount((await listedIDs(page)).length);
+    const found = await rows.evaluateAll((els) =>
+      els.map((el) => {
+        // (a file without a date has no time)
+        const time = (
+          el.querySelector(".relative-time") || el
+        ).getBoundingClientRect();
+        const names = el.querySelector(".q-item__label").parentElement;
+        const bounds = el.getBoundingClientRect();
+        return {
+          text: el.innerText.replace(/\s+/g, " "),
+          height: Math.round(bounds.height),
+          names: Math.round(names.getBoundingClientRect().width),
+          // Past the row's edge, or over the button that closes the game
+          overflow: Math.max(
+            el.scrollWidth - el.clientWidth,
+            ...[...names.parentElement.querySelectorAll("*")].map(
+              (part) =>
+                Math.floor(part.getBoundingClientRect().right) -
+                Math.ceil(
+                  el.querySelector(".q-btn").getBoundingClientRect().left
+                )
+            )
+          ),
+          isTimeInside:
+            time.bottom <= bounds.bottom && time.right <= bounds.right,
+        };
+      })
+    );
+    for (const row of found) {
+      const message = JSON.stringify(row);
+      // (the unnamed game's "6x6" needs less, and shares its line)
+      if (row.text !== "6x6 6x6") {
+        expect(row.names, message).toBeGreaterThanOrEqual(115);
+      }
+      expect(row.height, message).toBeLessThanOrEqual(160);
+      expect(row.overflow, message).toBeLessThanOrEqual(0);
+      expect(row.isTimeInside, message).toBe(true);
+    }
+    // The Discord game with a komi and an opening is among them
+    expect(found.map(({ text }) => text).join(" | ")).toMatch(
+      /Its_Just_Boris_2 .*ago.* 1 .*No-Edge.*5x5/
+    );
+  });
+}
+
 const optionRows = (page) => page.locator(".game-selector-option");
 
 const field = (page) => page.locator(".game-selector .q-field__native");
