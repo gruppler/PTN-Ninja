@@ -579,7 +579,12 @@ test("Enter sends, and the message arrives", async ({ page }) => {
     type: "chat",
     payload: { text: "Hello there" },
   });
-  await expect(input(page)).toBeDisabled();
+  await expect(input(page)).toBeFocused();
+  await expect(input(page)).toHaveValue("Hello there");
+  // It isn't sent twice
+  await input(page).press("Enter");
+  await page.waitForTimeout(1000);
+  expect(await chatRequests(id)).toHaveLength(1);
 
   stopTakbot = answerRequests((request) =>
     request.gameId === id
@@ -595,12 +600,57 @@ test("Enter sends, and the message arrives", async ({ page }) => {
         }
       : null
   );
-  await expect(input(page)).toBeEnabled({ timeout: TIMEOUT });
-  await expect(input(page)).toHaveValue("");
+  await expect(input(page)).toHaveValue("", { timeout: TIMEOUT });
+  await expect(input(page)).toBeFocused();
   await expect(message(page, "Hello there")).toHaveCount(1, {
     timeout: TIMEOUT,
   });
   await expect(chat(page)).not.toContainText("Nothing has been said yet.");
+});
+
+test("the send button leaves the input focused, and what's typed meanwhile is kept", async ({
+  page,
+}) => {
+  const { id } = await openOwnChat(page);
+  // Whether the input ever loses focus, which would close a phone's keyboard
+  await input(page).fill("Hello");
+  await input(page).evaluate((el) => {
+    window.blurs = 0;
+    el.addEventListener("blur", () => (window.blurs += 1));
+  });
+  const button = chat(page).locator('[data-test="chat-send"]');
+  await button.click();
+  await expect
+    .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+    .toBe(1);
+  await expect(input(page)).toBeFocused();
+  // Pressed again while it's being sent
+  await button.click({ force: true });
+  await page.keyboard.type(" again");
+  await expect(input(page)).toHaveValue("Hello again");
+
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id ? { status: "done" } : null
+  );
+  await expect(input(page)).toHaveValue(" again", { timeout: TIMEOUT });
+  await expect(input(page)).toBeFocused();
+  expect(await page.evaluate(() => window.blurs)).toBe(0);
+});
+
+test("a reply doesn't take focus back once the input is left", async ({
+  page,
+}) => {
+  const { id } = await openOwnChat(page);
+  await input(page).fill("Hello");
+  await input(page).press("Enter");
+  await input(page).press("Escape");
+  await expect(input(page)).not.toBeFocused();
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id ? { status: "done" } : null
+  );
+  await expect(input(page)).toHaveValue("", { timeout: TIMEOUT });
+  await page.waitForTimeout(500);
+  await expect(input(page)).not.toBeFocused();
 });
 
 test("Shift+Enter makes a new line and Esc blurs", async ({ page }) => {
@@ -634,8 +684,8 @@ for (const [reason, shown] of [
     await expect(
       page.locator(".q-notification", { hasText: shown })
     ).toBeVisible({ timeout: TIMEOUT });
-    await expect(input(page)).toBeEnabled();
     await expect(input(page)).toHaveValue("Too fast");
+    await expect(input(page)).toBeFocused();
   });
 }
 
@@ -852,13 +902,15 @@ test("a reply doesn't take focus to another game", async ({ page }) => {
   const other = await seedGame(discordId);
   await input(page).fill("Hello");
   await input(page).press("Enter");
-  await expect(input(page)).toBeDisabled();
+  await expect
+    .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+    .toBe(1);
   await page.evaluate(
     (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
     other
   );
   await waitForGame(page, other);
-  await expect(input(page)).toBeEnabled({ timeout: TIMEOUT });
+  await input(page).press("Escape");
 
   let answered = false;
   stopTakbot = answerRequests((request) =>

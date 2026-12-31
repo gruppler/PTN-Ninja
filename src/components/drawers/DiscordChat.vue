@@ -85,7 +85,6 @@
         class="footer-toolbar bg-ui col-grow q-pa-sm items-end"
         data-test="chat-input"
         :placeholder="$t('Message')"
-        :disable="isSending"
         maxlength="2000"
         :dark="isInputDark"
         :bg-color="seat ? `player${seat}` : 'ui'"
@@ -95,16 +94,21 @@
         outlined
       >
         <template v-slot:append>
-          <q-btn
-            @click="send"
-            icon="send"
-            :color="seat ? `player${3 - seat}` : 'primary'"
-            :disable="isSending || !draft.trim()"
-            :loading="isSending"
-            flat
-            dense
-            round
-          />
+          <!-- Pressing it doesn't take the focus, and a phone's keyboard with
+          it, from the input -->
+          <div @mousedown.prevent>
+            <q-btn
+              @click="send"
+              data-test="chat-send"
+              icon="send"
+              :color="seat ? `player${3 - seat}` : 'primary'"
+              :disable="!draft.trim()"
+              :loading="isSending"
+              flat
+              dense
+              round
+            />
+          </div>
         </template>
       </q-input>
       <div
@@ -348,19 +352,16 @@ export default {
       this.isAtEnd = true;
       try {
         await this.$store.dispatch("online/SEND_CHAT", text);
-        if (this.gameID === gameID) {
-          this.draft = "";
+        // The input stays open to typing: a disabled one would lose focus, and
+        // close a phone's keyboard. What was added meanwhile is the next message
+        if (this.gameID === gameID && this.draft.startsWith(text)) {
+          this.draft = this.draft.slice(text.length);
         }
       } catch (error) {
         this.notifyError(error);
       }
       if (this.sendingID === gameID) {
         this.sendingID = null;
-      }
-      // Not to another game's input, or to a chat that has been left
-      const { showText, textTab } = this.$store.state.ui;
-      if (this.gameID === gameID && showText && textTab === "chat") {
-        this.$nextTick(() => this.$refs.input && this.$refs.input.focus());
       }
     },
     onScroll() {
