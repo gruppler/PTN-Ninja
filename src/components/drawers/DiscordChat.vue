@@ -51,16 +51,20 @@
                 />
               </template>
               <div
-                v-for="message in row.messages"
+                v-for="(message, i) in row.messages"
                 :key="message.id"
                 class="chat-message"
                 :title="absoluteTime(message)"
               >
+                <!-- The first has it in the header -->
+                <div v-if="i" class="chat-said" data-test="chat-said">
+                  {{ message.name }}, {{ absoluteTime(message) }}
+                </div>
                 <div class="chat-text">
-                  <template v-for="(part, i) in message.parts">
+                  <template v-for="(part, j) in message.parts">
                     <a
                       v-if="part.url"
-                      :key="i"
+                      :key="j"
                       :href="part.url"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -157,6 +161,10 @@ const END_SLACK = 8;
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
 const PUNCTUATION = /["'.,:;!?\]}]/;
 
+// Who sent a message: a Discord account or, without its id, a name
+const authorOf = ({ discordId, name }) =>
+  discordId ? `id:${discordId}` : `name:${name}`;
+
 const isSameDay = (a, b) => a.toDateString() === b.toDateString();
 
 const countOf = (text, char) => text.split(char).length - 1;
@@ -195,6 +203,18 @@ const splitLinks = (text) => {
   return parts.filter((part) => part.url || part.text);
 };
 
+// What's left of a draft once `sent` has been, which goes without the space
+// around it
+const withoutSent = (draft, sent) => {
+  sent = sent.trim();
+  const text = draft.trimStart();
+  if (!text.startsWith(sent)) {
+    return draft;
+  }
+  const rest = text.slice(sent.length);
+  return rest.trim() ? rest : "";
+};
+
 export default {
   name: "DiscordChat",
   components: { Linenum, Ply, PlayerAvatar },
@@ -206,8 +226,8 @@ export default {
   data() {
     return {
       draft: "",
-      // The game whose message is being sent
-      sendingID: null,
+      // The games whose message is being sent
+      sendingIDs: [],
       timer: null,
     };
   },
@@ -231,7 +251,7 @@ export default {
       return this.$store.getters["online/canChat"];
     },
     isSending() {
-      return this.sendingID === this.gameID;
+      return this.sendingIDs.includes(this.gameID);
     },
     discordIds() {
       return this.$store.state.game.config.discordIds || [];
@@ -298,7 +318,7 @@ export default {
         }
         if (
           !group ||
-          message.discordId !== previous.discordId ||
+          authorOf(message) !== authorOf(previous) ||
           message.createdAt - previous.createdAt >= GROUP_MS ||
           !isSameDay(message.createdAt, previous.createdAt)
         ) {
@@ -322,7 +342,9 @@ export default {
         key: id,
         name,
         avatar,
-        isSent: Boolean(this.user && this.user.discordId === discordId),
+        isSent: Boolean(
+          discordId && this.user && this.user.discordId === discordId
+        ),
         bgColor: seat ? `player${seat}` : "ui",
         textColor: seat
           ? isDark
@@ -355,21 +377,20 @@ export default {
       if (!this.canChat || this.isSending || !text.trim()) {
         return;
       }
-      this.sendingID = gameID;
+      this.sendingIDs.push(gameID);
       this.isAtEnd = true;
       try {
         await this.$store.dispatch("online/SEND_CHAT", text);
         // The input stays open to typing: a disabled one would lose focus, and
-        // close a phone's keyboard. What was added meanwhile is the next message
-        if (this.gameID === gameID && this.draft.startsWith(text)) {
-          this.draft = this.draft.slice(text.length);
+        // close a phone's keyboard. What was added meanwhile is the next message,
+        // as is one that no longer starts with what was sent
+        if (this.gameID === gameID) {
+          this.draft = withoutSent(this.draft, text);
         }
       } catch (error) {
         this.notifyError(error);
       }
-      if (this.sendingID === gameID) {
-        this.sendingID = null;
-      }
+      this.sendingIDs = this.sendingIDs.filter((id) => id !== gameID);
     },
     onScroll() {
       const el = this.$refs.scroll;
@@ -452,6 +473,17 @@ export default {
   .chat-message {
     margin: -$chat-message-text-padding;
     padding: $chat-message-text-padding;
+    position: relative;
+  }
+  // Only for a screen reader
+  .chat-said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    user-select: none;
   }
   // As high as the avatar, which is smaller than Quasar's
   .q-message-text:last-child {

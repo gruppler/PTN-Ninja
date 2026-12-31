@@ -497,12 +497,51 @@ test("one author's messages in quick succession are grouped", async ({
     .evaluateAll((els) => els.map((el) => el.title));
   expect(new Set(titles).size).toBe(3);
   // Every edited message says so, wherever it is in its group
-  await expect(message(page, "Message 1").locator(".chat-edited")).toHaveCount(
-    1
+  const edited = message(page, "Message 1").locator(".chat-edited");
+  await expect(edited).toHaveCount(1);
+  await expect(edited).toBeVisible();
+  await expect(edited).toHaveText(/edited/);
+
+  // One without a header of its own says who sent it and when to a screen
+  // reader, and takes no room for it
+  const said = chat(page).locator('[data-test="chat-said"]');
+  await expect(said).toHaveCount(1);
+  await expect(said).toHaveText(`Someone, ${titles[1]}`);
+  const grouped = chat(page).locator(".chat-message").nth(1);
+  await expect(grouped.locator('[data-test="chat-said"]')).toHaveCount(1);
+  const [first, second] = await chat(page)
+    .locator(".chat-message .chat-text")
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+  expect(second).toBe(first);
+  const { width, height } = await said.boundingBox();
+  expect(Math.max(width, height)).toBeLessThanOrEqual(1);
+});
+
+test("authors without a Discord id are told apart by name", async ({
+  page,
+}) => {
+  const discordId = null;
+  // (nor is a message without one mine)
+  await signInAccount(page);
+  const id = await seedGame();
+  const day = new Date().setHours(0, 0, 0, 0) - 12 * 36e5;
+  for (const [n, name] of ["Alice", "Bob", "Bob"].entries()) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      discordId,
+      name,
+      text: `Message ${n}`,
+      createdAt: new Date(day + n * 1000),
+    });
+  }
+  await openGame(page, id);
+  await openChat(page);
+  await expect(chat(page).locator('[data-test="chat-name"]')).toHaveText(
+    ["Alice", "Bob"],
+    { timeout: TIMEOUT }
   );
-  await expect(message(page, "Message 1").locator(".chat-edited")).toHaveText(
-    /edited/
-  );
+  await expect(chat(page).locator(".q-message-text")).toHaveCount(3);
+  await expect(chat(page).locator(".q-message-sent")).toHaveCount(0);
 });
 
 test("a move or midnight between one author's messages splits them", async ({
@@ -729,6 +768,8 @@ test("the send button leaves the input focused, and what's typed meanwhile is ke
   await button.click({ force: true });
   await page.keyboard.type(" again");
   await expect(input(page)).toHaveValue("Hello again");
+  await page.waitForTimeout(1000);
+  expect(await chatRequests(id)).toHaveLength(1);
 
   stopTakbot = answerRequests((request) =>
     request.gameId === id ? { status: "done" } : null
@@ -736,6 +777,86 @@ test("the send button leaves the input focused, and what's typed meanwhile is ke
   await expect(input(page)).toHaveValue(" again", { timeout: TIMEOUT });
   await expect(input(page)).toBeFocused();
   expect(await page.evaluate(() => window.blurs)).toBe(0);
+});
+
+for (const [what, sent, edit, left] of [
+  ["without the space sent after it", "Hello ", "Hello", ""],
+  ["with a space before it", "Hello", " Hello there", " there"],
+  ["into another message", "Hello", "Goodbye", "Goodbye"],
+]) {
+  test(`a message edited ${what} as it's sent leaves "${left}"`, async ({
+    page,
+  }) => {
+    const { id } = await openOwnChat(page);
+    await input(page).fill(sent);
+    await input(page).press("Enter");
+    await expect
+      .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+      .toBe(1);
+    await input(page).fill(edit);
+    let answers = 0;
+    stopTakbot = answerRequests((request) =>
+      request.gameId === id
+        ? { status: "done", apply: () => (answers += 1) }
+        : null
+    );
+    await expect(
+      chat(page).locator('[data-test="chat-send"] .q-spinner')
+    ).toHaveCount(0, { timeout: TIMEOUT });
+    await expect(input(page)).toHaveValue(left);
+    // Nothing is sent by itself
+    await page.waitForTimeout(1000);
+    expect(answers).toBe(1);
+    expect(await chatRequests(id)).toEqual([]);
+  });
+}
+
+test("each game knows its own message is being sent", async ({ page }) => {
+  const { id, discordId } = await openOwnChat(page);
+  const other = await seedGame(discordId);
+  await page.evaluate(() => (window.takbotTimeout = 60000));
+  const spinner = chat(page).locator('[data-test="chat-send"] .q-spinner');
+  const openAnother = async (id) => {
+    await page.evaluate(
+      (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+      id
+    );
+    await waitForGame(page, id);
+    await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
+  };
+  const send = async (text, id) => {
+    await input(page).fill(text);
+    await input(page).press("Enter");
+    await expect
+      .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+      .toBe(1);
+  };
+  await send("In the first", id);
+  await expect(spinner).toHaveCount(1);
+  await openAnother(other);
+  await expect(spinner).toHaveCount(0);
+  await send("In the second", other);
+  await expect(spinner).toHaveCount(1);
+
+  await openAnother(id);
+  await expect(spinner).toHaveCount(1);
+  // What's written meanwhile waits
+  await input(page).fill("In the first again");
+  await input(page).press("Enter");
+  await page.waitForTimeout(1000);
+  expect(await chatRequests(id)).toHaveLength(1);
+  await expect(input(page)).toHaveValue("In the first again");
+
+  // The second's answer doesn't end the first's wait
+  let isAnswered = false;
+  stopTakbot = answerRequests((request) =>
+    request.gameId === other
+      ? { status: "done", apply: () => (isAnswered = true) }
+      : null
+  );
+  await expect.poll(() => isAnswered, { timeout: TIMEOUT }).toBe(true);
+  await page.waitForTimeout(1000);
+  await expect(spinner).toHaveCount(1);
 });
 
 test("a reply doesn't take focus back once the input is left", async ({
