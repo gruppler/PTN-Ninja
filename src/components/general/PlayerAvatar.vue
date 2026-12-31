@@ -1,8 +1,10 @@
 <template>
-  <!-- A plain q-avatar box, with the image as its own child -->
+  <!-- A plain q-avatar box, with the image as its own child: round for a
+       picture, and square for an identicon -->
   <div
     v-if="value || imageURL"
-    class="q-avatar player-avatar rounded-borders q-avatar--square"
+    class="q-avatar player-avatar"
+    :class="{ 'rounded-borders q-avatar--square': !imageURL }"
     v-on="$listeners"
   >
     <img

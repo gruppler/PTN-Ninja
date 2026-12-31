@@ -1318,6 +1318,21 @@ const accountAvatar = (page) =>
 
 const isIdenticon = (img) => expect(img).toHaveAttribute("src", /^data:/);
 
+/** A Discord picture is a circle, and an identicon a square, rounded a little */
+const expectShape = (img, shape) =>
+  expect(img).toHaveCSS("border-radius", shape === "circle" ? "50%" : "4px");
+
+/** The main menu's Account item, the menu opened */
+async function openMenuAccount(page) {
+  await page
+    .locator(".q-header .q-btn:has(.mdi-dots-vertical)")
+    .first()
+    .click();
+  const item = page.locator(".q-menu .q-item", { hasText: "Account" });
+  await expect(item).toBeVisible();
+  return item;
+}
+
 async function openAccount(page, profile, serve) {
   const id = unique();
   if (profile) {
@@ -1336,11 +1351,13 @@ test("a connected account shows its Discord avatar", async ({ page }) => {
   await expect
     .poll(() => accountAvatar(page).evaluate((el) => el.naturalWidth))
     .toBe(1);
+  await expectShape(accountAvatar(page), "circle");
 });
 
 test("an account without an avatar keeps the identicon", async ({ page }) => {
   await openAccount(page, false);
   await isIdenticon(accountAvatar(page));
+  await expectShape(accountAvatar(page), "square");
 });
 
 test("an avatar that fails to load falls back to the identicon", async ({
@@ -1352,6 +1369,41 @@ test("an avatar that fails to load falls back to the identicon", async ({
   await openAccount(page, true, { fail: true });
   await failed;
   await isIdenticon(accountAvatar(page));
+  await expectShape(accountAvatar(page), "square");
+});
+
+test("the main menu shows my Discord avatar, without Account opened", async ({
+  page,
+}) => {
+  const id = unique();
+  await seedProfile(id, { name: `Me ${id}`, avatar: avatarURL(id) });
+  await serveAvatars(page);
+  await openApp(page);
+  let item = await openMenuAccount(page);
+  await expect(item.locator(".q-icon")).toHaveCount(1);
+  await expect(item.locator("img")).toHaveCount(0);
+
+  await signInAccount(page);
+  await connectDiscord(page, id);
+  item = await openMenuAccount(page);
+  const img = item.locator(".player-avatar img");
+  await expect(img).toHaveAttribute("src", avatarURL(id), { timeout: TIMEOUT });
+  await expectShape(img, "circle");
+  await expect(item.locator(".q-icon")).toHaveCount(0);
+  const box = await item.locator(".player-avatar").boundingBox();
+  expect([box.width, box.height]).toEqual([24, 24]);
+});
+
+test("the main menu keeps the Account icon without a Discord avatar", async ({
+  page,
+}) => {
+  await openAccount(page, false);
+  await isIdenticon(accountAvatar(page));
+  await go(page, "/");
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  const item = await openMenuAccount(page);
+  await expect(item.locator(".q-icon")).toHaveCount(1);
+  await expect(item.locator("img")).toHaveCount(0);
 });
 
 test("a Discord game shows each player's avatar, or identicon", async ({

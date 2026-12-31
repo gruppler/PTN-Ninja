@@ -57,7 +57,14 @@
         <q-separator />
         <q-item @click="$emit('account')" clickable>
           <q-item-section side>
-            <q-icon name="account" />
+            <PlayerAvatar
+              v-if="hasAvatar"
+              :value="user.displayName || user.discordName"
+              :discord-id="user.discordId"
+              size="sm"
+              style="font-size: 24px"
+            />
+            <q-icon v-else name="account" />
           </q-item-section>
           <q-item-section>
             <q-item-label>
@@ -118,6 +125,8 @@
 </template>
 
 <script>
+import PlayerAvatar from "../general/PlayerAvatar";
+
 import {
   getShownVersion,
   getLastSeenVersion,
@@ -126,7 +135,21 @@ import {
 
 export default {
   name: "MainMenu",
+  components: { PlayerAvatar },
   computed: {
+    user() {
+      return this.$store.state.online.user;
+    },
+    // The signed-in Discord account's picture: a URL, null if it has none, or
+    // undefined until it's known
+    avatar() {
+      return this.user && this.user.discordId
+        ? this.$store.state.online.avatars[this.user.discordId]
+        : null;
+    },
+    hasAvatar() {
+      return Boolean(this.avatar);
+    },
     canDuplicate() {
       return this.$store.getters["game/canDuplicate"];
     },
@@ -141,6 +164,22 @@ export default {
     hasUnseenChangelog() {
       return hasUnseenChanges({ lastSeenVersion: getLastSeenVersion() });
     },
+  },
+  methods: {
+    loadAvatar() {
+      if (this.avatar === undefined) {
+        this.$store.dispatch("online/LOAD_AVATAR", this.user.discordId);
+      }
+    },
+  },
+  watch: {
+    // Known before the menu is opened, so the item doesn't change in it. Also
+    // when someone else signs in
+    avatar: "loadAvatar",
+    "user.discordId": "loadAvatar",
+  },
+  created() {
+    this.loadAvatar();
   },
 };
 </script>
