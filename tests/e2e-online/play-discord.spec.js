@@ -783,6 +783,116 @@ test("a move by the opponent leaves a pending resignation pending", async ({
   await expect(control(page, "resign")).toBeEnabled({ timeout: TIMEOUT });
 });
 
+const LONG_LINE = ["a1", "e5", "b1", "e4", "c1", "e3", "a2", "d5", "b2", "d4"];
+
+/**
+ * Open my game with a long line, at its start, and record when each step through
+ * it is dispatched
+ */
+async function openToStep(page, playSpeed) {
+  const { id } = await openAsPlayer(page);
+  await setTakbotPlies(id, LONG_LINE, { tps: "x5/x5/x5/x5/x5 1 6" });
+  await expectLocalPlies(page, LONG_LINE);
+  await page.evaluate(async (playSpeed) => {
+    const store = window.app.$store;
+    // The first press would start the page's audio, which can delay its step
+    await store.dispatch("ui/SET_UI", ["sound", "off"]);
+    await store.dispatch("ui/SET_UI", ["playSpeed", playSpeed]);
+    await store.dispatch("game/FIRST");
+    if (document.activeElement) document.activeElement.blur();
+    window.steps = [];
+    store.subscribeAction(({ type, payload }) => {
+      if (type === "game/NEXT" || type === "game/PREV") {
+        window.steps.push({
+          type,
+          t: performance.now(),
+          half: Boolean(payload.half),
+        });
+      }
+    });
+  }, playSpeed);
+}
+
+const steps = (page) => page.evaluate(() => window.steps);
+
+const untilSteps = (page, count) =>
+  expect
+    .poll(async () => (await steps(page)).length, { timeout: TIMEOUT })
+    .toBeGreaterThanOrEqual(count);
+
+const stepButton = (page, icon) =>
+  page.locator(`.gameplay-controls button:has(.mdi-chevron-${icon})`);
+
+for (const [name, icon, button, type, half] of [
+  ["Forward", "right", "left", "game/NEXT", false],
+  ["Forward with the right button", "right", "right", "game/NEXT", true],
+  ["Backward", "left", "left", "game/PREV", false],
+]) {
+  test(`holding ${name} in play mode steps until it's released`, async ({
+    page,
+  }) => {
+    await openToStep(page, 300);
+    if (icon === "left") {
+      await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+    }
+    await stepButton(page, icon).hover();
+    await page.mouse.down({ button });
+    await untilSteps(page, 4);
+    await page.mouse.up({ button });
+    await page.waitForTimeout(100);
+    const taken = await steps(page);
+    await page.waitForTimeout(1000);
+    expect(await steps(page)).toEqual(taken);
+    expect(taken.every((step) => step.type === type)).toBe(true);
+    expect(taken.every((step) => step.half === half)).toBe(true);
+    // Every 60000 / 300 ms, and never sooner
+    taken.slice(1).forEach(({ t }, i) => {
+      expect(t - taken[i].t).toBeGreaterThanOrEqual(180);
+    });
+  });
+}
+
+test("a click, right click or key in play mode is one step", async ({
+  page,
+}) => {
+  await openToStep(page, 60);
+  const forward = stepButton(page, "right");
+  let count = 0;
+  for (const [act, half] of [
+    [() => forward.click(), false],
+    [() => forward.click(), false],
+    [() => forward.click({ button: "right" }), true],
+    [() => page.keyboard.press("ArrowRight"), false],
+    [() => page.keyboard.press("Shift+ArrowRight"), true],
+  ]) {
+    await act();
+    await page.waitForTimeout(400);
+    count += 1;
+    const taken = await steps(page);
+    expect(taken).toHaveLength(count);
+    expect(taken[count - 1].half).toBe(half);
+  }
+});
+
+test("a held key in play mode steps at Navigation Speed", async ({ page }) => {
+  await openToStep(page, 300);
+  await page.keyboard.down("ArrowRight");
+  const end = Date.now() + TIMEOUT;
+  while ((await steps(page)).length < 4 && Date.now() < end) {
+    await page.waitForTimeout(33);
+    await page.keyboard.down("ArrowRight");
+  }
+  await page.keyboard.up("ArrowRight");
+  await page.waitForTimeout(100);
+  const taken = await steps(page);
+  expect(taken.length).toBeGreaterThanOrEqual(4);
+  taken.slice(1).forEach(({ t }, i) => {
+    expect(t - taken[i].t).toBeGreaterThanOrEqual(180);
+  });
+  await page.waitForTimeout(600);
+  expect(await steps(page)).toEqual(taken);
+});
+
 test("the Undo shortcut removes only an unsent move", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   stopTakbot = answerRequests((request) =>

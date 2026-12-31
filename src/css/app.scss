@@ -28,6 +28,15 @@ main {
   touch-action: pan-x pan-y;
 }
 
+// Held down on a touch screen, these step (mixins/holdToStep): the browser must
+// not take the press for scrolling, text selection or its long-press callout
+.q-btn.nav-hold {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 @font-face {
   font-family: "Source Code Pro";
   font-style: normal;

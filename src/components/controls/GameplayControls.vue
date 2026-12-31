@@ -20,13 +20,15 @@
         <!-- Backward Button -->
         <q-btn
           @touchstart="vibrate"
-          @click="prev"
-          @click.right.prevent="prev(true)"
-          @shortkey="prev"
+          @pointerdown="press('prev', $event)"
+          @click="click('prev', false)"
+          @contextmenu="contextmenu('prev', $event)"
+          @shortkey="hotkey('prev', $event)"
           v-shortkey="{
             whole: navHotkeys.prev,
             half: navHotkeys.prevHalf,
           }"
+          class="nav-hold"
           v-ripple="false"
           :disable="isFirst || plyInProgress"
           icon="backward"
@@ -39,13 +41,15 @@
         <!-- Forward Button -->
         <q-btn
           @touchstart="vibrate"
-          @click="next"
-          @click.right.prevent="next(true)"
-          @shortkey="next"
+          @pointerdown="press('next', $event)"
+          @click="click('next', false)"
+          @contextmenu="contextmenu('next', $event)"
+          @shortkey="hotkey('next', $event)"
           v-shortkey="{
             whole: navHotkeys.next,
             half: navHotkeys.nextHalf,
           }"
+          class="nav-hold"
           v-ripple="false"
           :disable="isLast || plyInProgress"
           icon="forward"
@@ -169,11 +173,12 @@
 
 <script>
 import { mapState, mapGetters } from "vuex";
+import holdToStep from "../../mixins/holdToStep";
 import { HOTKEYS } from "../../keymap";
-import { countedThrottle } from "../../utilities";
 
 export default {
   name: "GameplayControls",
+  mixins: [holdToStep],
   data() {
     return {
       hotkeys: {
@@ -190,8 +195,6 @@ export default {
       return this.$store.getters["online/hasEnded"];
     },
     ...mapState({
-      position: (state) => state.game.position,
-      plyInProgress: (state) => state.ui.plyInProgress,
       isBoardDisabled: (state) => state.ui.isBoardDisabled,
       sendMode: (state) => state.ui.onlineSendMode,
     }),
@@ -206,15 +209,6 @@ export default {
       playsBothSeats: "online/playsBothSeats",
       drawOffer: "online/drawOffer",
     }),
-    isFirst() {
-      return !this.position.prevPly && !this.position.plyIsDone;
-    },
-    isLast() {
-      return (
-        (!this.position.nextPly && this.position.plyIsDone) ||
-        !this.position.ply
-      );
-    },
     // A move to send, or else how the next one will go: by itself, or held
     // until it's sent by hand
     sendIcon() {
@@ -283,20 +277,14 @@ export default {
         this.$store.dispatch("game/LAST");
       }
     },
-    prev(times = 1, event) {
+    prev(half = false) {
       if (!this.isFirst) {
-        this.$store.dispatch("game/PREV", {
-          half: event === true || (event && event.srcKey === "half"),
-          times,
-        });
+        this.$store.dispatch("game/PREV", { half: half === true, times: 1 });
       }
     },
-    next(times = 1, event) {
+    next(half = false) {
       if (!this.isLast) {
-        this.$store.dispatch("game/NEXT", {
-          half: event === true || (event && event.srcKey === "half"),
-          times,
-        });
+        this.$store.dispatch("game/NEXT", { half: half === true, times: 1 });
       }
     },
     undo() {
@@ -456,10 +444,6 @@ export default {
   beforeDestroy() {
     clearTimeout(this.busyTimer);
     clearTimeout(this.toggledTimer);
-  },
-  created() {
-    this.prev = countedThrottle(this.prev.bind(this), 250);
-    this.next = countedThrottle(this.next.bind(this), 250);
   },
 };
 </script>
