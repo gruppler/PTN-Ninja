@@ -367,6 +367,93 @@ test("signed out, no account is left behind when it can't be linked", async () =
   assert.deepEqual(await world(), before);
 });
 
+// The real Firestore, with the claim of a new account failing after it commits.
+// `afterwards` replaces methods from then on.
+const claimThenFail = (recorder, afterwards = {}) => {
+  let isClaimed = false;
+  return new Proxy(db, {
+    get(target, key) {
+      if (key === "runTransaction" && recorder.created.length && !isClaimed) {
+        return async (run) => {
+          await target.runTransaction(run);
+          isClaimed = true;
+          throw new Error("Answer lost");
+        };
+      }
+      if (isClaimed && key in afterwards) {
+        return afterwards[key];
+      }
+      const value = target[key];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+};
+
+test("signed out, an account whose claim went through is kept though the call failed", async () => {
+  const recorder = recordingAuth();
+  const { token, name } = await signIn(ann, signedOut, {
+    auth: recorder.auth,
+    db: claimThenFail(recorder),
+  });
+  const [uid] = recorder.created;
+  assert.deepEqual(recorder.deleted, []);
+  assert.equal(tokenUid(token), uid);
+  assert.equal(name, "ann_d");
+  const state = await world();
+  assert.equal(state.discordLinks["111"].uid, uid);
+  assert.deepEqual(state.names, { ann_d: { uid } });
+  assert.deepEqual(state.users[uid], {
+    name: "ann_d",
+    claims: { discordId: "111", discordName: "ann_d" },
+  });
+});
+
+test("signed out, an account that may own its link is kept if that can't be read", async () => {
+  const recorder = recordingAuth();
+  const collection = () => {
+    throw new Error("Firestore down");
+  };
+  const lines = await muted(() =>
+    assert.rejects(
+      signIn(ann, signedOut, {
+        auth: recorder.auth,
+        db: claimThenFail(recorder, { collection }),
+      }),
+      /Answer lost/
+    )
+  );
+  assert.equal(lines.length, 1);
+  assert.deepEqual(recorder.deleted, []);
+  // Signing in again finishes it
+  const { token, name } = await signIn(ann, signedOut);
+  assert.equal(tokenUid(token), recorder.created[0]);
+  assert.equal(name, "ann_d");
+});
+
+test("signed out, a Discord id taken during the sign-in signs in to its new owner", async () => {
+  await makeAccount("b");
+  await link("b", ann, "Ann");
+  await makeRegistered("a", "Al");
+  await db.doc("names/al").set({ uid: "a" });
+  // The registered account connects the Discord id once this sign-in has found
+  // its owner
+  let isTaken = false;
+  const setCustomUserClaims = async (uid, claims) => {
+    if (!isTaken) {
+      isTaken = true;
+      await signIn(ann, registered("a"));
+    }
+    return auth.setCustomUserClaims(uid, claims);
+  };
+  const { token, name } = await signIn(ann, signedOut, {
+    auth: authWith({ setCustomUserClaims }),
+  });
+  assert.equal(tokenUid(token), "a");
+  assert.equal(name, "Al");
+  assert.deepEqual(await claimsOf("b"), {});
+  assert.equal((await claimsOf("a")).discordId, "111");
+});
+
 test("signed out, a failure to make an account changes nothing", async () => {
   const before = await world();
   await assert.rejects(

@@ -44,6 +44,12 @@ const linksOf = (db, uid) =>
   db.collection("discordLinks").where("uid", "==", uid);
 const namesOf = (db, uid) => db.collection("names").where("uid", "==", uid);
 
+// The uid that a Discord id is linked to, or null
+const linkedUid = async (db, discordId) => {
+  const link = await db.collection("discordLinks").doc(discordId).get();
+  return link.exists ? link.data().uid : null;
+};
+
 // The account with this uid, or null
 const getAccount = async (auth, uid) => {
   try {
@@ -195,6 +201,29 @@ const discardAccount = async (auth, uid) => {
   }
 };
 
+// Claim a Discord id for an account just made for it (see claimOwner). The claim
+// can throw with its changes already made, so the link says whether to give the
+// account up: deleting an owner would leave its name held for good.
+const claimForNew = async ({ auth, db }, person, newUid) => {
+  try {
+    return await claimOwner({ auth, db }, person, newUid);
+  } catch (error) {
+    let owner;
+    try {
+      owner = await linkedUid(db, person.id);
+    } catch (readError) {
+      // It may own the link. If it doesn't, nobody can sign in to it anyway
+      console.error(`Checking new account ${newUid} failed:`, readError);
+      throw error;
+    }
+    if (owner === newUid) {
+      return newUid;
+    }
+    await discardAccount(auth, newUid);
+    throw error;
+  }
+};
+
 // The uid of the account that owns this Discord id, made if there is none.
 // Auth can't join the transaction that picks the owner, so an account is made
 // first and deleted if another sign-in got there before it, or if that failed.
@@ -204,13 +233,9 @@ const findOrMakeOwner = async (deps, person) => {
     return existing;
   }
   const { uid: newUid } = await deps.auth.createUser({});
-  let owner;
-  try {
-    owner = await claimOwner(deps, person, newUid);
-  } finally {
-    if (owner !== newUid) {
-      await discardAccount(deps.auth, newUid);
-    }
+  const owner = await claimForNew(deps, person, newUid);
+  if (owner !== newUid) {
+    await discardAccount(deps.auth, newUid);
   }
   return owner;
 };
@@ -260,6 +285,20 @@ const settleName = async ({ auth, db }, uid, spelling) => {
   return name;
 };
 
+// Get the account that owns this Discord id ready to be signed in to, and return
+// its uid and name. The link is read again at the end: someone may have connected
+// the Discord id to another account meanwhile, which is then the one to sign in
+// to.
+const prepareOwner = async (deps, person) => {
+  const uid = await findOrMakeOwner(deps, person);
+  await syncClaims(deps, uid);
+  await finishMoves(deps, person.id);
+  const name = await settleName(deps, uid, person.username);
+  return (await linkedUid(deps.db, person.id)) === uid
+    ? { uid, name }
+    : prepareOwner(deps, person);
+};
+
 // Connect Discord to the caller's account or, if they aren't signed in, sign them
 // in to the account that owns their Discord id. Anyone can call this: only the
 // answer of `identify` says who they are, so nothing is read or changed before.
@@ -298,10 +337,7 @@ const discordAuthHandler = async (data, context, deps) => {
       discordName: person.username,
     };
   }
-  const uid = await findOrMakeOwner(deps, person);
-  await syncClaims(deps, uid);
-  await finishMoves(deps, person.id);
-  const name = await settleName(deps, uid, person.username);
+  const { uid, name } = await prepareOwner(deps, person);
   const token = await deps.auth.createCustomToken(uid);
   return { result: "signedIn", token, name };
 };
