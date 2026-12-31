@@ -44,15 +44,6 @@ const linksOf = (db, uid) =>
   db.collection("discordLinks").where("uid", "==", uid);
 const namesOf = (db, uid) => db.collection("names").where("uid", "==", uid);
 
-// Signed in, and not as a guest
-const isRegistered = (context) =>
-  !!(
-    context &&
-    context.auth &&
-    context.auth.token &&
-    (context.auth.token.firebase || {}).sign_in_provider !== "anonymous"
-  );
-
 // The account with this uid, or null
 const getAccount = async (auth, uid) => {
   try {
@@ -78,6 +69,24 @@ const setProfiles = (transaction, db, discordId, profile) =>
       { merge: true }
     )
   );
+
+// Save who a Discord person is. A `uid` makes that account the owner of their
+// Discord id; without one, the owner they have stays.
+const savePerson = (transaction, db, person, uid) => {
+  const { id, username, displayName, avatar } = person;
+  const linkRef = db.collection("discordLinks").doc(id);
+  const details = { username, displayName, avatar };
+  if (uid) {
+    transaction.set(linkRef, { uid, ...details, linkedAt: new Date() });
+  } else {
+    transaction.update(linkRef, details);
+  }
+  setProfiles(transaction, db, id, {
+    name: displayName,
+    avatar: avatarUrl(person),
+    connected: true,
+  });
+};
 
 // Make an account's claims say what its link says. The link is read again
 // after writing: whichever racing call writes last also sees the last link.
@@ -107,25 +116,17 @@ const movesOf = (db, discordId) =>
   db.collection("discordMoves").where("discordId", "==", discordId);
 
 // Link `person` to the caller, or refresh the link they already have.
-// Returns the uid of the account that holds the Discord id, which is another
-// than the caller's only for a guest.
 //
 // A caller with a password takes the link from an account that has none:
 // Discord is the only way into such an account, and the caller has just shown
 // they are that Discord person, so it is theirs. It is the account they made by
 // signing in with Discord before logging in. Nobody can reach it afterwards, so
 // its name is let go. One with a password is kept apart.
-const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
+const linkDiscord = ({ auth, db }, person, callerUid) =>
   db.runTransaction(async (transaction) => {
-    const linkRef = db.collection("discordLinks").doc(person.id);
-    const nameRef = isValidName(person.username)
-      ? db.collection("names").doc(nameKey(person.username))
-      : null;
-    const [link, callerLinks, callerNames, nameDoc] = await Promise.all([
-      transaction.get(linkRef),
+    const [link, callerLinks] = await Promise.all([
+      transaction.get(db.collection("discordLinks").doc(person.id)),
       transaction.get(linksOf(db, callerUid)),
-      transaction.get(namesOf(db, callerUid)),
-      nameRef && transaction.get(nameRef),
     ]);
     const [caller, owner] = await Promise.all([
       getAccount(auth, callerUid),
@@ -134,65 +135,85 @@ const linkDiscord = ({ auth, db }, person, callerUid, isGuest) =>
     if (!caller) {
       fail("unauthenticated", "Not signed in");
     }
-
-    const holdsAnother = callerLinks.docs.some(({ id }) => id !== person.id);
-    if (holdsAnother && !(isGuest && owner)) {
+    if (callerLinks.docs.some(({ id }) => id !== person.id)) {
       fail("failed-precondition", "Discord already connected");
     }
-    const isMove = Boolean(owner && owner.uid !== callerUid && !isGuest);
-    if (
-      isMove &&
-      (hasPassword(owner) || owner.disabled || !hasPassword(caller))
-    ) {
+    if (!owner) {
+      savePerson(transaction, db, person, callerUid);
+      return;
+    }
+    if (owner.uid === callerUid) {
+      savePerson(transaction, db, person);
+      return;
+    }
+
+    if (hasPassword(owner) || owner.disabled || !hasPassword(caller)) {
       fail("failed-precondition", "Discord linked elsewhere");
     }
-
-    const { username, displayName, avatar } = person;
-    const profile = {
-      name: displayName,
-      avatar: avatarUrl(person),
-      connected: true,
-    };
-    if (isMove) {
-      const ownerNames = await transaction.get(namesOf(db, owner.uid));
-      ownerNames.docs.forEach(({ ref }) => transaction.delete(ref));
-      transaction.set(linkRef, {
-        uid: callerUid,
-        username,
-        displayName,
-        avatar,
-        linkedAt: new Date(),
-      });
-      transaction.set(db.collection("discordMoves").doc(owner.uid), {
-        discordId: person.id,
-      });
-      setProfiles(transaction, db, person.id, profile);
-      return callerUid;
-    }
-
-    const uid = owner ? owner.uid : callerUid;
-    if (owner) {
-      transaction.update(linkRef, { username, displayName, avatar });
-    } else {
-      transaction.set(linkRef, {
-        uid,
-        username,
-        displayName,
-        avatar,
-        linkedAt: new Date(),
-      });
-      // An account that registered since this guest token was issued may have a
-      // name already, or be about to claim its display name
-      const hasName =
-        !callerNames.empty ||
-        (caller.providerData.length > 0 && !!caller.displayName);
-      if (isGuest && !hasName && nameRef && !nameDoc.exists) {
-        transaction.create(nameRef, { uid });
-      }
-    }
-    setProfiles(transaction, db, person.id, profile);
-    return uid;
+    const ownerNames = await transaction.get(namesOf(db, owner.uid));
+    ownerNames.docs.forEach(({ ref }) => transaction.delete(ref));
+    savePerson(transaction, db, person, callerUid);
+    transaction.set(db.collection("discordMoves").doc(owner.uid), {
+      discordId: person.id,
+    });
   });
+
+// The uid of the account that owns this Discord id, its link refreshed. If none
+// does, `newUid` becomes the owner, named after the person if that name is
+// free; without a `newUid` the answer is null and nothing changes.
+const claimOwner = ({ auth, db }, person, newUid) =>
+  db.runTransaction(async (transaction) => {
+    const nameRef = isValidName(person.username)
+      ? db.collection("names").doc(nameKey(person.username))
+      : null;
+    const [link, nameDoc] = await Promise.all([
+      transaction.get(db.collection("discordLinks").doc(person.id)),
+      nameRef && transaction.get(nameRef),
+    ]);
+    const owner = link.exists ? await getAccount(auth, link.data().uid) : null;
+    if (owner) {
+      savePerson(transaction, db, person);
+      return owner.uid;
+    }
+    if (!newUid) {
+      return null;
+    }
+    savePerson(transaction, db, person, newUid);
+    if (nameRef && !nameDoc.exists) {
+      transaction.create(nameRef, { uid: newUid });
+    }
+    return newUid;
+  });
+
+// Delete an account just made that got no Discord id. A failure is only logged:
+// nobody can sign in to the account.
+const discardAccount = async (auth, uid) => {
+  try {
+    await auth.deleteUser(uid);
+  } catch (error) {
+    console.error(`Deleting unused account ${uid} failed:`, error);
+  }
+};
+
+// The uid of the account that owns this Discord id, made if there is none.
+// Auth can't join the transaction that picks the owner, so an account is made
+// first and deleted if another sign-in got there before it, or if that failed.
+const findOrMakeOwner = async (deps, person) => {
+  const existing = await claimOwner(deps, person);
+  if (existing) {
+    return existing;
+  }
+  const { uid: newUid } = await deps.auth.createUser({});
+  let owner;
+  try {
+    owner = await claimOwner(deps, person, newUid);
+  } finally {
+    if (owner !== newUid) {
+      await discardAccount(deps.auth, newUid);
+    }
+  }
+  return owner;
+};
 
 // Tell the accounts this Discord id was taken from: their claims and sessions
 // go, and the display name of one that no longer holds a name. Each is noted in
@@ -239,9 +260,12 @@ const settleName = async ({ auth, db }, uid, spelling) => {
   return name;
 };
 
-// Sign a guest in with Discord, or connect Discord to a registered account
+// Connect Discord to the caller's account or, if they aren't signed in, sign them
+// in to the account that owns their Discord id. Anyone can call this: only the
+// answer of `identify` says who they are, so nothing is read or changed before.
 const discordAuthHandler = async (data, context, deps) => {
-  const callerUid = requireUid(context);
+  const isSignedIn = Boolean(context && context.auth);
+  const callerUid = isSignedIn ? requireUid(context) : null;
   const { code, redirectUri } = data || {};
   if (!code || typeof code !== "string" || !isAllowedRedirect(redirectUri)) {
     fail("invalid-argument", "Invalid sign-in request");
@@ -264,17 +288,19 @@ const discordAuthHandler = async (data, context, deps) => {
     fail("unavailable", "Discord unavailable");
   }
 
-  const isGuest = !isRegistered(context);
-  const uid = await linkDiscord(deps, person, callerUid, isGuest);
-  await syncClaims(deps, uid);
-  await finishMoves(deps, person.id);
-  if (!isGuest) {
+  if (isSignedIn) {
+    await linkDiscord(deps, person, callerUid);
+    await syncClaims(deps, callerUid);
+    await finishMoves(deps, person.id);
     return {
       result: "connected",
       discordId: person.id,
       discordName: person.username,
     };
   }
+  const uid = await findOrMakeOwner(deps, person);
+  await syncClaims(deps, uid);
+  await finishMoves(deps, person.id);
   const name = await settleName(deps, uid, person.username);
   const token = await deps.auth.createCustomToken(uid);
   return { result: "signedIn", token, name };
@@ -311,11 +337,15 @@ const discordDisconnectHandler = async (data, context, deps) => {
 // lost its name to another
 const claimNameHandler = async (data, context, { auth, db }) => {
   const uid = requireUid(context);
-  if (!isRegistered(context)) {
-    fail("failed-precondition", "Name already set");
+  const account = await getAccount(auth, uid);
+  // One with neither a password nor Discord can't be signed in to again, and
+  // would keep the name from everyone else
+  if (
+    !account ||
+    !(hasPassword(account) || (account.customClaims || {}).discordId)
+  ) {
+    fail("unauthenticated", "Not signed in");
   }
-  const account =
-    (await getAccount(auth, uid)) || fail("unauthenticated", "Not signed in");
   const { name } = data || {};
   if (!isValidName(name)) {
     fail("invalid-argument", "Invalid name");
@@ -349,7 +379,6 @@ const claimNameHandler = async (data, context, { auth, db }) => {
 module.exports = {
   PROFILE_COLLECTIONS,
   isValidName,
-  isRegistered,
   discordAuthHandler,
   discordDisconnectHandler,
   claimNameHandler,

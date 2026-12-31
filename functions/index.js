@@ -5,12 +5,7 @@ const admin = require("firebase-admin");
 const hashObject = require("object-hash");
 const { isString, pick } = require("lodash");
 
-let firebase;
-if (admin.apps.length === 0) {
-  firebase = admin.initializeApp();
-} else {
-  firebase = admin.apps[0];
-}
+if (admin.apps.length === 0) admin.initializeApp();
 const auth = admin.auth();
 const db = admin.firestore();
 
@@ -170,7 +165,8 @@ const identityDeps = {
     }),
 };
 
-// Sign in with Discord, or connect Discord to the caller's account
+// Sign in with Discord, or connect Discord to the caller's account if they are
+// signed in
 exports.discordAuth = functions
   .runWith({ secrets: ["DISCORD_CLIENT_SECRET"] })
   .https.onCall((data, context) =>

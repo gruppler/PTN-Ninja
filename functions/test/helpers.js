@@ -21,13 +21,13 @@ function adminDb() {
   return app.firestore();
 }
 
-function context(uid, { name, anonymous = false } = {}) {
+function context(uid, { name } = {}) {
   return {
     auth: {
       uid,
       token: {
         name,
-        firebase: { sign_in_provider: anonymous ? "anonymous" : "password" },
+        firebase: { sign_in_provider: "password" },
       },
     },
   };
