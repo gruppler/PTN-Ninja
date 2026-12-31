@@ -13,9 +13,10 @@
         active-color="primary"
         indicator-color="primary"
         align="justify"
+        inline-label
       >
-        <q-tab name="local" :label="$t('Local')" />
-        <q-tab name="online" :label="$t('Online')" />
+        <q-tab name="local" icon="local" :label="$t('Local')" />
+        <q-tab name="online" icon="online" :label="$t('Online')" />
       </q-tabs>
     </template>
 

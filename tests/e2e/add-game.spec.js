@@ -36,6 +36,11 @@ test("the button opens the dialog on the tab used last, after a reload too", asy
 }) => {
   await page.locator("#fab").click();
   await expect(activeTab(page)).toHaveText("Local");
+  for (const name of ["Local", "Online"]) {
+    await expect(
+      dialog(page).getByRole("tab", { name }).locator(".q-icon")
+    ).toBeVisible();
+  }
   await dialog(page).getByRole("tab", { name: "Online" }).click();
   await expect(activeTab(page)).toHaveText("Online");
   await closeDialog(page);
