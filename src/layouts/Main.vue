@@ -553,7 +553,9 @@ export default {
     // A locked game may open to someone watching who shows who they are. Not
     // offered before it's known whether they already have
     offersDiscordSignIn() {
-      return Boolean(this.isLocked && this.user && !this.user.discordId);
+      return Boolean(
+        this.isLocked && this.isKnown && !(this.user && this.user.discordId)
+      );
     },
     backgroundGames() {
       return this.$store.getters["online/backgroundGames"];
@@ -567,7 +569,7 @@ export default {
     // Until the account is known the viewer counts as a player, so a route
     // that's locked for now is only hidden
     closesLockedRoute() {
-      return this.isLockedRoute && Boolean(this.user);
+      return this.isLockedRoute && this.isKnown;
     },
     hasAnalysis() {
       return !this.$store.getters["game/hidesAnalysis"];
@@ -667,9 +669,6 @@ export default {
     },
     user() {
       return this.$store.state.online.user;
-    },
-    isAnonymous() {
-      return !this.user || this.user.isAnonymous;
     },
     openingStatsLoading() {
       const stats = this.$store.state.analysis.openingStats;
@@ -1238,11 +1237,7 @@ export default {
       this.$router.push({ name: "add", params: { tab: "load" } });
     },
     account() {
-      if (this.isAnonymous) {
-        this.$router.push({ name: "login" });
-      } else {
-        this.$router.push({ name: "account" });
-      }
+      this.$router.push(this.accountRoute);
     },
     online() {
       this.$router.push({ name: "load-online" });

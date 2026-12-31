@@ -7,6 +7,13 @@ import {
   turnOf,
 } from "../../Game/online";
 
+// Whether it's known yet who is signed in, if anyone. Until then nothing should
+// say that nobody is
+export const isKnown = (state) => state.initialized;
+
+export const isSignedIn = (state) =>
+  Boolean(state.user && !state.user.isAnonymous);
+
 export const currentState = (state) =>
   (state.currentGame &&
     state.currentGame.game &&
@@ -107,16 +114,15 @@ export const discordSeat = (state, getters) => {
 // seat, or nothing says who plays. The document says, or without it the local
 // game's config
 export const mayBeDiscordPlayer = (state, getters, rootState) => {
-  if (!state.user) {
+  if (!getters.isKnown) {
     return true;
   }
+  const discordId = state.user?.discordId;
   const game = getters.isCurrentGame && state.currentGame.game;
   return Boolean(
-    state.user.discordId &&
-      getDiscordSeat(
-        game ? game.config : rootState.game.config,
-        state.user.discordId
-      ) !== 0
+    discordId &&
+      getDiscordSeat(game ? game.config : rootState.game.config, discordId) !==
+        0
   );
 };
 
@@ -332,9 +338,10 @@ export const heldPly = (state, getters) =>
 const MAX_BACKGROUND_GAMES = 10;
 
 // The open online games to follow in the background: those opened last that,
-// when they were last on screen, hadn't ended
+// when they were last on screen, hadn't ended. None until it's known who's
+// signed in, whose seats they show
 export const backgroundGames = (state, getters, rootState) =>
-  state.user
+  getters.isKnown
     ? rootState.game.list
         .map(({ config }) => config)
         .filter(

@@ -111,8 +111,7 @@ export default {
       );
     },
     player() {
-      const user = this.$store.state.online.user;
-      return !this.game.config.isOnline || !user
+      return !this.game.config.isOnline
         ? this.game.position.turn
         : this.game.config.player;
     },

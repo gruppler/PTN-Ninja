@@ -125,6 +125,7 @@
 
 <script>
 import GameSelectorOption from "./GameSelectorOption";
+import account from "../../mixins/account";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -143,6 +144,7 @@ const fuseOptions = {
 export default {
   name: "GameSelector",
   components: { GameSelectorOption },
+  mixins: [account],
   data() {
     return {
       showSearch: false,
@@ -273,12 +275,7 @@ export default {
   },
   methods: {
     account() {
-      const user = this.$store.state.online.user;
-      if (user && !user.isAnonymous) {
-        this.$router.push({ name: "account" });
-      } else {
-        this.$router.push({ name: "login" });
-      }
+      this.$router.push(this.accountRoute);
     },
     statusIconClick() {
       if (this.isPlaytakSelected && !this.isPlaytakConnected) {

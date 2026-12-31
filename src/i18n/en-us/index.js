@@ -171,7 +171,6 @@ export default {
   "Game x closed": 'Closed "{game}"',
   Generate: "Generate",
   "Grab Far Side": "Grab Far Side",
-  Guest: "Guest",
   "Haptic Nav Controls": "Haptic Navigation Controls",
   Harmony: "Harmony",
   Height: "Height",
@@ -745,7 +744,7 @@ export default {
     "No active game": "No game is open.",
     "Not allowed to post": "You can't post in that Discord channel.",
     "Not in the server": "You're not in that game's Discord server.",
-    "Not signed in": "You're not signed in. Reload the page and try again.",
+    "Not signed in": "Sign in to do that.",
     "Not your Discord account": "Your Discord account can't do that.",
     Offline: "Offline",
     "Opponent not in the server":

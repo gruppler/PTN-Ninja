@@ -262,10 +262,13 @@ export default {
         this.$emit("input", value);
       },
     },
-    // Whose games Mine lists
+    isKnown() {
+      return this.$store.getters["online/isKnown"];
+    },
+    // Whose games Mine lists, once that's known
     myKey() {
       const { uid, discordId } = this.user || {};
-      return uid ? `${uid}:${discordId || ""}` : "";
+      return this.isKnown ? `${uid || ""}:${discordId || ""}` : "";
     },
     // The games the user's Discord account plays in
     myGames() {
@@ -330,11 +333,11 @@ export default {
     // Listen to my games, and pick the default filter from the first results
     async listenMine() {
       this.unlistenMine();
-      if (!this.user) {
+      if (!this.isKnown) {
         return;
       }
       // Only a Discord account has games of its own to wait for
-      let loaded = !this.user.discordId;
+      let loaded = !(this.user && this.user.discordId);
       const settle = () => {
         if (this.pickFilter && (this.myGames.length || loaded)) {
           this.pickFilter = false;
@@ -460,17 +463,7 @@ export default {
       },
       immediate: true,
     },
-    myKey(key) {
-      if (!key) {
-        // Signed out: no games of mine
-        this.unlistenMine();
-        if (this.filter === "mine") {
-          this.$emit("update:filter", "ongoing");
-        }
-        return;
-      }
-      this.listenMine();
-    },
+    myKey: "listenMine",
   },
 };
 </script>

@@ -170,12 +170,6 @@ export default {
         });
       },
     },
-    user() {
-      return this.$store.state.online.user;
-    },
-    userEmail() {
-      return this.user ? this.user.email : "";
-    },
   },
   methods: {
     close() {
@@ -254,9 +248,6 @@ export default {
       }
       this.submitting = false;
     },
-    logOut() {
-      this.$store.dispatch("online/LOG_OUT");
-    },
     resetPassword() {
       if (this.email.trim().length) {
         this.prompt({
@@ -285,17 +276,23 @@ export default {
         this.logIn();
       }
     },
+    // Whoever is already signed in has no need of this
+    checkSignedIn() {
+      if (this.isSignedIn) {
+        this.$router.replace({ name: "account" });
+      }
+    },
   },
   watch: {
+    // (not isSignedIn, which logging in and registering set before they're done)
+    isKnown: "checkSignedIn",
     tab() {
       this.showError();
       this.showSuccess();
     },
   },
   mounted() {
-    if (this.user && !this.user.isAnonymous) {
-      return this.$router.replace({ name: "account" });
-    }
+    this.checkSignedIn();
   },
 };
 </script>

@@ -22,7 +22,7 @@
     </template>
 
     <template v-slot:toolbar>
-      <AccountBtn :login-text="$t('Guest')" stretch flat />
+      <AccountBtn stretch flat />
     </template>
 
     <GameTable
@@ -52,18 +52,30 @@ export default {
       listLoading: false,
       error: "",
       selectedGames: [],
-      tabs: [
-        { value: "mine", icon: "account", label: this.$t("Mine") },
-        { value: "ongoing", icon: "ongoing", label: this.$t("Ongoing") },
-        { value: "recent", icon: "recent", label: this.$t("Recent") },
-      ],
     };
   },
   computed: {
-    // The tab in the route, if it names one
+    // Mine is for a Discord account, which has games of its own
+    hasMine() {
+      return Boolean(this.$store.state.online.user?.discordId);
+    },
+    tabs() {
+      return [
+        ...(this.hasMine
+          ? [{ value: "mine", icon: "account", label: this.$t("Mine") }]
+          : []),
+        { value: "ongoing", icon: "ongoing", label: this.$t("Ongoing") },
+        { value: "recent", icon: "recent", label: this.$t("Recent") },
+      ];
+    },
+    // The tab in the route, if it names one. Mine stands until it's known
+    // whether there is one
     routeFilter() {
       const filter = this.$route.params.filter;
-      return this.tabs.some((tab) => tab.value === filter) ? filter : null;
+      return this.tabs.some((tab) => tab.value === filter) ||
+        (filter === "mine" && !this.$store.getters["online/isKnown"])
+        ? filter
+        : null;
     },
     filter: {
       get() {

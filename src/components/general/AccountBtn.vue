@@ -1,6 +1,6 @@
 <template>
-  <q-btn :to="route" v-bind="$attrs" :no-caps="user && !user.isAnonymous">
-    <template v-if="user && !user.isAnonymous">
+  <q-btn :to="accountRoute" v-bind="$attrs" :no-caps="isSignedIn">
+    <template v-if="isSignedIn">
       <PlayerAvatar
         :value="user.displayName"
         :discord-id="user.discordId"
@@ -12,7 +12,7 @@
     </template>
     <template v-else>
       <q-icon name="account" left />
-      {{ loginText || $t("Log In") }}
+      {{ $t(isKnown ? "Log In" : "Account") }}
     </template>
   </q-btn>
 </template>
@@ -20,18 +20,15 @@
 <script>
 import PlayerAvatar from "./PlayerAvatar";
 
+import account from "../../mixins/account";
+
 export default {
   name: "AccountBtn",
   components: { PlayerAvatar },
-  props: ["loginText"],
+  mixins: [account],
   computed: {
     user() {
       return this.$store.state.online.user;
-    },
-    route() {
-      return {
-        name: this.user && !this.user.isAnonymous ? "account" : "login",
-      };
     },
   },
 };

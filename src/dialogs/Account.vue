@@ -43,7 +43,7 @@
           </template>
         </q-input>
         <!-- Wrapped: a full-width child of a gutter overflows it -->
-        <div v-else>
+        <div v-else-if="isSignedIn">
           <q-btn
             @click="connectDiscord"
             :label="$t('Connect Discord')"
@@ -143,9 +143,12 @@
 <script>
 import PlayerAvatar from "../components/general/PlayerAvatar";
 
+import account from "../mixins/account";
+
 export default {
   name: "Account",
   components: { PlayerAvatar },
+  mixins: [account],
   data() {
     return {
       loggingOut: false,
@@ -168,6 +171,17 @@ export default {
     },
     hasPassword() {
       return !this.user || this.user.hasPassword;
+    },
+    // Log In if nobody is signed in, or where an account with no player name
+    // chooses one
+    redirect() {
+      if (!this.isKnown) {
+        return null;
+      }
+      if (!this.isSignedIn) {
+        return { name: "login" };
+      }
+      return this.user.displayName ? null : { name: "choose-name" };
     },
     // An email and a password are added together
     canSubmit() {
@@ -219,15 +233,9 @@ export default {
       }
       this.disconnecting = false;
     },
-    // Guests log in, and an account with no player name chooses one
-    checkUser() {
-      if (!this.user) {
-        return;
-      }
-      if (this.user.isAnonymous) {
-        this.$router.replace({ name: "login" });
-      } else if (!this.user.displayName) {
-        this.$router.replace({ name: "choose-name" });
+    followRedirect() {
+      if (this.redirect) {
+        this.$router.replace(this.redirect);
       }
     },
     submit() {
@@ -264,8 +272,8 @@ export default {
   watch: {
     user(user) {
       this.email = (user && user.email) || "";
-      this.checkUser();
     },
+    redirect: "followRedirect",
   },
   mounted() {
     this.email = (this.user && this.user.email) || "";
@@ -276,7 +284,7 @@ export default {
     this.verifying = false;
     this.submitting = false;
     this.disconnecting = false;
-    this.checkUser();
+    this.followRedirect();
   },
 };
 </script>

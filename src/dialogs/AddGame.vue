@@ -194,7 +194,7 @@
                 </template>
 
                 <!-- Otherwise, sign in first -->
-                <div v-else class="column q-gutter-y-md q-pa-md">
+                <div v-else-if="isKnown" class="column q-gutter-y-md q-pa-md">
                   <div>{{ $t("hint.discordGameSignIn") }}</div>
                   <q-btn
                     @click="signInWithDiscord('/add/new/discord')"

@@ -72,6 +72,7 @@
 import PlayerAvatar from "../components/general/PlayerAvatar";
 
 import { formats } from "../Game/PTN/Tag";
+import account from "../mixins/account";
 import inAppPath from "../utils/inAppPath";
 
 const MIN_NAME_LENGTH = 3;
@@ -80,6 +81,7 @@ const MAX_NAME_LENGTH = 100;
 export default {
   name: "ChooseName",
   components: { PlayerAvatar },
+  mixins: [account],
   data() {
     return {
       error: "",
@@ -95,6 +97,16 @@ export default {
     // Where to go once named
     returnTo() {
       return inAppPath(this.$route.query.returnTo, "/account");
+    },
+    // Log In if nobody is signed in, and a named account has nothing to choose
+    redirect() {
+      if (!this.isKnown) {
+        return null;
+      }
+      if (!this.isSignedIn) {
+        return { name: "login" };
+      }
+      return this.user.displayName ? this.returnTo : null;
     },
   },
   methods: {
@@ -117,15 +129,10 @@ export default {
         .dispatch("online/USER_EXISTS", value.trim())
         .then((exists) => !exists || this.$t("error['Player exists']"));
     },
-    // Guests log in, and a named account has nothing to choose
-    checkUser() {
-      if (!this.user || this.submitting) {
-        return;
-      }
-      if (this.user.isAnonymous) {
-        this.$router.replace({ name: "login" });
-      } else if (this.user.displayName) {
-        this.$router.replace(this.returnTo);
+    followRedirect() {
+      // (submitting goes on by itself)
+      if (this.redirect && !this.submitting) {
+        this.$router.replace(this.redirect);
       }
     },
     async submit() {
@@ -158,12 +165,10 @@ export default {
     },
   },
   watch: {
-    user() {
-      this.checkUser();
-    },
+    redirect: "followRedirect",
   },
   mounted() {
-    this.checkUser();
+    this.followRedirect();
   },
 };
 </script>

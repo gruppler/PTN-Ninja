@@ -1,15 +1,15 @@
 <template>
   <q-list>
-    <q-item :to="{ name: signedIn ? 'account' : 'login' }" clickable v-ripple>
+    <q-item :to="accountRoute" clickable v-ripple>
       <q-item-section avatar>
         <q-icon name="account" />
       </q-item-section>
       <q-item-section>
         <q-item-label>
-          {{ signedIn ? name : $t("settings.notSignedIn") }}
+          {{ name }}
         </q-item-label>
-        <q-item-label caption>
-          {{ signedIn ? $t("Account") : $t("Log In") }}
+        <q-item-label v-if="isKnown" caption>
+          {{ isSignedIn ? $t("Account") : $t("Log In") }}
         </q-item-label>
       </q-item-section>
       <q-item-section side>
@@ -20,17 +20,21 @@
 </template>
 
 <script>
+import account from "../../mixins/account";
+
 export default {
   name: "SettingsAccount",
+  mixins: [account],
   computed: {
     user() {
       return this.$store.state.online.user;
     },
     name() {
-      return this.user.displayName || this.user.email || this.$t("Account");
-    },
-    signedIn() {
-      return Boolean(this.user && !this.user.isAnonymous);
+      if (this.isKnown && !this.isSignedIn) {
+        return this.$t("settings.notSignedIn");
+      }
+      const { displayName, email } = this.user || {};
+      return displayName || email || this.$t("Account");
     },
   },
 };

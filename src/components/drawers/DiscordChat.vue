@@ -246,13 +246,13 @@ export default {
       const game =
         this.$store.getters["online/isCurrentGame"] &&
         this.$store.state.online.currentGame.game;
-      if (!game || !this.user) {
+      if (!game || !this.isKnown) {
         return null;
       }
       if (!game.discord || game.discord.exists === false) {
         return "hint.chatClosed";
       }
-      return this.user.discordId || this.noSignIn
+      return (this.user && this.user.discordId) || this.noSignIn
         ? null
         : "hint.discordChatSignIn";
     },

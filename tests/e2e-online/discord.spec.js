@@ -326,16 +326,20 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
   await expect(page.locator(".game-table")).toBeHidden();
 });
 
+const tabs = (page) => page.locator(".game-list-tabs .q-btn");
+
 for (const [who, enter] of [
-  ["a guest", signInAsGuest],
+  ["signed out", signInAsGuest],
   ["an account without Discord", signInRegistered],
 ]) {
-  test(`${who} has no Discord games under Mine`, async ({ page }) => {
+  test(`${who}, the Discord list opens on Ongoing and has no Mine`, async ({
+    page,
+  }) => {
     await enter(page);
     const id = await seedGameOf([discordAccount().id, "1"]);
-    // Opened on no tab, the list picks one only once every query of Mine has
-    // answered, if they found nothing
     await openList(page);
+    await expect(tabs(page)).toHaveCount(2);
+    await expect(tabs(page).filter({ hasText: "Mine" })).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => window.app.$route.params.filter), {
         timeout: TIMEOUT,
@@ -346,10 +350,100 @@ for (const [who, enter] of [
         timeout: TIMEOUT,
       })
       .toContain(id);
-    await selectTab(page, "Mine");
-    await expectRows(page, []);
+
+    // Nor by the address of Mine
+    await page.evaluate(() => {
+      window.app.$router.push("/");
+    });
+    await expect(page.locator(".game-table")).toBeHidden();
+    await openList(page, "mine");
+    await expect(tabs(page)).toHaveCount(2);
+    await expect
+      .poll(async () => (await rows(page)).map((row) => row.id), {
+        timeout: TIMEOUT,
+      })
+      .toContain(id);
   });
 }
+
+/* Signed out, as far as anyone can tell */
+
+/** Open a takBot game between two others by its link */
+async function openGameOf(page, config) {
+  const id = takbotGameID();
+  seeded.push(id);
+  await seedTakbotGame(id, {
+    plies: ["a1", "e5"],
+    config: { discordIds: ["1", "2"], ...config },
+    discord: { guildId: "1", channelId: "2", exists: true },
+  });
+  await signInAsGuest(page);
+  await page.goto(`/g/${id}`);
+  await page.waitForFunction(
+    (id) => {
+      const store = window.app?.$store;
+      return (
+        store?.state.online?.currentGame?.game &&
+        store.state.game.config.id === id
+      );
+    },
+    id,
+    { timeout: 30000 }
+  );
+  return id;
+}
+
+const getter = (page, name) =>
+  page.evaluate((name) => window.app.$store.getters[name], name);
+
+const openPanel = (page, tab) =>
+  page.evaluate(async (tab) => {
+    const { $store } = window.app;
+    await $store.dispatch("ui/SET_UI", ["showText", true]);
+    await $store.dispatch("ui/SET_UI", ["textTab", tab]);
+  }, tab);
+
+test("signed out, a spectator of a Discord game sees analysis", async ({
+  page,
+}) => {
+  await openGameOf(page, { scratchboard: true });
+  expect(await getter(page, "online/isKnown")).toBe(true);
+  expect(await getter(page, "online/isSignedIn")).toBe(false);
+  expect(await getter(page, "game/hidesAnalysis")).toBe(false);
+  // But not before that's known: they may turn out to be a player
+  const isHidden = await page.evaluate(() => {
+    const { getters, state } = window.app.$store;
+    state.online.initialized = false;
+    const isHidden = getters["game/hidesAnalysis"];
+    state.online.initialized = true;
+    return isHidden;
+  });
+  expect(isHidden).toBe(true);
+});
+
+test("signed out, a locked game offers Sign in with Discord", async ({
+  page,
+}) => {
+  await openGameOf(page, { scratchboard: false });
+  expect(await getter(page, "online/isSignedIn")).toBe(false);
+  await openPanel(page, "notes");
+  const panel = page.locator("#right-drawer");
+  await expect(panel).toContainText("Sign in with Discord to analyze");
+  await expect(
+    panel.getByRole("button", { name: "Sign in with Discord" })
+  ).toHaveCount(1);
+});
+
+test("signed out, the chat shows its sign-in line", async ({ page }) => {
+  await openGameOf(page, { scratchboard: true });
+  expect(await getter(page, "online/isSignedIn")).toBe(false);
+  await openPanel(page, "chat");
+  const chat = page.locator('[data-test="discord-chat"]');
+  await expect(chat).toContainText("Sign in with Discord to chat.");
+  await expect(
+    chat.getByRole("button", { name: "Sign in with Discord" })
+  ).toHaveCount(1);
+});
 
 test("connecting Discord lists its games, and disconnecting removes them", async ({
   page,
@@ -361,16 +455,20 @@ test("connecting Discord lists its games, and disconnecting removes them", async
     page.evaluate(() =>
       Object.keys(window.app.$store.state.online.gamesMineDiscord)
     );
-  await openList(page, "mine");
-  await expectRows(page, []);
+  await openList(page);
+  await expect(tabs(page)).toHaveCount(2);
 
   await setDiscord(uid, { id: me, name: "Me" });
   await refreshUser(page);
+  await selectTab(page, "Mine");
   await expectRows(page, [id]);
 
+  // Mine goes, and the list with it is Ongoing
   await clearDiscord(uid);
   await refreshUser(page);
-  await expectRows(page, []);
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).filter({ hasText: "Mine" })).toHaveCount(0);
+  await expect(tabs(page).first()).toHaveClass(/bg-primary/);
   expect(await listed()).toEqual([]);
   // Nothing is listening any more
   await setTakbotPlies(id, ["a1"]);
@@ -1054,8 +1152,11 @@ test("logging out of Choose a name leads to Log In", async ({ page }) => {
   expect(await getUser(page)).toMatchObject({ isAnonymous: true });
 });
 
-test("a guest who opens Account lands on Log In", async ({ page }) => {
+test("signed out, opening Account or Choose a name leads to Log In", async ({
+  page,
+}) => {
   await openApp(page);
+  expect(await getter(page, "online/isSignedIn")).toBe(false);
   await goTo(page, "/account");
   await page.waitForURL((url) => url.pathname === "/login");
   await expect(button(page, "Sign in with Discord")).toBeVisible();
