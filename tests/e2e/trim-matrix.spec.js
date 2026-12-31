@@ -871,4 +871,92 @@ test.describe("TRIM_BRANCHES", () => {
     );
     expect(result.undone).toContain("{4w3}");
   });
+
+  // A followed game starts with none of its moves played
+  for (const [label, ptn, where] of [
+    ["the viewer's own main line", OWN_MOVES, { text: "d5" }],
+    ["the viewer's own first ply", OWN_MOVES, { text: "a1" }],
+    ["the main line, with branches", PTN, { text: "Cc3" }],
+    ["a branch", PTN, { text: "a3" }],
+    ["a branch at the first ply", FIRST_W, { text: "c2" }],
+  ]) {
+    test(`R39: a live game with no moves yet trims to none, from ${label}`, async ({
+      page,
+    }) => {
+      await load(page, ptn);
+      await setProtectedMainline(page, 0);
+      await goTo(page, where, true);
+      const before = await snapshot(page);
+      expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+      const after = await snapshot(page);
+      await expectHealthy(page, "trimmed game");
+      expect(after.plyCount).toBe(0);
+      expect(after.branchKeys.filter(Boolean)).toEqual([]);
+      expect(after.ptn).toBe(`${before.header}1.`);
+      expect(after.position).toEqual({
+        path: null,
+        isDone: false,
+        tps: "x6/x6/x6/x6/x6/x6 1 1",
+      });
+      expect(after.targetBranch).toBe("");
+      await expectUndoRedo(page, before, after);
+    });
+  }
+
+  test("R40: a live game with no moves yet loses a result the viewer reached", async ({
+    page,
+  }) => {
+    await load(
+      page,
+      `[Size "3"]
+
+1. a3 a1
+2. b1 b3
+3. c1
+
+{2w1}
+2. b2
+`
+    );
+    await setProtectedMainline(page, 0);
+    const before = await snapshot(page);
+    expect(before.header).toContain('[Result "R-0"]');
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    const after = await snapshot(page);
+    expect(after.plyCount).toBe(0);
+    expect(after.header).not.toContain("[Result");
+    await expectUndoRedo(page, before, after);
+  });
+
+  test("R41: a live game with no moves at all is left alone", async ({
+    page,
+  }) => {
+    await load(page, OWN_MOVES);
+    await setProtectedMainline(page, 0);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    const before = await snapshot(page);
+    expect(before.plyCount).toBe(0);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    await expectUnchanged(page, before);
+  });
+
+  test("R42: a live game with an unknown count keeps its whole main line", async ({
+    page,
+  }) => {
+    await load(page, PTN);
+    await setProtectedMainline(page, 6);
+    // The live config always sets a count, so take it away here
+    await page.evaluate(() => {
+      const game = window.app.$game;
+      game.config = { ...game.config, playtakSyncedMainline: undefined };
+    });
+    await goTo(page, { text: "a3" }, true);
+    const before = await snapshot(page);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    const after = await snapshot(page);
+    await expectHealthy(page, "trimmed game");
+    expect(after.branchKeys).toEqual([""]);
+    expect(after.branchLines[""]).toEqual(before.branchLines[""]);
+    expect(after.position.path.split(SEP)).toHaveLength(10);
+  });
 });
