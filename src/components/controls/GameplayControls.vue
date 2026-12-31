@@ -234,7 +234,9 @@
           v-ripple="false"
           :loading="isSending"
           :color="canSubmit || isSending ? 'primary' : undefined"
-          :text-color="canSubmit || isSending ? undefined : 'primary'"
+          :text-color="
+            !canSubmit && !isSending && isAutoSend ? 'primary' : undefined
+          "
           :icon="sendIcon"
         >
           <hint v-if="isSending">{{ $t("Sending") }}</hint>
