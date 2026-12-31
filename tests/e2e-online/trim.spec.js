@@ -97,6 +97,7 @@ async function trimBranches(page) {
   await trimButton(page).click();
   await expect(menuItem(page, "Trim to Current Ply")).toHaveClass(/disabled/);
   await expect(menuItem(page, "Trim to Current Board")).toHaveClass(/disabled/);
+  await expect(menuItem(page, "Trim Branches")).not.toHaveClass(/disabled/);
   await menuItem(page, "Trim Branches").click();
   await expect(page.locator(".q-menu")).toHaveCount(0);
 }
@@ -162,24 +163,83 @@ test("a spectator trims their branches from an ongoing takBot game", async ({
   expect(await notes(page)).toEqual({ e5: ["*good luck"] });
 });
 
-test("trimming doesn't cut an online game's main line", async ({ page }) => {
+/** Whether there's anything Trim Branches would remove */
+const canTrim = (page) =>
+  page.evaluate(() => window.app.$store.getters["game/canTrimBranches"]);
+
+const resultTag = (page) =>
+  page.evaluate(() => {
+    const { result } = window.app.$store.state.game.ptn.tags;
+    return result ? result.text : null;
+  });
+
+for (const [label, server] of [
+  ["a game's moves", ["a1", "e5", "c3"]],
+  ["a game with no moves yet", []],
+]) {
+  test(`trimming the viewer's own moves leaves ${label}`, async ({ page }) => {
+    const id = takbotGameID();
+    await seedTakbotGame(id, { plies: server });
+    await openApp(page);
+    await page.goto(`/g/${id}`);
+    await waitForGame(page, id);
+    await expectPlies(page, server);
+    // There's nothing to trim yet
+    expect(await canTrim(page)).toBe(false);
+
+    // The viewer's own moves carry on the main line, with a branch off them
+    await dispatch(page, "game/INSERT_PLY", "d4");
+    await dispatch(page, "game/INSERT_PLY", "d2");
+    const extended = [...server, "d4", "d2"];
+    await expectPlies(page, extended);
+    expect(await canTrim(page)).toBe(true);
+    await branchOff(page, 1, ["b2"]);
+    const branched = [...extended, "~b2"];
+    await expectPlies(page, branched);
+
+    // Only the branches can be trimmed
+    for (const action of ["TRIM_TO_BOARD", "TRIM_TO_PLY"]) {
+      await dispatch(page, `game/${action}`);
+    }
+    await expectPlies(page, branched);
+
+    await trimBranches(page);
+    await expectPlies(page, server);
+    expect(await canTrim(page)).toBe(false);
+    await dispatch(page, "game/UNDO");
+    await expectPlies(page, branched);
+    await dispatch(page, "game/REDO");
+    await expectPlies(page, server);
+  });
+}
+
+test("trimming an ended game keeps its result", async ({ page }) => {
   const id = takbotGameID();
-  // No moves on the server yet, so none are protected
-  await seedTakbotGame(id, { plies: [] });
+  const server = ["a1", "e5", "e4", "b1", "e3"];
+  await seedTakbotGame(id, { plies: server });
   await openApp(page);
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
-  await dispatch(page, "game/INSERT_PLY", "a1");
-  await dispatch(page, "game/INSERT_PLY", "e5");
-  await branchOff(page, 1, ["b2"]);
-  await expectPlies(page, ["a1", "e5", "~b2"]);
+  await expectPlies(page, server);
 
-  for (const action of ["TRIM_TO_BOARD", "TRIM_TO_PLY"]) {
-    await dispatch(page, `game/${action}`);
+  // The viewer's own moves come to a result, and then the game to the same one
+  const own = ["b2", "e2", "b3", "e1"];
+  for (const move of own) {
+    await dispatch(page, "game/INSERT_PLY", move);
   }
-  await expectPlies(page, ["a1", "e5", "~b2"]);
-  await trimBranches(page);
-  await expectPlies(page, ["a1", "e5"]);
+  await expectPlies(page, [...server, ...own]);
+  await setTakbotPlies(id, server, { hasEnded: true, result: "R-0" });
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.app.$store.state.game.config.hasEnded)
+    )
+    .toBe(true);
+  await expect.poll(() => resultTag(page)).toBe("R-0");
+  await expectPlies(page, [...server, ...own]);
+
+  await dispatch(page, "game/TRIM_BRANCHES");
+  await expectPlies(page, server);
+  expect(await resultTag(page)).toBe("R-0");
 });
 
 test("a locked game's Trim menu is unavailable", async ({ page }) => {

@@ -884,9 +884,11 @@ export default class GameMutations {
       const trimmed = copy(copy(this.ptn).toString({ showAllBranches: false }));
       const removed = trimmed.plies.slice(kept.length);
       if (removed.length) {
-        // A result that the removed plies reached isn't the game's
+        // A result that the removed plies reached isn't the game's, unless it's
+        // an online game that has ended, whose result is the server's
         const { result } = removed[removed.length - 1];
-        if (result && result.text === trimmed.tag("result")) {
+        const isFinal = this.config.isOnline && this.config.hasEnded;
+        if (!isFinal && result && result.text === trimmed.tag("result")) {
           delete trimmed.tags.result;
         }
         trimmed._deletePly(removed[0].id, true);

@@ -826,9 +826,15 @@ test.describe("TRIM_BRANCHES", () => {
   }) => {
     await load(page, LINEAR);
     await setProtectedMainline(page, 6);
+    const canTrim = () =>
+      page.evaluate(() => window.app.$store.getters["game/canTrimBranches"]);
+    expect(await canTrim()).toBe(false);
     const before = await snapshot(page);
     expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
     await expectUnchanged(page, before);
+    // The viewer's own moves can be
+    await setProtectedMainline(page, 5);
+    expect(await canTrim()).toBe(true);
   });
 
   test("R37: a result the viewer's own moves reached goes with them", async ({

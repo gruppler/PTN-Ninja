@@ -295,12 +295,30 @@ const canTrim = (state, getters, rootState, rootGetters) => {
 export const canTrimToBoard = canTrim;
 export const canTrimToPly = canTrim;
 
+// Whether an online or live game has anything besides the moves really played:
+// branches, or the viewer's own moves past them on the main line. Mirrors
+// Game#trimBranches
+const hasOwnMoves = (state) => {
+  const { isOnline, syncedMainline, playtakSyncedMainline } = state.config;
+  const plies = (state.ptn && state.ptn.allPlies) || [];
+  if (plies.some((ply) => ply && ply.branch)) {
+    return true;
+  }
+  const count = parseInt(isOnline ? syncedMainline : playtakSyncedMainline, 10);
+  // With no count, an online game has synced nothing, and all of a PlayTak
+  // game's main line is protected
+  const synced = Number.isFinite(count) ? count : isOnline ? 0 : Infinity;
+  // (with no moves yet, a PlayTak game has no main line to trim to)
+  return (isOnline || synced > 0) && getMainlinePlies(plies).length > synced;
+};
+
 // Whether the branches can be trimmed. Not from a locked game, nor while a move
 // is being sent: trimming gives plies new IDs, and the move is known by its ID
 // if the server refuses it
 export const canTrimBranches = (state, getters, rootState, rootGetters) =>
   !rootGetters["online/isLocked"] &&
-  !(rootGetters["online/isCurrentGame"] && rootGetters["online/isSending"]);
+  !(rootGetters["online/isCurrentGame"] && rootGetters["online/isSending"]) &&
+  (!hasProtectedMainlineInState(state) || hasOwnMoves(state));
 
 export const canDeleteBranch = (state) => (branch) => {
   if (!hasProtectedMainline(state)) {
