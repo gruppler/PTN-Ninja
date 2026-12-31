@@ -178,24 +178,64 @@ test("a call that is given up on means Discord is unavailable", async () => {
   await fails([TOKEN, aborted], "unavailable", undefined);
 });
 
+const LOCAL = [
+  "http://localhost:8081/auth/discord",
+  "http://localhost:8082/auth/discord",
+];
+
+// Run `fn` with FUNCTIONS_EMULATOR set to `value`, or unset
+const withEmulator = (value, fn) => {
+  const previous = process.env.FUNCTIONS_EMULATOR;
+  const set = (to) => {
+    if (to === undefined) {
+      delete process.env.FUNCTIONS_EMULATOR;
+    } else {
+      process.env.FUNCTIONS_EMULATOR = to;
+    }
+  };
+  set(value);
+  try {
+    fn();
+  } finally {
+    set(previous);
+  }
+};
+
 test("only the listed redirects are allowed", () => {
   assert.deepEqual(REDIRECTS, [
     "https://ptn.ninja/auth/discord",
     "https://next.ptn.ninja/auth/discord",
     "https://dev.ptn.ninja/auth/discord",
-    "http://localhost:8081/auth/discord",
-    "http://localhost:8082/auth/discord",
   ]);
-  for (const uri of REDIRECTS) {
-    assert.equal(isAllowedRedirect(uri), true, uri);
+  for (const value of [undefined, "true"]) {
+    withEmulator(value, () => {
+      for (const uri of REDIRECTS) {
+        assert.equal(isAllowedRedirect(uri), true, uri);
+      }
+      for (const uri of [
+        "https://ptn.ninja/auth/discord/",
+        "https://ptn.ninja.evil.com/auth/discord",
+        "http://ptn.ninja/auth/discord",
+        "http://localhost:8083/auth/discord",
+        "",
+        undefined,
+      ]) {
+        assert.equal(isAllowedRedirect(uri), false, String(uri));
+      }
+    });
   }
-  for (const uri of [
-    "https://ptn.ninja/auth/discord/",
-    "https://ptn.ninja.evil.com/auth/discord",
-    "http://ptn.ninja/auth/discord",
-    "",
-    undefined,
+});
+
+test("the dev servers' redirects are allowed only in the emulator", () => {
+  for (const [value, allowed] of [
+    [undefined, false],
+    ["false", false],
+    ["true", true],
   ]) {
-    assert.equal(isAllowedRedirect(uri), false, String(uri));
+    withEmulator(value, () => {
+      for (const uri of LOCAL) {
+        assert.equal(isAllowedRedirect(uri), allowed, `${uri} ${value}`);
+      }
+    });
   }
 });

@@ -13,6 +13,10 @@ const REDIRECTS = [
   "https://ptn.ninja/auth/discord",
   "https://next.ptn.ninja/auth/discord",
   "https://dev.ptn.ninja/auth/discord",
+];
+
+// The dev servers, whose app calls the Functions emulator
+const LOCAL_REDIRECTS = [
   "http://localhost:8081/auth/discord",
   "http://localhost:8082/auth/discord",
 ];
@@ -27,7 +31,9 @@ class DiscordError extends Error {
   }
 }
 
-const isAllowedRedirect = (uri) => REDIRECTS.includes(uri);
+const isAllowedRedirect = (uri) =>
+  REDIRECTS.includes(uri) ||
+  (process.env.FUNCTIONS_EMULATOR === "true" && LOCAL_REDIRECTS.includes(uri));
 
 // The status and JSON answer of a request, or a DiscordError
 const request = async (fetch, url, options, rejectedStatuses = []) => {
