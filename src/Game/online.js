@@ -12,16 +12,9 @@ import { parseTPS } from "tps-ninja/src/Board.js";
 
 export { plyWithNotes } from "./plyNotes";
 
-export const getPlayer = (game, uid) => {
-  return game && game.config && game.config.players
-    ? game.config.players.indexOf(uid) + 1
-    : 0;
-};
-
 // Whether a game is one that takBot mirrors from Discord, by the `source` of
-// its document, or of the local game's config. No PTN Ninja account is seated
-// in it, and only the bot writes it: its empty seats aren't open, and everyone
-// here watches.
+// its document, or of the local game's config. Only the bot writes it: its
+// players are Discord accounts, and everyone else watches.
 export const isMirrored = (game) => Boolean(game && game.source === "takbot");
 
 // Whether a local game's config is that of a mirrored game that forbids help and
@@ -71,15 +64,10 @@ const ONLINE_CONFIG = [
   "path",
   "source",
   "isOnline",
-  "isOpen",
-  "isPrivate",
   "hasEnded",
-  "players",
   "player",
   "playerNames",
-  "playerSeat",
   "discordIds",
-  "reservedFor",
   "syncedMainline",
   "seen",
   "unseen",
@@ -98,14 +86,6 @@ export const withUnseen = (config, unseen) => ({
 });
 
 export default class GameOnline {
-  getPlayerFromUID(uid) {
-    return getPlayer(this, uid);
-  }
-
-  get openPlayer() {
-    return this.config.players ? this.config.players.indexOf(null) + 1 : 1;
-  }
-
   // Data
   get data() {
     return {
@@ -121,15 +101,6 @@ export default class GameOnline {
     this.init(json);
   }
 
-  // Uppercase versions for consistency with CREATE_GAME action
-  get JSONState() {
-    return this.jsonState;
-  }
-
-  get JSONTags() {
-    return this.jsonTags;
-  }
-
   // Config
   get jsonConfig() {
     const config = pick(this.config, [
@@ -142,9 +113,6 @@ export default class GameOnline {
 
       // Online only:
       "id",
-      "isOpen",
-      "isPrivate",
-      "players",
       "player",
       "type",
       "scratchboard",

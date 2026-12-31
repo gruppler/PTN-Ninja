@@ -4,7 +4,7 @@ import { i18n } from "./boot/i18n";
 import Ply, { annotateLine } from "./Game/PTN/Ply";
 import { isMirrored } from "./Game/online";
 import { toDate } from "date-fns";
-import { isArray, isFunction, isObject, isString, omit } from "lodash";
+import { isArray, isFunction, isObject, isString, omit, pick } from "lodash";
 import Vue from "vue";
 import { Dialog, LocalStorage, Notify } from "quasar";
 
@@ -15,39 +15,8 @@ try {
   }
 } catch (error) {}
 
-// Online games whose join prompt the user has dismissed
-const DISMISSED_JOIN_PROMPTS = "dismissedJoinPrompts";
-
-const dismissedJoinPrompts = () => {
-  try {
-    const ids = LocalStorage.getItem(DISMISSED_JOIN_PROMPTS);
-    return Array.isArray(ids) ? ids : [];
-  } catch (error) {
-    return [];
-  }
-};
-
-export const isJoinPromptDismissed = (id) =>
-  dismissedJoinPrompts().includes(id);
-
-export const dismissJoinPrompt = (id) => {
-  const ids = dismissedJoinPrompts();
-  if (id && !ids.includes(id)) {
-    try {
-      LocalStorage.set(DISMISSED_JOIN_PROMPTS, [...ids, id]);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-};
-
-// Open an online game, and resolve whether the user should now be offered to
-// join it: it's joinable and they haven't dismissed the prompt for it. The
-// caller shows the prompt (the `join` route) once it's ready to.
-export const openOnlineGame = async (params) => {
-  const { joinable } = await store.dispatch("online/OPEN_GAME", params);
-  return Boolean(joinable) && !isJoinPromptDismissed(params.id);
-};
+export const openOnlineGame = (params) =>
+  store.dispatch("online/OPEN_GAME", params);
 
 // Labels for formatCount's tiers: a node count, and nodes per second
 export const NODES_LABELS = [
@@ -527,24 +496,19 @@ export const gameConverter = {
     // Convert Firestore document to Game-compatible data
     const data = snapshot.data(options);
 
-    // Add online-specific config
-    data.config = data.config || {};
+    // Add online-specific config, keeping what the app uses of the bot's
+    data.config = pick(data.config, [
+      "discordIds",
+      "playerNames",
+      "scratchboard",
+      "flatCounts",
+      "showRoads",
+      "stackCounts",
+    ]);
     data.config.isOnline = true;
     data.config.id = snapshot.id;
     data.config.collection = snapshot.ref.parent.id;
     data.config.path = snapshot.ref.path;
-
-    // Convert players object back to array if needed
-    // Firestore stores sparse arrays (with nulls) as objects
-    if (data.config.players && !Array.isArray(data.config.players)) {
-      const playersObj = data.config.players;
-      data.config.players = [playersObj[0] || null, playersObj[1] || null];
-    }
-
-    data.config.player =
-      data.config.players && auth.currentUser
-        ? data.config.players.indexOf(auth.currentUser.uid) + 1
-        : 0;
     data.config.size = (data.tags && data.tags.size) || 6;
 
     // The bot stores its players' Discord names as they are

@@ -58,22 +58,20 @@ export const nextNeighbor = () => () => {
   }
 };
 
-export const playerIcon =
-  () =>
-  (player, isPrivate = false) => {
-    switch (player) {
-      case 1:
-        return isPrivate ? "player1_private" : "player1";
-      case 2:
-        return isPrivate ? "player2_private" : "player2";
-      case 0:
-        return isPrivate ? "online_private" : "online";
-      case "random":
-        return "random";
-      case "tie":
-        return isPrivate ? "players_private" : "players";
-    }
-  };
+export const playerIcon = () => (player) => {
+  switch (player) {
+    case 1:
+      return "player1";
+    case 2:
+      return "player2";
+    case 0:
+      return "online";
+    case "random":
+      return "random";
+    case "tie":
+      return "players";
+  }
+};
 
 // The icon of an online game: Discord's for a game mirrored from there that
 // the viewer holds no seat in, both players' for one they play against
@@ -86,7 +84,7 @@ export const onlineGameIcon = (state, getters) => (game) => {
   const ids = config.discordIds;
   return config.player && Array.isArray(ids) && ids[0] && ids[0] === ids[1]
     ? getters.playerIcon("tie")
-    : getters.playerIcon(config.player, config.isPrivate);
+    : getters.playerIcon(config.player);
 };
 
 export const gif_filename =
@@ -176,11 +174,7 @@ export const url =
       return "";
     }
     if (game.config.isOnline) {
-      const isPrivate =
-        "isPrivate" in game.config
-          ? game.config.isPrivate
-          : game.config.collection === "gamesPrivate";
-      return `${location.origin}/${isPrivate ? "p" : "g"}/${game.config.id}`;
+      return `${location.origin}/g/${game.config.id}`;
     }
     options = cloneDeep(options);
 

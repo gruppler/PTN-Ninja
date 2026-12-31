@@ -80,3 +80,72 @@ test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
   await page.waitForTimeout(1500);
   expect(await probe()).toBe("before");
 });
+
+test("an online game is followed only as a mirrored one", async ({ page }) => {
+  await signInAsGuest(page);
+  const id = takbotGameID();
+  await seedTakbotGame(id);
+
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/LISTEN_GAME", { id }),
+    id
+  );
+  await page.waitForFunction(
+    (id) => window.app.$store.state.online.gamesPublic[id],
+    id
+  );
+  const keys = await page.evaluate(() =>
+    Object.keys(window.app.$store.state.online.listeners)
+  );
+  expect(keys).toEqual(expect.arrayContaining([`game:${id}`, `root:${id}`]));
+  expect(keys.filter((key) => /gamesPrivate/.test(key))).toEqual([]);
+  expect(
+    await page.evaluate(
+      (id) => window.app.$store.state.online.gamesPublic[id].config.path,
+      id
+    )
+  ).toBe(`gamesPublic/${id}`);
+
+  // Opened, the local game holds only what a mirrored one has
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    id
+  );
+  expect(
+    await page.evaluate(() =>
+      ["isOpen", "isPrivate", "players", "playerSeat", "reservedFor"].filter(
+        (key) => key in window.app.$store.state.game.config
+      )
+    )
+  ).toEqual([]);
+});
+
+test("nothing native is left in the online store", async ({ page }) => {
+  await openApp(page);
+  const { state, actions } = await page.evaluate(() => ({
+    state: Object.keys(window.app.$store.state.online),
+    actions: Object.keys(window.app.$store._actions),
+  }));
+  const removedState = [
+    "playerGames",
+    "gamesPrivate",
+    "gamesPrivate_branches",
+    "gamesOpen",
+    "gamesMinePublic",
+    "gamesMinePrivate",
+    "gamesInvitedPublic",
+    "gamesInvitedPrivate",
+  ];
+  expect(state.filter((key) => removedState.includes(key))).toEqual([]);
+  const removedActions = [
+    "CREATE_GAME",
+    "JOIN_GAME",
+    "MAKE_REQUEST",
+    "WITHDRAW_REQUEST",
+    "ACCEPT_REQUEST",
+    "DECLINE_REQUEST",
+    "REMOVE_GAME",
+    "LISTEN_PRIVATE_GAMES",
+  ].map((name) => `online/${name}`);
+  expect(actions.filter((key) => removedActions.includes(key))).toEqual([]);
+});

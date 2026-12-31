@@ -151,11 +151,6 @@ export const INIT = function ({ commit, state }) {
   }
 };
 
-const isPrivateOnlineGame = (config) =>
-  "isPrivate" in config
-    ? Boolean(config.isPrivate)
-    : config.collection === "gamesPrivate";
-
 export const SET_GAME = function ({ commit, dispatch }, game) {
   // If a follow session is active for a different PlayTak game (or for any
   // game when the new active game is not playtakLive), stop it now so the
@@ -200,10 +195,7 @@ export const SET_GAME = function ({ commit, dispatch }, game) {
     this.dispatch("online/UNLISTEN_GAME", previousConfig.id);
   }
   if (onlineID && this.state.online && this.state.online.user) {
-    this.dispatch("online/LISTEN_GAME", {
-      id: onlineID,
-      isPrivate: isPrivateOnlineGame(config),
-    });
+    this.dispatch("online/LISTEN_GAME", { id: onlineID });
   }
 
   if (this.state.analysis) {
@@ -711,38 +703,6 @@ export const REMOVE_GAME = async function (
   } else {
     finish();
   }
-};
-
-// Close a game by its online ID without showing undo notification
-export const CLOSE_GAME_BY_ID = async function (
-  { commit, dispatch, state },
-  gameId
-) {
-  const index = state.list.findIndex((g) => g.config && g.config.id === gameId);
-
-  if (index < 0) {
-    return; // Game not found in list, nothing to close
-  }
-
-  const game = state.list[index];
-
-  // If closing an online game, unlisten from it
-  if (game.config && game.config.isOnline) {
-    this.dispatch("online/UNLISTEN_GAME", game.config.id);
-  }
-
-  try {
-    await gamesDB.delete("games", getGameKey(game));
-  } catch (error) {
-    // Ignore errors when deleting from local DB
-  }
-
-  commit("REMOVE_GAME", index);
-  Vue.nextTick(() => {
-    if (index === 0) {
-      dispatch("SET_GAME", state.list[0]);
-    }
-  });
 };
 
 export const REMOVE_MULTIPLE_GAMES = async function (

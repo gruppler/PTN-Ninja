@@ -358,7 +358,7 @@ test("a locked game shows no analysis until it ends, wherever it's from", async 
   await evaluateElsewhere(page);
   await expectAnalysis(page);
 
-  await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+  await dispatch(page, "online/OPEN_GAME", { id });
   await waitForGame(page, id);
   await expectNoAnalysis(page);
 
@@ -381,7 +381,7 @@ for (const [which, config] of [
     await signInAsGuest(page);
     await evaluateElsewhere(page);
 
-    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await dispatch(page, "online/OPEN_GAME", { id });
     await waitForGame(page, id);
     expect(await getter(page, "game/hidesAnalysis")).toBe(false);
     await expectAnalysis(page);
@@ -510,7 +510,6 @@ test.describe("a locked game", () => {
       (id) =>
         window.app.$store.dispatch("online/OPEN_GAME", {
           id,
-          isPrivate: false,
         }),
       id
     );
@@ -795,7 +794,7 @@ async function openAs(
     tps,
   });
   await evaluateElsewhere(page);
-  await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+  await dispatch(page, "online/OPEN_GAME", { id });
   await waitForGame(page, id);
   await expect
     .poll(() => plies(page), { timeout: TIMEOUT })
@@ -919,7 +918,7 @@ for (const [who, plays] of [
       config: { ...LOCKED, discordIds: [plays ? me : "1", "2"] },
     });
     await evaluateElsewhere(page);
-    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await dispatch(page, "online/OPEN_GAME", { id });
     await waitForGame(page, id);
     expect(await getter(page, "online/isLocked")).toBe(true);
     await expect(signInLine(page)).toHaveCount(1);

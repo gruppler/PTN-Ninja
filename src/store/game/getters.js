@@ -85,19 +85,17 @@ const isOngoingOnline = (state, rootGetters) => {
   );
 };
 
-// Whether analysis is unavailable in the current game. A Discord game hides it
+// Whether analysis is unavailable in the current game. An online game hides it
 // until it ends from its players, and from anyone it's locked to
-// (online/isLocked); others watching may analyze it. Any other online game
-// hides it from everyone until it ends. Everything that analyzes, or shows what
+// (online/isLocked); others watching may analyze it. Everything that analyzes, or shows what
 // engines or openings say about a position (wherever that was found out), goes
 // by this, automatic tak and tinue marks included. Showing annotations, notes
 // and the marks moves already have doesn't
 export const hidesAnalysis = (state, getters, rootState, rootGetters) =>
   isOngoingOnline(state, rootGetters) &&
-  (!rootGetters["online/isMirrored"] ||
-    Boolean(
-      rootGetters["online/isLocked"] || rootGetters["online/mayBeDiscordPlayer"]
-    ));
+  Boolean(
+    rootGetters["online/isLocked"] || rootGetters["online/mayBeDiscordPlayer"]
+  );
 
 // Whether the current game can be duplicated: any local game, and an online one
 // once it has ended
@@ -113,18 +111,6 @@ export const currentBranchIndex = (state) => {
       ply.id <= state.position.plyID
   );
   return index >= 0 ? index : 0;
-};
-
-export const openPlayer = (state, getters, rootState, rootGetters) => {
-  if (state.config.isOnline) {
-    if (rootGetters["online/isMirrored"]) {
-      // Nobody can take a seat in a game mirrored from Discord
-      return 0;
-    }
-    return state.config.players ? state.config.players.indexOf(null) + 1 : 1;
-  } else {
-    return null;
-  }
 };
 
 // How many of the pieces on top of each square belong to the current ply:

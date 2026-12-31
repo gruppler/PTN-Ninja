@@ -548,7 +548,6 @@ test("my move can be taken back until the opponent replies", async ({
 
   await control(page, "undo").click();
   await expectRequest(id, "undo", 4);
-  await expect(page.locator(".request-menu")).toHaveCount(0);
   stopTakbot();
   takbot(id, {
     status: "done",
@@ -583,7 +582,6 @@ test("a draw is offered, shown as mine, and not withdrawn", async ({
   await expect(control(page, "draw")).toHaveClass(/bg-primary/);
   await expect(control(page, "draw")).toHaveCSS("opacity", "0.7");
   await expectHint(page, "draw", "You offered a draw");
-  await expect(page.locator(".request-menu")).toHaveCount(0);
 });
 
 test("the opponent's draw offer is accepted once confirmed", async ({
@@ -599,7 +597,6 @@ test("the opponent's draw offer is accepted once confirmed", async ({
 
   await control(page, "draw").click();
   await expect(dialog(page)).toContainText("Accept the draw and end the game?");
-  await expect(page.locator(".request-menu")).toHaveCount(0);
   await answerDialog(page, "Cancel");
   await expect(dialog(page)).toHaveCount(0);
   expect(await requestsFor(id)).toEqual([]);
@@ -639,7 +636,6 @@ test("resigning is asked of takBot once confirmed", async ({ page }) => {
   await control(page, "resign").click();
   await answerDialog(page, "OK");
   await expectRequest(id, "resign", 3);
-  await expect(page.locator(".request-menu")).toHaveCount(0);
 });
 
 test("a refused resignation shows takBot's reason", async ({ page }) => {
@@ -1669,6 +1665,30 @@ test("trimming my branches keeps my held move, which still sends", async ({
     ply: "d4",
     plyIndex: 3,
   });
+});
+
+test("a move completed after trimming is sent by itself", async ({ page }) => {
+  const { id } = await openAsPlayer(page, { scratchboard: true });
+  const requests = takbot(id, {
+    status: "done",
+    apply: () => setTakbotPlies(id, [...PLIES, "d4"], { tps: AFTER_D4 }),
+  });
+  expect(await sendMode(page)).toBe("auto");
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false, times: 2 })
+  );
+  await insertPly(page, "b2");
+  await expectLocalPlies(page, [...PLIES, "~b2"]);
+  await page.evaluate(() => window.app.$store.dispatch("game/TRIM_BRANCHES"));
+  await expectLocalPlies(page, PLIES);
+  expect(requests).toHaveLength(0);
+
+  await clickSquare(page, "d4");
+  await expect
+    .poll(() => sendState(page), { timeout: TIMEOUT })
+    .toEqual({ synced: 4, isSending: false, unsent: false });
+  expect(requests).toHaveLength(1);
+  expect(requests[0].payload).toEqual({ ply: "d4", plyIndex: 3 });
 });
 
 test("once my game ends, I can explore it as both players", async ({

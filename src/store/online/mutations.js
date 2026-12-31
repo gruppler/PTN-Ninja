@@ -50,7 +50,6 @@ export const SET_SEND_STATUS = (state, { plyIndex, plyID, text, status }) => {
 };
 
 export const SET_USER = (state, user) => {
-  const previousUid = state.user?.uid;
   const previousDiscordId = state.user?.discordId;
   state.user = !user || isEmpty(user) ? null : Object.freeze({ ...user });
   // These belong to the Discord account, which the same user can change
@@ -61,37 +60,6 @@ export const SET_USER = (state, user) => {
       (id) => id && Vue.delete(state.avatars, id)
     );
   }
-  // The same account read again keeps what was loaded for it
-  if (state.user?.uid === previousUid) {
-    return;
-  }
-  state.playerGames = {};
-  state.gamesPrivate = {};
-  state.gamesMinePublic = {};
-  state.gamesMinePrivate = {};
-  state.gamesInvitedPublic = {};
-  state.gamesInvitedPrivate = {};
-};
-
-export const SET_PLAYER_GAME = (state, game) => {
-  Vue.set(state.playerGames, game.config.id, game);
-  if (game.config.isPrivate) {
-    Vue.set(state.gamesPrivate, game.config.id, game);
-  }
-};
-
-export const REMOVE_PLAYER_GAME = (state, id) => {
-  Vue.delete(state.playerGames, id);
-  Vue.delete(state.gamesPrivate, id);
-};
-
-export const SET_PUBLIC_GAME = (state, game) => {
-  Vue.set(state.gamesPublic, game.config.id, game);
-};
-
-export const REMOVE_PUBLIC_GAME = (state, id) => {
-  Vue.delete(state.playerGames, id);
-  Vue.delete(state.gamesPublic, id);
 };
 
 // A game's Discord chat ({ gameId, messages, isSynced }), or null

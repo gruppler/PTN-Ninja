@@ -1,23 +1,11 @@
-import { LocalStorage } from "quasar";
 import Vue from "vue";
 import {
   getDiscordSeat,
-  getPlayer,
   isLockedFor,
   isMirrored as isMirroredGame,
   seatFor,
   turnOf,
 } from "../../Game/online";
-
-export const playerName =
-  (state) =>
-  (isPrivate = false) => {
-    let name = "";
-    if (state.user && !state.user.isAnonymous) {
-      name = state.user.displayName;
-    }
-    return isPrivate ? LocalStorage.getItem("playerName") || name : name;
-  };
 
 export const currentState = (state) =>
   (state.currentGame &&
@@ -90,26 +78,23 @@ export const canChat = (state, getters) =>
       !getters.nextGameId
   );
 
-// In a mirrored game, the seat of the user's Discord account (seatFor), known
-// once the game's document is here
+// The seat of the user's Discord account in the current game (seatFor), known
+// once its document is here
 export const mySeat = (state, getters) => {
   const game = state.currentGame && state.currentGame.game;
-  if (getters.isMirrored) {
-    return getters.isCurrentGame && game
-      ? seatFor(
-          game.config,
-          state.user,
-          turnOf(getters.currentState && getters.currentState.tps)
-        )
-      : 0;
-  }
-  return state.user ? getPlayer(game, state.user.uid) : 0;
+  return getters.isCurrentGame && game
+    ? seatFor(
+        game.config,
+        state.user,
+        turnOf(getters.currentState && getters.currentState.tps)
+      )
+    : 0;
 };
 
 export const player = (state, getters) => getters.mySeat;
 
-// The seat of the user's Discord account in the current game, or 0, whatever
-// kind of game it is
+// The seat of the user's Discord account in the current game, or 0: unlike
+// mySeat, not the side to move when they hold both
 export const discordSeat = (state, getters) => {
   const id = state.user && state.user.discordId;
   const ids =
@@ -140,23 +125,10 @@ export const syncedPlyCount = (state) => {
   return root && root.plies ? root.plies.length : 0;
 };
 
-export const canEdit = (state) => (game) => {
-  // TODO: Actually check permissions
-  return !game.config.isOnline;
-};
+// An online game's info is takBot's
+export const canEdit = () => (game) => !game.config.isOnline;
 
-export const isPlayer = (state, getters, rootState, rootGetters) => {
-  const config = rootState.game.config;
-  const userUid = state.user && state.user.uid;
-  if (getters.isMirrored) {
-    return Boolean(getters.mySeat);
-  }
-  // Without a user, an empty seat (null) mustn't count as theirs
-  if (!config || !config.players || !userUid) {
-    return false;
-  }
-  return config.players.includes(userUid);
-};
+export const isPlayer = (state, getters) => Boolean(getters.mySeat);
 
 export const isMyTurn = (state, getters) => {
   if (!getters.currentState || !getters.mySeat || getters.hasEnded) {
@@ -164,17 +136,6 @@ export const isMyTurn = (state, getters) => {
   }
   const tps = getters.currentState.tps;
   return turnOf(tps) === getters.mySeat;
-};
-
-// Whether both seats of the current game are taken, as those of a mirrored
-// game always are
-export const hasOpponent = (state, getters) => {
-  if (getters.isMirrored) {
-    return true;
-  }
-  const game = state.currentGame && state.currentGame.game;
-  const players = (game && game.config && game.config.players) || [];
-  return players.length === 2 && players.every(Boolean);
 };
 
 // Whether the user is playing the current mirrored game, and can act in it
@@ -219,57 +180,6 @@ export const drawOffer = (state, getters) => {
   }
   return seat === getters.mySeat ? "mine" : "theirs";
 };
-
-//#region Draw offers and takeback requests
-
-// The pending draw offer or takeback request ({ type, player, plyIndex,
-// createdAt }), mirrored from the server's state.request
-export const pendingRequest = (state, getters) =>
-  (!getters.hasEnded && getters.currentState && getters.currentState.request) ||
-  null;
-
-// The pending request, if I made it
-export const myRequest = (state, getters) => {
-  const request = getters.pendingRequest;
-  return request && getters.mySeat && request.player === getters.mySeat
-    ? request
-    : null;
-};
-
-// The pending request, if it's mine to answer
-export const opponentRequest = (state, getters) => {
-  const request = getters.pendingRequest;
-  return request && getters.mySeat && request.player !== getters.mySeat
-    ? request
-    : null;
-};
-
-// Whether I can make a request: a player in a game that's under way, with
-// none pending. Not in a mirrored game, which only the bot writes
-export const canRequest = (state, getters) =>
-  Boolean(
-    !getters.isMirrored &&
-      getters.mySeat &&
-      getters.hasOpponent &&
-      !getters.hasEnded &&
-      !getters.pendingRequest
-  );
-
-// How many plies a takeback of mine would remove: my last move on the
-// server's main line, and the opponent's reply if there is one. Zero if I
-// have no move there.
-export const takebackCount = (state, getters) => {
-  if (!getters.mySeat || !getters.currentState || getters.hasEnded) {
-    return 0;
-  }
-  const count = getters.isMyTurn ? 2 : 1;
-  return getters.syncedPlyCount >= count ? count : 0;
-};
-
-export const canRequestTakeback = (state, getters) =>
-  Boolean(getters.canRequest && getters.takebackCount);
-
-//#endregion
 
 // Whether the local game is the online game the store follows
 const isCurrentOnlineGame = (state, rootState) => {
@@ -437,8 +347,5 @@ export const backgroundGames = (state, getters, rootState) =>
             config.id !== (rootState.game.config && rootState.game.config.id)
         )
         .slice(0, MAX_BACKGROUND_GAMES)
-        .map(({ id, isPrivate, collection }) => ({
-          id,
-          isPrivate: isPrivate ?? collection === "gamesPrivate",
-        }))
+        .map(({ id }) => ({ id }))
     : [];

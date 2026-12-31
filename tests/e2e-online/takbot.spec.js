@@ -332,9 +332,6 @@ async function openAsPlayer(page, { seats = [2], ...game } = {}) {
 test("a player has the game controls until the game ends", async ({ page }) => {
   const id = await openAsPlayer(page);
   await expectSeat(page, 2);
-  expect(
-    await page.evaluate(() => window.app.$store.getters["online/hasOpponent"])
-  ).toBe(true);
   await expect(controls(page)).toBeVisible();
 
   await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
@@ -1118,14 +1115,12 @@ async function expectNoSeatWithoutDocument(page, id) {
         ),
         isMirrored: getters["online/isMirrored"],
         isPlayer: getters["online/isPlayer"],
-        openPlayer: getters["game/openPlayer"],
       };
     })
   ).toEqual({
     hasDocument: false,
     isMirrored: true,
     isPlayer: false,
-    openPlayer: 0,
   });
 }
 
@@ -1419,7 +1414,6 @@ test("an older snapshot doesn't overwrite newer game data", async ({
     const old = new Date(current.game.updatedAt.getTime() - 60000);
     await store.dispatch("online/APPLY_REMOTE", {
       id: current.id,
-      isPrivate: current.isPrivate,
       game: {
         ...current.game,
         state: { ...current.game.state, plyIndex: 2 },

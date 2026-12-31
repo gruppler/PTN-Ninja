@@ -182,8 +182,7 @@ async function seats(page, discordIds) {
   const id = takbotGameID();
   await seedTakbotGame(id, { config: { discordIds } });
   await page.evaluate(
-    (id) =>
-      window.app.$store.dispatch("online/OPEN_GAME", { id, isPrivate: false }),
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
     id
   );
   await page.waitForFunction(

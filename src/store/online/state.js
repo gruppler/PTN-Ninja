@@ -3,24 +3,15 @@ export default function () {
     initialized: false,
     currentGame: null,
     listeners: {},
-    playerGames: {},
-    gamesPrivate: {},
     gamesPublic: {},
-    // One bucket per list query: a game leaving one query (e.g. an open game
-    // that is joined) must not remove it from the others
-    gamesOpen: {},
+    // One bucket per list query: a game leaving one query must not remove it
+    // from the others
     gamesOngoing: {},
     gamesRecent: {},
-    gamesMinePublic: {},
-    gamesMinePrivate: {},
-    // Open games reserved for the user, who hasn't joined yet
-    gamesInvitedPublic: {},
-    gamesInvitedPrivate: {},
     // Games played in Discord by the account linked to the user
     gamesMineDiscord: {},
     // The open games followed while they aren't the current one
     gamesBackground: {},
-    gamesPrivate_branches: {},
     gamesPublic_branches: {},
     analyses: {},
     analyses_branches: {},

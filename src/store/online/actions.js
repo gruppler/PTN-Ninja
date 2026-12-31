@@ -11,7 +11,6 @@ import {
   notifyHint,
   gameConverter,
   branchConverter,
-  commentConverter,
 } from "../../utilities";
 export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 
@@ -85,13 +84,7 @@ export const INIT = function ({ commit, dispatch, rootState }) {
           }
           const config = rootState.game && rootState.game.config;
           if (config && config.isOnline && config.id) {
-            dispatch("LISTEN_GAME", {
-              id: config.id,
-              isPrivate:
-                "isPrivate" in config
-                  ? config.isPrivate
-                  : config.collection === "gamesPrivate",
-            });
+            dispatch("LISTEN_GAME", { id: config.id });
           }
           commit("INIT");
           resolve();
@@ -449,78 +442,8 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
 
 // GAMES
 
-// Client config createGame accepts; the server derives the rest
-const CREATE_CONFIG = [
-  "isPrivate",
-  "playerSeat",
-  "opponentName",
-  "scratchboard",
-  "showRoads",
-  "flatCounts",
-  "stackCounts",
-];
-const NUMERIC_TAGS = [
-  "size",
-  "komi",
-  "flats",
-  "caps",
-  "flats1",
-  "caps1",
-  "flats2",
-  "caps2",
-];
-
-// Create an online game from the setup tags and a starting position (by
-// default the empty board), then open it. Server refusals are thrown as they
-// come, with the server's message.
-export const CREATE_GAME = async function (
-  { dispatch, state },
-  { config = {}, tags = {}, tps }
-) {
-  const input = { config: pick(config, CREATE_CONFIG), tags: {} };
-  input.config.isPrivate = !!input.config.isPrivate;
-  if (typeof input.config.opponentName === "string") {
-    input.config.opponentName = input.config.opponentName.trim();
-  }
-  if (!input.config.opponentName) {
-    delete input.config.opponentName;
-  }
-  if (!state.user || state.user.isAnonymous) {
-    // A guest's name is the one they type
-    input.config.playerName = (config.playerName || "").trim();
-  }
-  Object.entries(tags).forEach(([key, value]) => {
-    if (key === "tps" || value === null || value === undefined) {
-      return;
-    }
-    if (typeof value === "string") {
-      value = value.trim();
-      if (!value) {
-        return;
-      }
-      if (NUMERIC_TAGS.includes(key) && !isNaN(Number(value))) {
-        value = Number(value);
-      }
-    }
-    input.tags[key] = value;
-  });
-  input.tps = tps || tags.tps;
-  if (!input.tps) {
-    const size = Number(input.tags.size);
-    if (!Number.isInteger(size) || size < 3 || size > 8) {
-      throw new Error("Invalid size");
-    }
-    input.tps = emptyTPS(size);
-  }
-
-  const { id, isPrivate } = await call("createGame", input);
-  // The creator must always get the new game, whatever else opens meanwhile
-  await dispatch("OPEN_GAME", { id, isPrivate, force: true });
-  return { id, isPrivate };
-};
-
-// Server refusals that sending again won't change; anything else (an outage,
-// a timeout, a network error, a lapsed sign-in) is worth retrying
+// Refusals that asking again won't change; anything else (an outage, a
+// timeout, a network error, a lapsed sign-in) is worth retrying
 const REFUSALS = [
   "failed-precondition",
   "invalid-argument",
@@ -675,10 +598,10 @@ export const REQUEST = async (
   }
 };
 
-// Send my next move: the first ply past the server's main line on the
-// current line. In a mirrored game takBot is asked to make it (REQUEST). It's
-// "sending" until the server's main line reaches it. If the server or takBot
-// refuses it, it's removed; if it can't be sent, it's "failed", to be retried.
+// Send my next move, the first ply past the server's main line on the current
+// line, by asking takBot to make it (REQUEST). It's "sending" until the server's
+// main line reaches it. If it's refused, it's removed; if it can't be sent,
+// it's "failed", to be retried.
 export const SEND_PLY = async ({
   commit,
   dispatch,
@@ -696,29 +619,19 @@ export const SEND_PLY = async ({
     return;
   }
   const sent = { plyIndex, plyID: ply.id, text: ply.text };
-  const isMirrored = getters.isMirrored;
   commit("SET_SEND_STATUS", { ...sent, status: "sending" });
   try {
-    if (isMirrored) {
-      // takBot records the move's marks (', ", ?, !) with it, and the notes
-      // written on it. Engines' analyses and drawings aren't for Discord
-      const marks = ply.evaluation ? ply.evaluation.text : "";
-      const notes = (rootState.game.comments.notes[ply.id] || [])
-        .filter((note) => note.isUserNote)
-        .map((note) => note.displayMessage);
-      await dispatch("REQUEST", {
-        type: "move",
-        gameId: current.id,
-        payload: { ply: plyWithNotes(ply.text + marks, notes), plyIndex },
-      });
-    } else {
-      await call("insertPly", {
-        id: current.id,
-        isPrivate: current.isPrivate,
-        ply: ply.text,
-        plyIndex,
-      });
-    }
+    // takBot records the move's marks (', ", ?, !) with it, and the notes
+    // written on it. Engines' analyses and drawings aren't for Discord
+    const marks = ply.evaluation ? ply.evaluation.text : "";
+    const notes = (rootState.game.comments.notes[ply.id] || [])
+      .filter((note) => note.isUserNote)
+      .map((note) => note.displayMessage);
+    await dispatch("REQUEST", {
+      type: "move",
+      gameId: current.id,
+      payload: { ply: plyWithNotes(ply.text + marks, notes), plyIndex },
+    });
   } catch (error) {
     const isSameGame = state.currentGame && state.currentGame.id === current.id;
     // The server's main line moved past this move (e.g. "Out of sync" after
@@ -734,9 +647,9 @@ export const SEND_PLY = async ({
     const isSameMove = Boolean(
       unsentPly && unsentPly.id === sent.plyID && unsentPly.text === sent.text
     );
-    const isRefused = isMirrored
-      ? ![TAKBOT_UNAVAILABLE, TAKBOT_DELAYED].includes(error.message)
-      : isRefusal(error);
+    const isRefused = ![TAKBOT_UNAVAILABLE, TAKBOT_DELAYED].includes(
+      error.message
+    );
     if (isRefused) {
       commit("SET_SEND_STATUS", { plyIndex });
       if (isSameMove) {
@@ -877,7 +790,7 @@ const offerNextGame = (dispatch, nextGameId) =>
 export const RESIGN = async function (context) {
   const game = this.state.game;
 
-  // Each refusal is shown here, as the server's and takBot's are below
+  // Each refusal is shown here, as takBot's are below
   const refuse = (reason) => {
     const error = new Error(reason);
     notifyError(error);
@@ -892,108 +805,12 @@ export const RESIGN = async function (context) {
     refuse("Game has already ended");
   }
 
-  if (context.getters.isMirrored) {
-    return askTakbot(context, "resign");
-  }
-
-  try {
-    const response = await call("resign", {
-      id: game.config.id,
-      isPrivate: game.config.isPrivate,
-    });
-    return response;
-  } catch (error) {
-    console.error("Failed to resign:", error);
-    notifyError(error);
-    throw error;
-  }
-};
-
-//#region Draw offers and takeback requests
-
-// Call a request callable for the current game. The game's listener brings
-// the outcome (state.request, the result, or a shorter main line) to the
-// local game. A refusal is shown and rethrown.
-const callRequest = async ({ state, getters }, name, data = {}) => {
-  const current = state.currentGame;
-  if (!current) {
-    throw new Error("No active game");
-  }
-  if (getters.isMirrored) {
-    throw new Error("No requests in a mirrored game");
-  }
-  try {
-    return await call(name, {
-      id: current.id,
-      isPrivate: current.isPrivate,
-      ...data,
-    });
-  } catch (error) {
-    notifyError(error);
-    throw error;
-  }
-};
-
-// Offer a draw, or ask to take back my last move
-export const MAKE_REQUEST = (context, type) =>
-  callRequest(context, "makeRequest", { type });
-
-// Withdraw my pending request
-export const WITHDRAW_REQUEST = (context) =>
-  callRequest(context, "withdrawRequest");
-
-// Accept or decline the opponent's pending request
-export const ACCEPT_REQUEST = (context) =>
-  callRequest(context, "acceptRequest");
-
-export const DECLINE_REQUEST = (context) =>
-  callRequest(context, "declineRequest");
-
-//#endregion
-
-export const REMOVE_GAME = async function ({ commit, dispatch }, game) {
-  if (!game || !game.config || !game.config.id) {
-    throw new Error("Invalid game");
-  }
-
-  try {
-    // Delete the game document - cloud function will automatically delete subcollections
-    const gameDoc = db
-      .collection(game.config.isPrivate ? "gamesPrivate" : GAMES_PUBLIC)
-      .doc(game.config.id);
-    await gameDoc.delete();
-
-    // Remove from local online store
-    commit(
-      game.config.isPrivate ? "REMOVE_PLAYER_GAME" : "REMOVE_PUBLIC_GAME",
-      game.config.id
-    );
-
-    // Also close the game from the game selector if it's open
-    await dispatch("game/CLOSE_GAME_BY_ID", game.config.id, { root: true });
-  } catch (error) {
-    console.error("Failed to delete game:", error);
-    throw error;
-  }
-};
-
-// Take the open seat. The game's listeners bring the change to the local
-// game.
-export const JOIN_GAME = async function (
-  { state },
-  { id, isPrivate, playerName }
-) {
-  const data = { id, isPrivate: !!isPrivate };
-  if (!state.user || state.user.isAnonymous) {
-    data.playerName = (playerName || "").trim();
-  }
-  return call("joinGame", data);
+  return askTakbot(context, "resign");
 };
 
 //#region Current game
 
-const gamePath = (id, isPrivate) =>
-  `${isPrivate ? "gamesPrivate" : GAMES_PUBLIC}/${id}`;
+const gamePath = (id) => `${GAMES_PUBLIC}/${id}`;
 
 const emptyTPS = (size) => `${Array(size).fill(`x${size}`).join("/")} 1 1`;
 
@@ -1033,21 +850,13 @@ const getLocalTags = (game, root) => {
 // Server-owned config, mirrored onto the local game
 const getRemoteConfig = (game, user) => {
   const config = game.config || {};
-  const players = config.players || [null, null];
   return {
-    // Copied: the local game's config becomes reactive, and the snapshot gets
-    // frozen as online/currentGame, so they mustn't share objects
-    players: [...players],
-    player: isMirrored(game)
-      ? seatFor(config, user, turnOf(game.state && game.state.tps))
-      : user
-      ? players.indexOf(user.uid) + 1
-      : 0,
-    isOpen: !!config.isOpen,
-    reservedFor: config.reservedFor || null,
+    player: seatFor(config, user, turnOf(game.state && game.state.tps)),
     // Kept with the local game, to know it's mirrored without its document
     ...(isMirrored(game) ? { source: game.source } : {}),
-    // Who plays it, by their Discord accounts
+    // Who plays it, by their Discord accounts. Copied: the local game's config
+    // becomes reactive, and the snapshot gets frozen as online/currentGame, so
+    // they mustn't share objects
     ...(isMirrored(game) && Array.isArray(config.discordIds)
       ? { discordIds: [...config.discordIds] }
       : {}),
@@ -1127,19 +936,18 @@ const currentGameKey = (rootState) => {
 };
 
 // Load an online game and open it as the current local game, then follow
-// the server's main line. Resolves whether the user can join it. A missing
-// game, or one the user may not read, is "Game unavailable". If another game
-// is opened or selected while it loads, it leaves the current game alone,
-// unless `force` (a game the user just created) is set.
+// the server's main line. A missing game, or one the user may not read, is
+// "Game unavailable". If another game is opened or selected while it loads, it
+// leaves the current game alone, unless `force` (a game takBot has just started
+// for the user) is set.
 export const OPEN_GAME = async function (
   { dispatch, state, rootState },
-  { id, isPrivate, force = false }
+  { id, force = false }
 ) {
-  isPrivate = !!isPrivate;
   const token = {};
   openTokens.set(this, token);
   const startKey = currentGameKey(rootState);
-  const path = gamePath(id, isPrivate);
+  const path = gamePath(id);
   let game, root;
   try {
     [game, root] = await Promise.all([
@@ -1159,7 +967,7 @@ export const OPEN_GAME = async function (
     !force &&
     (openTokens.get(this) !== token || currentGameKey(rootState) !== startKey)
   ) {
-    return { joinable: false };
+    return;
   }
 
   const index = rootState.game.list.findIndex(
@@ -1177,7 +985,6 @@ export const OPEN_GAME = async function (
           ...getRemoteConfig(game, state.user),
           isOnline: true,
           id,
-          isPrivate,
           syncedMainline: 0,
         },
       },
@@ -1192,22 +999,8 @@ export const OPEN_GAME = async function (
     await dispatch("game/SET_GAME", rootState.game.list[0], { root: true });
   }
 
-  await dispatch("APPLY_REMOTE", { id, isPrivate, game, root });
-  await dispatch("LISTEN_GAME", { id, isPrivate });
-
-  const config = game.config || {};
-  const user = state.user;
-  const players = config.players || [];
-  const joinable = Boolean(
-    user &&
-      !isMirrored(game) &&
-      !(game.state && game.state.hasEnded) &&
-      !players.includes(user.uid) &&
-      players.includes(null) &&
-      (!config.reservedFor || config.reservedFor === user.uid) &&
-      (isPrivate || !user.isAnonymous)
-  );
-  return { joinable };
+  await dispatch("APPLY_REMOTE", { id, game, root });
+  await dispatch("LISTEN_GAME", { id });
 };
 
 // How long a game takBot has just started has to arrive, and how often it's
@@ -1221,7 +1014,7 @@ const MIRROR_RETRY = 1000;
 // Whether a public game's document can be read yet
 const hasArrived = async (id) => {
   try {
-    return (await db.doc(gamePath(id, false)).get()).exists;
+    return (await db.doc(gamePath(id)).get()).exists;
   } catch (error) {
     if (error.code === "permission-denied") {
       return false;
@@ -1241,23 +1034,19 @@ export const OPEN_DISCORD_GAME = async ({ dispatch }, id) => {
     }
     await new Promise((resolve) => setTimeout(resolve, MIRROR_RETRY));
   }
-  return dispatch("OPEN_GAME", { id, isPrivate: false, force: true });
+  return dispatch("OPEN_GAME", { id, force: true });
 };
 
 // Follow an online game's doc and its main line (the root branch)
-export const LISTEN_GAME = async function (
-  { dispatch, state },
-  { id, isPrivate }
-) {
-  isPrivate = !!isPrivate;
+export const LISTEN_GAME = async function ({ dispatch, state }, { id }) {
   const gameKey = `game:${id}`;
   const rootKey = `root:${id}`;
   if (state.listeners[gameKey] && state.listeners[rootKey]) {
     return;
   }
-  const path = gamePath(id, isPrivate);
+  const path = gamePath(id);
   // The state key, whatever the collection's prefix
-  const stateKey = isPrivate ? "gamesPrivate" : "gamesPublic";
+  const stateKey = "gamesPublic";
   // Drop both listeners (e.g. permission denied) so a later LISTEN_GAME can
   // start over
   const error = (reason) => {
@@ -1271,7 +1060,7 @@ export const LISTEN_GAME = async function (
       stateKey,
       listenerPath: gameKey,
       unlisten: true,
-      next: (game) => game && dispatch("APPLY_REMOTE", { id, isPrivate, game }),
+      next: (game) => game && dispatch("APPLY_REMOTE", { id, game }),
       missing: () =>
         dispatch("game/KEEP_ENDED_GAME", id, { root: true }).catch(notifyError),
       error,
@@ -1282,7 +1071,7 @@ export const LISTEN_GAME = async function (
       stateKey: `${stateKey}_branches`,
       listenerPath: rootKey,
       unlisten: true,
-      next: (root) => root && dispatch("APPLY_REMOTE", { id, isPrivate, root }),
+      next: (root) => root && dispatch("APPLY_REMOTE", { id, root }),
       error,
     }),
   ]);
@@ -1405,7 +1194,7 @@ export const FOLLOW_BACKGROUND_GAMES = function (
       });
     });
 
-  games.forEach(({ id, isPrivate }) => {
+  games.forEach(({ id }) => {
     const listenerPath = keyOf({ id });
     if (state.listeners[listenerPath]) {
       return;
@@ -1425,7 +1214,7 @@ export const FOLLOW_BACKGROUND_GAMES = function (
     };
     dispatch("LISTEN_DOC", {
       converter: gameConverter,
-      path: gamePath(id, isPrivate),
+      path: gamePath(id),
       stateKey: "gamesBackground",
       listenerPath,
       unlisten: true,
@@ -1465,7 +1254,7 @@ const isOlder = (doc, held) => {
 // append the server plies it hasn't synced yet.
 export const APPLY_REMOTE = function (
   { commit, dispatch, getters, state, rootState, rootGetters },
-  { id, isPrivate, game, root }
+  { id, game, root }
 ) {
   const previous =
     state.currentGame && state.currentGame.id === id ? state.currentGame : null;
@@ -1479,7 +1268,7 @@ export const APPLY_REMOTE = function (
   }
   game = game || (previous && previous.game) || null;
   root = root || (previous && previous.root) || null;
-  commit("SET_CURRENT_GAME", { id, isPrivate: !!isPrivate, game, root });
+  commit("SET_CURRENT_GAME", { id, game, root });
 
   const config = rootState.game.config;
   if (!config || !config.isOnline || config.id !== id) {
@@ -1497,7 +1286,7 @@ export const APPLY_REMOTE = function (
   );
 
   // The game on screen, once it's followed and known to be mirrored
-  if (!isPrivate && isMirrored(game) && state.listeners[`game:${id}`]) {
+  if (isMirrored(game) && state.listeners[`game:${id}`]) {
     dispatch("LISTEN_CHAT", id);
   }
 
@@ -1752,39 +1541,9 @@ export const LISTEN_PUBLIC_GAMES = async function (
   });
 };
 
-export const LISTEN_PRIVATE_GAMES = async function (
-  { commit, dispatch },
-  { listenerPath, where, limit, pagination, next, error, stateKey }
-) {
-  if (stateKey) {
-    commit("CLEAR_LIST", stateKey);
-  } else {
-    stateKey = "gamesPrivate";
-  }
-  const converter = gameConverter;
-  const path = "gamesPrivate";
-  return dispatch("LISTEN_COLLECTION", {
-    converter,
-    path,
-    stateKey,
-    listenerPath,
-    where,
-    limit,
-    pagination,
-    next,
-    error,
-    unlisten: true,
-  });
-};
-
-// Every game the user is seated in or invited to, across both collections,
-// and the latest `limit` games their Discord account plays in. The seated
-// queries are served by the (config.players CONTAINS, updatedAt DESC) index
-// of their collection, and the Discord one by the (config.discordIds
-// CONTAINS, updatedAt DESC) index. The invitations are unordered, so they need
-// no composite index (an invitation is cleared when its game is joined, so
-// there are only ever a few). `next` is called with the key of the query that
-// loaded and the number of queries. Returns the listener paths for UNLISTEN.
+// The latest `limit` games the user's Discord account plays in, served by the
+// (config.discordIds CONTAINS, updatedAt DESC) index. `next` is called when
+// they load. Returns the listener paths for UNLISTEN.
 export const LISTEN_MY_GAMES = async function (
   { commit, dispatch, state },
   { limit, next, error } = {}
@@ -1793,42 +1552,23 @@ export const LISTEN_MY_GAMES = async function (
   if (!user) {
     return [];
   }
-  const seated = {
-    where: ["config.players", "array-contains", user.uid],
-    pagination: { sortBy: "updatedAt", descending: true },
-  };
-  const invited = { where: ["config.reservedFor", "==", user.uid] };
-  const listen = (key, isPrivate, stateKey, query) =>
-    dispatch(isPrivate ? "LISTEN_PRIVATE_GAMES" : "LISTEN_PUBLIC_GAMES", {
-      listenerPath: "myGames/" + key,
-      stateKey,
-      ...query,
-      next: () => next && next(key, queries.length),
-      error,
-    });
-  const queries = [
-    ["public", false, "gamesMinePublic", seated],
-    ["private", true, "gamesMinePrivate", seated],
-    ["invitedPublic", false, "gamesInvitedPublic", invited],
-    ["invitedPrivate", true, "gamesInvitedPrivate", invited],
-  ];
-  if (user.discordId) {
-    queries.push([
-      "discord",
-      false,
-      "gamesMineDiscord",
-      {
-        where: ["config.discordIds", "array-contains", user.discordId],
-        pagination: { sortBy: "updatedAt", descending: true },
-        limit,
-      },
-    ]);
-  } else {
+  if (!user.discordId) {
     // Disconnected: stop following the games of the account that was linked
     dispatch("UNLISTEN", "myGames/discord");
     commit("CLEAR_LIST", "gamesMineDiscord");
+    return [];
   }
-  return Promise.all(queries.map((query) => listen(...query)));
+  return [
+    await dispatch("LISTEN_PUBLIC_GAMES", {
+      listenerPath: "myGames/discord",
+      stateKey: "gamesMineDiscord",
+      where: ["config.discordIds", "array-contains", user.discordId],
+      pagination: { sortBy: "updatedAt", descending: true },
+      limit,
+      next,
+      error,
+    }),
+  ];
 };
 
 export const UNLISTEN = ({ commit, state }, path) => {

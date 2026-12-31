@@ -347,8 +347,8 @@ export default {
       };
       this.myListeners = await this.$store.dispatch("online/LISTEN_MY_GAMES", {
         limit: LIMIT,
-        next: (query) => {
-          loaded = loaded || query === "discord";
+        next: () => {
+          loaded = true;
           settle();
         },
         error: (error) => {

@@ -132,7 +132,6 @@ const defaultState = {
   player: 1,
   player1: "",
   player2: "",
-  playerName: "",
   playtakGameTypeFilter: "",
   playtakPlayerFilter: "",
   playSpeed: 120, // Steps a minute
@@ -292,18 +291,6 @@ defaultState.pngConfig = {
   ...pick(defaultState, imgUIOptions),
 };
 
-export const onlineUIOptions = [
-  "playerName",
-  "flatCounts",
-  "showRoads",
-  "stackCounts",
-];
-defaultState.onlineConfig = {
-  isPrivate: true,
-  playerSeat: "random",
-  scratchboard: true,
-  ...pick(defaultState, onlineUIOptions),
-};
 // What a new Discord game starts with
 defaultState.discordConfig = {
   color: "random",

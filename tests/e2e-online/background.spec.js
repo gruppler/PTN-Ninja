@@ -119,7 +119,7 @@ async function openTwo(page, config = {}) {
     [b, PLIES],
     [a, ["b1", "b5"]],
   ]) {
-    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await dispatch(page, "online/OPEN_GAME", { id });
     await waitForGame(page, id);
     await expectPlies(page, plies);
   }
@@ -202,7 +202,7 @@ test("background games are followed only while they're open, 10 at most", async 
   const ids = Array.from({ length: 12 }, takbotGameID);
   for (const id of ids) {
     await seedTakbotGame(id, { plies: PLIES });
-    await dispatch(page, "online/OPEN_GAME", { id, isPrivate: false });
+    await dispatch(page, "online/OPEN_GAME", { id });
     await waitForGame(page, id);
   }
   const current = ids.pop();

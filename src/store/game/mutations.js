@@ -372,17 +372,12 @@ export const SET_ERROR = (state, error) => {
 export const UPDATE_ONLINE_PLAYERS = (state, user) => {
   // Seat the current user (or nobody) in an online game's local config
   const seat = (config) => {
-    if (!config || !config.isOnline || !config.players) {
+    if (!config || !config.isOnline) {
       return;
     }
-    let player = 0;
-    if (isMirrored(config)) {
-      // (the position is the server's, as last seen)
-      player = seatFor(config, user, turnOf(config.seen && config.seen.tps));
-    } else if (user) {
-      player = config.players.indexOf(user.uid) + 1;
-    }
-    Vue.set(config, "player", player);
+    // (the position is the server's, as last seen)
+    const turn = turnOf(config.seen && config.seen.tps);
+    Vue.set(config, "player", seatFor(config, user, turn));
   };
   state.list.forEach((game) => seat(game.config));
   // Also the current game, of which the store and the Game hold their own
