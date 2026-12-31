@@ -12,10 +12,15 @@
           :options="places"
           :ripple="false"
           toggle-color="primary"
+          :padding="$q.screen.xs ? 'xs sm' : undefined"
           no-caps
           unelevated
           stretch
-        />
+        >
+          <template v-for="{ slot, name } in places" v-slot:[slot]>
+            <hint v-if="isNarrow" :key="slot">{{ name }}</hint>
+          </template>
+        </q-btn-toggle>
 
         <q-space />
 
@@ -23,7 +28,7 @@
           v-if="isDiscord"
           @click="$emit('new')"
           class="online-new"
-          :dense="$q.screen.xs"
+          :padding="buttonPadding"
           icon="add"
           :label="$q.screen.xs ? undefined : $t('New Game')"
           :aria-label="$t('New Game')"
@@ -36,7 +41,7 @@
         <q-btn
           @click="toggleSelecting"
           class="online-select"
-          :dense="$q.screen.xs"
+          :padding="buttonPadding"
           :class="{ 'text-primary': selecting }"
           icon="select_multiple"
           :aria-label="$t('Select Several')"
@@ -50,7 +55,7 @@
         <q-btn
           @click="$emit('update:tableView', !tableView)"
           class="game-list-view"
-          :dense="$q.screen.xs"
+          :padding="buttonPadding"
           :icon="tableView ? 'list' : 'table'"
           stretch
           flat
@@ -156,9 +161,24 @@ export default {
     },
     places() {
       return [
-        { value: "discord", icon: "discord", label: this.$t("Discord") },
-        { value: "playtak", icon: "playtak", label: this.$t("PlayTak") },
-      ];
+        { value: "discord", name: this.$t("Discord") },
+        { value: "playtak", name: this.$t("PlayTak") },
+      ].map(({ value, name }) => ({
+        value,
+        name,
+        slot: value,
+        icon: value,
+        label: this.isNarrow ? undefined : name,
+        attrs: { "aria-label": name },
+      }));
+    },
+    // Too narrow for the places' names beside buttons large enough to tap
+    isNarrow() {
+      return this.$q.screen.width < 360;
+    },
+    // 48px wide with their icon
+    buttonPadding() {
+      return this.$q.screen.xs ? "xs 12px" : undefined;
     },
     // Mine is for a Discord account, which has games of its own
     hasMine() {

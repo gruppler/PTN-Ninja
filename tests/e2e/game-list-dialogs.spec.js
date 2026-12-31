@@ -680,6 +680,43 @@ test("the switch shows PlayTak's games and says what PlayTak is", async ({
   await expect(dialog.locator("tbody tr", { hasText: "alice" })).toBeVisible();
 });
 
+for (const width of [320, 375]) {
+  test(`the buttons beside the switch are large enough to tap at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, DIALOGS[0].route);
+    const row = dialogOf(page).locator(".online-header .q-toolbar");
+    for (const name of ["Discord", "PlayTak"]) {
+      const place = row.getByRole("button", { name, exact: true });
+      await place.click();
+      await expect(place).toHaveAttribute("aria-pressed", "true");
+      await expect(row.locator(".online-new")).toHaveCount(
+        name === "Discord" ? 1 : 0
+      );
+      const found = await row.evaluate((el) => ({
+        overflow: el.scrollWidth - el.clientWidth,
+        height: el.clientHeight,
+        buttons: [...el.querySelectorAll(".q-btn")].map((button) => {
+          const { width, height, right } = button.getBoundingClientRect();
+          return { width, height, right };
+        }),
+      }));
+      expect(found.overflow).toBeLessThanOrEqual(0);
+      expect(found.height).toBe(50);
+      expect(found.buttons).toHaveLength(name === "Discord" ? 5 : 4);
+      for (const button of found.buttons) {
+        const message = JSON.stringify(button);
+        expect(button.width, message).toBeGreaterThanOrEqual(
+          button === found.buttons[0] || button === found.buttons[1] ? 40 : 44
+        );
+        expect(button.height, message).toBeGreaterThanOrEqual(44);
+        expect(button.right, message).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+}
+
 test("on a phone, the tabs and the switch stay put as the list scrolls", async ({
   page,
 }) => {
