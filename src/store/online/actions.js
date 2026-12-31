@@ -37,19 +37,15 @@ const storedClaims = (user) => {
   return JSON.parse(new TextDecoder().decode(bytes));
 };
 
-// Commit the signed-in account with what its token says: how it signed in (a
-// guest who linked Discord is "custom", whatever user.isAnonymous says) and
-// its Discord account
+// Commit the signed-in account, with its Discord account as its token says
 const commitUser = async (commit) => {
   const user = auth.currentUser;
-  let signInProvider;
   let claims;
   try {
-    ({ signInProvider, claims } = await user.getIdTokenResult());
+    ({ claims } = await user.getIdTokenResult());
   } catch (error) {
     // Offline with an expired token
     claims = storedClaims(user);
-    signInProvider = claims.firebase.sign_in_provider;
   }
   // Someone else signed in meanwhile, and is committed in their turn
   if (auth.currentUser !== user) {
@@ -57,7 +53,6 @@ const commitUser = async (commit) => {
   }
   const account = {
     ...pick(user, ["uid", "email", "emailVerified", "displayName"]),
-    isAnonymous: signInProvider === "anonymous",
     discordId: claims.discordId || null,
     discordName: claims.discordName || null,
     hasPassword: user.providerData.some(
@@ -70,6 +65,21 @@ const commitUser = async (commit) => {
   return true;
 };
 
+// Commit that nobody is signed in: a spectator of every online game
+const commitNobody = (commit) => {
+  commit("SET_USER", null);
+  commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
+};
+
+// The signed-in user, for what only an account can do
+const requireUser = () => {
+  if (!auth.currentUser) {
+    throw new Error("Not signed in");
+  }
+  return auth.currentUser;
+};
+
+// Learn who is signed in, if anyone, and follow the current game from then on
 export const INIT = function ({ commit, dispatch, rootState }) {
   if (initPromises.has(this)) {
     return initPromises.get(this);
@@ -77,30 +87,30 @@ export const INIT = function ({ commit, dispatch, rootState }) {
   let unsubscribe = null;
   const promise = new Promise((resolve, reject) => {
     unsubscribe = auth.onAuthStateChanged(async (user) => {
-      if (user) {
-        try {
-          if (!(await commitUser(commit))) {
-            return;
-          }
-          const config = rootState.game && rootState.game.config;
-          if (config && config.isOnline && config.id) {
-            dispatch("LISTEN_GAME", { id: config.id });
-          }
-          commit("INIT");
-          resolve();
-        } catch (error) {
-          console.error(error);
-          reject(error);
+      try {
+        if (
+          user &&
+          storedClaims(user).firebase.sign_in_provider === "anonymous"
+        ) {
+          // Left from when visitors were signed in as guests. Being signed out
+          // comes back here
+          await auth.signOut();
+          return;
         }
-      } else {
-        // Update player status for all online games (no user = spectator)
-        commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
-        dispatch("ANONYMOUS")
-          .then(() => {
-            commit("INIT");
-            resolve();
-          })
-          .catch(reject);
+        if (!user) {
+          commitNobody(commit);
+        } else if (!(await commitUser(commit))) {
+          return;
+        }
+        const config = rootState.game && rootState.game.config;
+        if (config && config.isOnline && config.id) {
+          dispatch("LISTEN_GAME", { id: config.id });
+        }
+        commit("INIT");
+        resolve();
+      } catch (error) {
+        console.error(error);
+        reject(error);
       }
     });
   });
@@ -113,16 +123,12 @@ export const INIT = function ({ commit, dispatch, rootState }) {
   return promise;
 };
 
-export const ANONYMOUS = async ({ commit }) => {
-  await auth.signInAnonymously();
-  await commitUser(commit);
-};
-
 // Read the account again with a new token, after anything that changes its
 // claims, name or providers. A new token alone doesn't bring the name.
 export const REFRESH_USER = async ({ commit }) => {
-  await auth.currentUser.reload();
-  await auth.currentUser.getIdToken(true);
+  const user = requireUser();
+  await user.reload();
+  await user.getIdToken(true);
   await commitUser(commit);
 };
 
@@ -199,14 +205,14 @@ export const DISCORD_FINISH = async (
     if (result === "signedIn") {
       await auth.signInWithCustomToken(token);
     }
-    // The account may be the one already signed in, which raises no auth event
+    // Connecting changes the account already signed in, which raises no auth
+    // event
     try {
       await dispatch("REFRESH_USER");
     } catch (error) {
       // Signed in or connected all the same
       console.error("Failed to refresh the user:", error.code);
       if (result === "signedIn") {
-        // Maybe as the same uid, which leaves the store saying guest
         await commitUser(commit);
       } else {
         // The token doesn't say yet, but the server did
@@ -249,7 +255,7 @@ export const ADD_PASSWORD = async (
   { commit, dispatch },
   { email, password }
 ) => {
-  await auth.currentUser.linkWithCredential(
+  await requireUser().linkWithCredential(
     firebase.auth.EmailAuthProvider.credential(email, password)
   );
   try {
@@ -281,16 +287,11 @@ export const REGISTER = async ({ commit }, { email, password, name }) => {
     throw new Error("Player exists");
   } else {
     // Create account
-    const credential = firebase.auth.EmailAuthProvider.credential(
-      email,
-      password
-    );
-    let { user } = await auth.currentUser.linkWithCredential(credential);
+    const { user } = await auth.createUserWithEmailAndPassword(email, password);
     await user.updateProfile({
       displayName: name,
     });
-    // Refresh the token so rules see the new (non-anonymous) provider and
-    // the display name
+    // Refresh the token so rules see the display name
     await user.getIdToken(true);
     // Claim the name
     await nameDoc.set({ uid: user.uid });
@@ -305,18 +306,19 @@ export const LOG_IN = async ({ commit }, { email, password }) => {
   return user;
 };
 
-export const LOG_OUT = async ({ dispatch }) => {
+export const LOG_OUT = async ({ commit }) => {
   await auth.signOut();
-  return dispatch("ANONYMOUS");
+  commitNobody(commit);
 };
 
 export const UPDATE_ACCOUNT = async ({ commit }, { email, password }) => {
+  const user = requireUser();
   try {
     if (email) {
-      await auth.currentUser.updateEmail(email);
+      await user.updateEmail(email);
     }
     if (password) {
-      await auth.currentUser.updatePassword(password);
+      await user.updatePassword(password);
     }
   } finally {
     // The email may have changed even if the password was refused
@@ -328,8 +330,8 @@ export const RESET_PASSWORD = (context, email) => {
   return auth.sendPasswordResetEmail(email);
 };
 
-export const VERIFY = () => {
-  return auth.currentUser.sendEmailVerification();
+export const VERIFY = async () => {
+  await requireUser().sendEmailVerification();
 };
 
 export const VERIFY_EMAIL = (context, oobCode) => {
@@ -340,12 +342,18 @@ export const VERIFY_PASSWORD_RESET_CODE = (context, oobCode) => {
   return auth.verifyPasswordResetCode(oobCode);
 };
 
-export const RECOVER_EMAIL = async ({ commit }, oobCode) => {
-  const oldEmail = auth.currentUser.email;
-  const email = (await auth.checkActionCode(oobCode)).data.email;
-  if (email !== oldEmail) {
-    await auth.currentUser.updateEmail(email);
-    await commitUser(commit);
+// Give an account back the email address it had, by the code sent there. It's
+// the code's account, whoever is signed in here, if anyone
+export const RECOVER_EMAIL = async ({ dispatch }, oobCode) => {
+  const { email } = (await auth.checkActionCode(oobCode)).data;
+  await auth.applyActionCode(oobCode);
+  if (auth.currentUser) {
+    try {
+      await dispatch("REFRESH_USER");
+    } catch (error) {
+      // The address is restored all the same
+      console.error("Failed to refresh the user:", error.code);
+    }
   }
   return email;
 };
@@ -374,7 +382,7 @@ export const LOAD_AVATAR = function ({ commit, dispatch, state }, discordId) {
   if (!reads.has(discordId)) {
     const read = async () => {
       try {
-        // Profiles can only be read once signed in
+        // Not before SET_USER, which forgets the user's own avatar
         await dispatch("INIT");
         const profile = await db.collection(PROFILES).doc(discordId).get();
         commit("SET_AVATARS", {
@@ -483,10 +491,11 @@ export const REQUEST = async (
   { state },
   { type, gameId = null, payload = {}, timeout = takbotTimeout() }
 ) => {
+  const { uid } = requireUser();
   const request = db.collection(REQUESTS).doc();
   const data = {
     type,
-    uid: auth.currentUser.uid,
+    uid,
     discordId: state.user?.discordId || null,
     gameId,
     payload,

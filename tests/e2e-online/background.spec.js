@@ -9,7 +9,7 @@ const {
   seedTakbotGame,
   setTakbotPlies,
   signIn,
-  signInAsGuest,
+  openApp,
   takbotGameID,
 } = require("./helpers");
 
@@ -109,12 +109,12 @@ const select = async (page, id) =>
     index: (await listedIDs(page)).indexOf(id),
   });
 
-/** Open two mirrored games as a guest: `b` in the background, `a` current */
+/** Open two mirrored games signed out: `b` in the background, `a` current */
 async function openTwo(page, config = {}) {
   const [a, b] = [takbotGameID(), takbotGameID()];
   await seedTakbotGame(b, { plies: PLIES, config });
   await seedTakbotGame(a, { plies: ["b1", "b5"] });
-  await signInAsGuest(page);
+  await openApp(page);
   for (const [id, plies] of [
     [b, PLIES],
     [a, ["b1", "b5"]],

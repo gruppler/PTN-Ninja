@@ -12,7 +12,6 @@ const {
   seedChat,
   seedTakbotGame,
   signIn,
-  signInAsGuest,
   takbotGameID,
 } = require("./helpers");
 
@@ -116,7 +115,7 @@ test("the chat of the game on screen is followed", async ({ page }) => {
   const [first, second] = ids;
   const other = await seedGame();
   await seedChat(other, { id: `${other}-1`, text: "Elsewhere" });
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
 
   await expectChat(page, ["Message 1", "Message 2", "Message 3"]);
@@ -171,7 +170,7 @@ test("another game shows only its own chat, and closing it leaves none", async (
   await seedMessages(id);
   const other = await seedGame();
   await seedChat(other, { id: `${other}-1`, text: "Elsewhere" });
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await expectChat(page, ["Message 1", "Message 2", "Message 3"]);
 
@@ -205,7 +204,7 @@ for (const [who, expected, enter, options] of [
       await signInConnected(page);
     },
   ],
-  ["a guest", false, signInAsGuest],
+  ["someone signed out", false, openApp],
   [
     "a player of a game whose thread is gone",
     false,
@@ -321,7 +320,7 @@ test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
       createdAt: new Date(now - 100000 + n * 1000),
     });
   }
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -376,7 +375,7 @@ test("an author's avatar shows, or an identicon if it fails", async ({
       createdAt: new Date(Date.now() - 10000 + n * 1000),
     });
   }
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -475,7 +474,7 @@ test("one author's messages in quick succession are grouped", async ({
       editedAt: n === 1 ? new Date() : null,
     });
   }
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -503,7 +502,7 @@ test("a separator shows the move made between messages", async ({ page }) => {
       createdAt: new Date(now - 100000 + n * 1000),
     });
   }
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -597,9 +596,11 @@ for (const [reason, shown] of [
   });
 }
 
-test("a guest is asked to sign in, and has no input", async ({ page }) => {
+test("someone signed out is asked to sign in, and has no input", async ({
+  page,
+}) => {
   const id = await seedGame();
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -615,7 +616,7 @@ test("a locked game offers one sign-in, above its chat", async ({ page }) => {
     config: { discordIds: ["1", "2"], scratchboard: false },
   });
   await seedChat(id, { id: `${id}-1`, text: "Still readable" });
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 
@@ -674,7 +675,7 @@ const moveOn = (id, nextGameId, discordId = "1", options = {}) =>
 const ENDED = { hasEnded: true, result: "1-0" };
 
 test("a new game in the thread is offered, and opens", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   const id = await seedGame();
   const next = await seedGame();
   await openGame(page, id);
@@ -711,8 +712,10 @@ test("a game another took over from has the next one to open, not an input", asy
   await expect(movedOn(page)).toHaveCount(0);
 });
 
-test("a guest can open the next game from the chat", async ({ page }) => {
-  await signInAsGuest(page);
+test("someone signed out can open the next game from the chat", async ({
+  page,
+}) => {
+  await openApp(page);
   const next = await seedGame();
   const id = await seedGame("1", { nextGameId: next });
   await openGame(page, id);
@@ -725,7 +728,7 @@ test("a guest can open the next game from the chat", async ({ page }) => {
 });
 
 test("the next game's notice is gone on switching games", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   const id = await seedGame();
   const other = await seedGame();
   await openGame(page, id);
@@ -831,7 +834,7 @@ test("a message that arrives behind another tab marks Chat unread", async ({
   const id = await seedGame();
   await seedMessages(id);
   const other = await seedGame();
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await showPanel(page);
   await page.locator('#right-drawer [data-test="openings"]').click();
@@ -875,7 +878,7 @@ test("the list stays at its end, unless the reader scrolled up", async ({
   for (let n = 10; n < 30; n++) {
     await seed(n);
   }
-  await signInAsGuest(page);
+  await openApp(page);
   await openGame(page, id);
   await openChat(page);
 

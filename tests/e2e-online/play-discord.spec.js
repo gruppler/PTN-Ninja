@@ -12,7 +12,7 @@ const {
   seedTakbotGame,
   setTakbotPlies,
   signIn,
-  signInAsGuest,
+  openApp,
   takbotGameID,
 } = require("./helpers");
 
@@ -476,7 +476,7 @@ for (const [who, enter] of [
       await connectDiscord(page, unique());
     },
   ],
-  ["a guest", signInAsGuest],
+  ["someone signed out", openApp],
 ]) {
   test(`${who} asks nothing of takBot`, async ({ page }) => {
     const asked = [];
@@ -820,7 +820,7 @@ for (const [who, enter] of [
     },
   ],
   ["an account without Discord", signInAccount],
-  ["a guest", signInAsGuest],
+  ["someone signed out", openApp],
 ]) {
   test(`${who} has no rematch`, async ({ page }) => {
     await enter(page);
@@ -1074,7 +1074,7 @@ const chooseOpponent = async (page, { them, name }) => {
 };
 
 test("New Game offers Local and Discord, and no Online", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   await go(page, "/add/new");
   const toggle = newGameDialog(page).locator(".q-btn-toggle").first();
   await expect(toggle.locator(".q-btn")).toHaveText(["Local", "Discord"]);
@@ -1082,7 +1082,7 @@ test("New Game offers Local and Discord, and no Online", async ({ page }) => {
 });
 
 for (const [who, signInAs] of [
-  ["a guest", signInAsGuest],
+  ["someone signed out", openApp],
   ["an account without Discord", signInAccount],
 ]) {
   test(`${who} is asked to sign in with Discord`, async ({ page }) => {

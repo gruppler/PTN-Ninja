@@ -1,10 +1,10 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
 const {
-  signInAsGuest,
   openApp,
   seedTakbotGame,
   takbotGameID,
+  AUTH,
   FIRESTORE,
   PROJECT,
 } = require("./helpers");
@@ -29,8 +29,145 @@ test("online/INIT does not register another auth listener once initialized", asy
   expect(count).toBe(0);
 });
 
+/** Whoever the store says is signed in, from its first word on it */
+async function watchUsers(page) {
+  await page.addInitScript(() => {
+    window.seenUsers = [];
+    let app;
+    Object.defineProperty(window, "app", {
+      configurable: true,
+      get: () => app,
+      set: (value) => {
+        if (!app) {
+          value.$store.subscribe(({ type, payload }) => {
+            if (type === "online/SET_USER") {
+              window.seenUsers.push(payload && payload.uid);
+            }
+          });
+        }
+        app = value;
+      },
+    });
+  });
+}
+
+const whoIsThere = (page) =>
+  page.evaluate(() => {
+    const { currentUser } = window.auth;
+    const { initialized, user } = window.app.$store.state.online;
+    return {
+      initialized,
+      user,
+      currentUser: currentUser && currentUser.uid,
+      seen: window.seenUsers,
+    };
+  });
+
+/** The uids of the accounts Auth has stored in this browser */
+function storedUsers() {
+  const result = (request) =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  return (async () => {
+    const database = await result(indexedDB.open("firebaseLocalStorageDb"));
+    try {
+      const records = await result(
+        database
+          .transaction("firebaseLocalStorage", "readonly")
+          .objectStore("firebaseLocalStorage")
+          .getAll()
+      );
+      return records.map(({ value }) => value?.uid).filter(Boolean);
+    } finally {
+      database.close();
+    }
+  })();
+}
+
+const NOBODY = { initialized: true, user: null, currentUser: null };
+
+test("nobody is signed in until they choose to be", async ({ page }) => {
+  await watchUsers(page);
+  await openApp(page);
+  expect(await whoIsThere(page)).toEqual({ ...NOBODY, seen: [null] });
+  await page.waitForTimeout(1000);
+  expect(await whoIsThere(page)).toEqual({ ...NOBODY, seen: [null] });
+});
+
+test("a guest session from before is signed out at start-up", async ({
+  page,
+}) => {
+  await openApp(page);
+  const options = await page.evaluate(() => window.auth.app.options);
+
+  // Sign in as a guest on a page of the app's that doesn't load it
+  await page.goto("/robots.txt");
+  for (const file of ["firebase-app.js", "firebase-auth.js"]) {
+    await page.addScriptTag({ path: require.resolve(`firebase/${file}`) });
+  }
+  const guest = await page.evaluate(
+    async ({ options, url }) => {
+      const auth = window.firebase.initializeApp(options).auth();
+      auth.useEmulator(url);
+      const { user } = await auth.signInAnonymously();
+      return user.uid;
+    },
+    { options, url: AUTH }
+  );
+  // Stored, for the app to find
+  await expect.poll(() => page.evaluate(storedUsers)).toEqual([guest]);
+
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await watchUsers(page);
+  await openApp(page);
+  expect(await whoIsThere(page)).toEqual({ ...NOBODY, seen: [null] });
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+  expect(errors).toEqual([]);
+
+  // For good
+  expect(await page.evaluate(storedUsers)).toEqual([]);
+  await page.reload();
+  await page.waitForFunction(
+    () => window.app?.$store?.state.online?.initialized
+  );
+  expect(await whoIsThere(page)).toEqual({ ...NOBODY, seen: [null] });
+});
+
+test("signed out, what only an account can do says so", async ({ page }) => {
+  await openApp(page);
+  const reasons = await page.evaluate(async () => {
+    const reasons = {};
+    for (const [action, payload] of [
+      ["REFRESH_USER"],
+      ["UPDATE_ACCOUNT", { email: "a@example.com" }],
+      ["VERIFY"],
+      ["ADD_PASSWORD", { email: "a@example.com", password: "password123" }],
+      ["REQUEST", { type: "chat", gameId: "1", payload: { text: "Hi" } }],
+    ]) {
+      reasons[action] = await window.app.$store
+        .dispatch(`online/${action}`, payload)
+        .then(
+          () => null,
+          (error) => error.message
+        );
+    }
+    return reasons;
+  });
+  const reason = "Not signed in";
+  expect(reasons).toEqual({
+    REFRESH_USER: reason,
+    UPDATE_ACCOUNT: reason,
+    VERIFY: reason,
+    ADD_PASSWORD: reason,
+    REQUEST: reason,
+  });
+});
+
 test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   const id = takbotGameID();
   await seedTakbotGame(id);
   const path = `gamesPublic/${id}`;
@@ -82,7 +219,7 @@ test("UNLISTEN(listenerPath) stops a LISTEN_DOC", async ({ page }) => {
 });
 
 test("an online game is followed only as a mirrored one", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   const id = takbotGameID();
   await seedTakbotGame(id);
 

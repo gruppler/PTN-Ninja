@@ -11,8 +11,7 @@ import {
 // say that nobody is
 export const isKnown = (state) => state.initialized;
 
-export const isSignedIn = (state) =>
-  Boolean(state.user && !state.user.isAnonymous);
+export const isSignedIn = (state) => Boolean(state.user);
 
 export const currentState = (state) =>
   (state.currentGame &&
@@ -339,7 +338,8 @@ const MAX_BACKGROUND_GAMES = 10;
 
 // The open online games to follow in the background: those opened last that,
 // when they were last on screen, hadn't ended. None until it's known who's
-// signed in, whose seats they show
+// signed in, if anyone: they're followed as that user (`uid`), and anew as
+// another
 export const backgroundGames = (state, getters, rootState) =>
   getters.isKnown
     ? rootState.game.list
@@ -354,5 +354,5 @@ export const backgroundGames = (state, getters, rootState) =>
             config.id !== (rootState.game.config && rootState.game.config.id)
         )
         .slice(0, MAX_BACKGROUND_GAMES)
-        .map(({ id }) => ({ id }))
+        .map(({ id }) => ({ id, uid: state.user?.uid || null }))
     : [];

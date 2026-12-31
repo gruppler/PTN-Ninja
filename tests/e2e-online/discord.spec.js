@@ -9,6 +9,7 @@ const {
   AUTH,
   PROJECT,
   createAccount,
+  createDiscordAccount,
   customToken,
   deleteTakbotGame,
   openApp,
@@ -16,7 +17,6 @@ const {
   setDiscord,
   setTakbotPlies,
   signIn,
-  signInAsGuest,
   signInWithToken,
   takbotGameID,
   takbotPlayers,
@@ -42,10 +42,13 @@ const getUser = (page) =>
 const refreshUser = (page) =>
   page.evaluate(() => window.app.$store.dispatch("online/REFRESH_USER"));
 
+/** Wait until the app knows who's signed in, if anyone */
 const waitForUser = (page) =>
-  page.waitForFunction(() => window.app?.$store?.state.online?.user, null, {
-    timeout: 30000,
-  });
+  page.waitForFunction(
+    () => window.app?.$store?.state.online?.initialized,
+    null,
+    { timeout: 30000 }
+  );
 
 async function signInRegistered(page) {
   const account = await createAccount(`Disc${unique()}`);
@@ -53,30 +56,19 @@ async function signInRegistered(page) {
   return account;
 }
 
-/** A guest who linked Discord, signed in with a custom token from then on */
+/** Sign in to a new account made with Discord, and return its uid */
 async function signInWithDiscord(page, discord) {
-  const uid = await signInAsGuest(page);
-  await setDiscord(uid, discord);
+  await openApp(page);
+  const uid = await createDiscordAccount(discord);
   await signInWithToken(page, customToken(uid));
   return uid;
 }
-
-test("a guest is anonymous and has no Discord account", async ({ page }) => {
-  await signInAsGuest(page);
-  expect(await getUser(page)).toMatchObject({
-    isAnonymous: true,
-    discordId: null,
-    discordName: null,
-    hasPassword: false,
-  });
-});
 
 test("a registered account has a password", async ({ page }) => {
   const { uid, email } = await signInRegistered(page);
   expect(await getUser(page)).toMatchObject({
     uid,
     email,
-    isAnonymous: false,
     discordId: null,
     discordName: null,
     hasPassword: true,
@@ -92,21 +84,19 @@ test("refreshing the user reads a newly linked Discord account", async ({
   await refreshUser(page);
   expect(await getUser(page)).toMatchObject({
     uid,
-    isAnonymous: false,
     discordId: discord.id,
     discordName: discord.name,
     hasPassword: true,
   });
 });
 
-test("a guest who signs in with Discord is no longer anonymous, after a reload too", async ({
+test("an account made with Discord is known by it, after a reload too", async ({
   page,
 }) => {
   const discord = discordAccount();
   const uid = await signInWithDiscord(page, discord);
   const expected = {
     uid,
-    isAnonymous: false,
     discordId: discord.id,
     discordName: discord.name,
     hasPassword: false,
@@ -171,7 +161,6 @@ test("the user is known from a stored token that can't be renewed", async ({
   await waitForUser(page);
   expect(await getUser(page)).toMatchObject({
     uid,
-    isAnonymous: false,
     discordId: discord.id,
     discordName: discord.name,
   });
@@ -215,7 +204,7 @@ test("a Discord account is seated in its takBot games", async ({ page }) => {
   expect(await seats(page, ["1", "2"])).toEqual({ discordSeat: 0, mySeat: 0 });
 });
 
-test("a guest has no Discord seat", async ({ page }) => {
+test("signed out, there is no Discord seat", async ({ page }) => {
   await openApp(page);
   expect(await seats(page, ["1", "42"])).toEqual({ discordSeat: 0, mySeat: 0 });
   // Nor in a game whose players have no Discord ids
@@ -329,7 +318,7 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
 const tabs = (page) => page.locator(".game-list-tabs .q-btn");
 
 for (const [who, enter] of [
-  ["signed out", signInAsGuest],
+  ["signed out", openApp],
   ["an account without Discord", signInRegistered],
 ]) {
   test(`${who}, the Discord list opens on Ongoing and has no Mine`, async ({
@@ -377,7 +366,7 @@ async function openGameOf(page, config) {
     config: { discordIds: ["1", "2"], ...config },
     discord: { guildId: "1", channelId: "2", exists: true },
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${id}`);
   await page.waitForFunction(
     (id) => {
@@ -618,19 +607,57 @@ async function clearDiscord(uid) {
   expect(response.ok).toBe(true);
 }
 
-test("a guest signs in with Discord and returns to where they were going", async ({
+/**
+ * Stand in for discordAuth as it answers someone signed out: with the account
+ * that has this Discord account, made if there's none yet and named. Returns
+ * the calls' data, who each was made as, and the uids of the accounts made.
+ */
+async function interceptSignIn(page, linked, name) {
+  const callers = [];
+  const uids = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/discordAuth") && request.method() === "POST") {
+      callers.push(request.headers().authorization || null);
+    }
+  });
+  const calls = await interceptCallable(page, "discordAuth", async () => {
+    if (!uids.length) {
+      const uid = await createDiscordAccount(linked);
+      await nameAccount(uid, name);
+      uids.push(uid);
+    }
+    return {
+      result: { result: "signedIn", token: customToken(uids[0]), name },
+    };
+  });
+  return { calls, callers, uids };
+}
+
+/** Give an account its display name, as the server does */
+async function nameAccount(uid, displayName) {
+  const response = await fetch(
+    `${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer owner",
+      },
+      body: JSON.stringify({ localId: uid, displayName }),
+    }
+  );
+  expect(response.ok).toBe(true);
+}
+
+test("signed out, Sign in with Discord makes an account and returns to where they were going", async ({
   page,
 }) => {
   const name = `Disc${unique()}`;
-  const account = await createAccount(name);
   const linked = discordAccount();
-  await setDiscord(account.uid, linked);
-
   const discord = await interceptDiscord(page);
-  const calls = await interceptCallable(page, "discordAuth", () => ({
-    result: { result: "signedIn", token: customToken(account.uid), name },
-  }));
+  const { calls, callers, uids } = await interceptSignIn(page, linked, name);
   await openApp(page);
+  expect(await getUser(page)).toBe(null);
   await page.goto("/login");
   await waitForUser(page);
   const origin = new URL(page.url()).origin;
@@ -639,11 +666,13 @@ test("a guest signs in with Discord and returns to where they were going", async
 
   await expect(notice(page, "Signed in with Discord")).toBeVisible();
   expect(await getUser(page)).toMatchObject({
-    uid: account.uid,
-    isAnonymous: false,
+    uid: uids[0],
+    displayName: name,
     discordId: linked.id,
   });
   await expect(page.locator(".q-dialog")).toContainText("Account");
+  // Asked as nobody
+  expect(callers).toEqual([null]);
 
   const [asked] = discord.asked;
   expect(Object.fromEntries(asked.searchParams)).toMatchObject({
@@ -657,6 +686,54 @@ test("a guest signs in with Discord and returns to where they were going", async
     { code: discord.code, redirectUri: `${origin}/auth/discord` },
   ]);
   expect(await storedRequest(page)).toBe(null);
+});
+
+test("signed out, a returning Discord user lands in their account, not a new one", async ({
+  page,
+}) => {
+  const linked = discordAccount();
+  await interceptDiscord(page);
+  const { callers, uids } = await interceptSignIn(
+    page,
+    linked,
+    `Disc${unique()}`
+  );
+  await openApp(page);
+  await startDiscord(page);
+  await waitForReturn(page, "/account");
+  const { uid } = await getUser(page);
+
+  await page.evaluate(() => window.app.$store.dispatch("online/LOG_OUT"));
+  expect(await getUser(page)).toBe(null);
+  await startDiscord(page);
+  await waitForReturn(page, "/account");
+  await expect.poll(async () => (await getUser(page))?.uid).toBe(uid);
+  expect(uids).toEqual([uid]);
+  expect(callers).toEqual([null, null]);
+});
+
+test("logging out leaves nobody signed in", async ({ page }) => {
+  await signInRegistered(page);
+  const nobody = () =>
+    page.evaluate(() => ({
+      user: window.app.$store.state.online.user,
+      currentUser: window.auth.currentUser,
+      isSignedIn: window.app.$store.getters["online/isSignedIn"],
+      isKnown: window.app.$store.getters["online/isKnown"],
+    }));
+  const expected = {
+    user: null,
+    currentUser: null,
+    isSignedIn: false,
+    isKnown: true,
+  };
+  await page.evaluate(() => window.app.$store.dispatch("online/LOG_OUT"));
+  expect(await nobody()).toEqual(expected);
+  await page.waitForTimeout(1000);
+  expect(await nobody()).toEqual(expected);
+  await page.reload();
+  await waitForUser(page);
+  expect(await nobody()).toEqual(expected);
 });
 
 test("connecting Discord keeps the registered account signed in", async ({
@@ -717,13 +794,13 @@ test("a connection that can't be read back is still reported", async ({
 
 test("a return address with a forged state calls nothing", async ({ page }) => {
   const calls = await interceptCallable(page, "discordAuth");
-  const uid = await signInAsGuest(page);
+  await openApp(page);
 
   // With no sign-in started
   await page.goto("/auth/discord?code=x&state=forged");
   await waitForReturn(page, "/");
   await expect(notice(page, EXPIRED)).toBeVisible();
-  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
+  expect(await getUser(page)).toBe(null);
 
   // With one started, which the attempt uses up
   await page.evaluate(() =>
@@ -736,7 +813,7 @@ test("a return address with a forged state calls nothing", async ({ page }) => {
   await waitForReturn(page, "/login");
   await expect(notice(page, EXPIRED)).toBeVisible();
   expect(await storedRequest(page)).toBe(null);
-  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
+  expect(await getUser(page)).toBe(null);
   expect(calls).toEqual([]);
 });
 
@@ -759,7 +836,7 @@ test("a return address works only once", async ({ page }) => {
 test("cancelling at Discord calls nothing", async ({ page }) => {
   await interceptDiscord(page, { error: "access_denied" });
   const calls = await interceptCallable(page, "discordAuth");
-  const uid = await signInAsGuest(page);
+  await openApp(page);
   await startDiscord(page, { returnTo: "/login" });
   await waitForReturn(page, "/login");
 
@@ -767,7 +844,7 @@ test("cancelling at Discord calls nothing", async ({ page }) => {
   await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
   expect(calls).toEqual([]);
   expect(await storedRequest(page)).toBe(null);
-  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
+  expect(await getUser(page)).toBe(null);
 });
 
 test("a refused sign-in says why, and can be started again", async ({
@@ -823,7 +900,7 @@ test("an error from Discord other than a cancellation isn't called one", async (
 }) => {
   await interceptDiscord(page, { error: "server_error" });
   const calls = await interceptCallable(page, "discordAuth");
-  await signInAsGuest(page);
+  await openApp(page);
   await startDiscord(page, { returnTo: "/login" });
   await waitForReturn(page, "/login");
 
@@ -854,9 +931,7 @@ test("a slow sign-in isn't cut off by a reload", async ({ page }) => {
 test("a new Discord account goes to choose a name, even if the refresh fails", async ({
   page,
 }) => {
-  const uid = await signInAsGuest(page);
-  const linked = discordAccount();
-  await setDiscord(uid, linked);
+  const uid = await createDiscordAccount(discordAccount());
   // Where the app sends the router, which may move on from there
   await page.addInitScript(() => {
     // Pushed on top of the board, so that closing it doesn't lead to Discord
@@ -891,8 +966,7 @@ test("a new Discord account goes to choose a name, even if the refresh fails", a
   );
   expect(sentTo.pathname).toBe("/choose-name");
   expect(sentTo.searchParams.get("returnTo")).toBe("/settings");
-  // Signed in as the same uid, which raises no auth event
-  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: false });
+  expect(await getUser(page)).toMatchObject({ uid });
   await expect(dialog(page)).toContainText("Choose a name");
 });
 
@@ -1052,9 +1126,8 @@ test("a Discord-only account adds a password before it can disconnect", async ({
 test("a new Discord account chooses a free name", async ({ page }) => {
   const taken = `Taken${unique()}`;
   await createAccount(taken);
-  const linked = discordAccount();
-  const uid = await signInAsGuest(page);
-  await setDiscord(uid, linked);
+  const uid = await createDiscordAccount(discordAccount());
+  await openApp(page);
   await interceptDiscord(page);
   await interceptCallable(page, "discordAuth", () => ({
     result: { result: "signedIn", token: customToken(uid), name: null },
@@ -1149,7 +1222,7 @@ test("logging out of Choose a name leads to Log In", async ({ page }) => {
   await openNameless(page);
   await button(page, "Log Out").click();
   await page.waitForURL((url) => url.pathname === "/login");
-  expect(await getUser(page)).toMatchObject({ isAnonymous: true });
+  expect(await getUser(page)).toBe(null);
 });
 
 test("signed out, opening Account or Choose a name leads to Log In", async ({
@@ -1165,10 +1238,10 @@ test("signed out, opening Account or Choose a name leads to Log In", async ({
   await page.waitForURL((url) => url.pathname === "/login");
 });
 
-test("a guest whose Discord sign-in is refused lands on Log In", async ({
+test("signed out, a refused Discord sign-in leads to Log In", async ({
   page,
 }) => {
-  const uid = await signInAsGuest(page);
+  await openApp(page);
   await interceptDiscord(page);
   await interceptCallable(page, "discordAuth", () => ({
     error: { status: "UNAVAILABLE", message: "Discord unavailable" },
@@ -1180,5 +1253,5 @@ test("a guest whose Discord sign-in is refused lands on Log In", async ({
     notice(page, "Couldn't reach Discord. Try again later.")
   ).toBeVisible();
   await expect(button(page, "Sign in with Discord")).toBeVisible();
-  expect(await getUser(page)).toMatchObject({ uid, isAnonymous: true });
+  expect(await getUser(page)).toBe(null);
 });

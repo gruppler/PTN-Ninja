@@ -59,16 +59,15 @@ async function createAccount(name) {
   return { email, password, uid: localId };
 }
 
-/** Open the app and wait for the store and the online user */
-async function openApp(page) {
-  await page.goto("/");
+/** Open the app and wait until it knows who's signed in, if anyone */
+async function openApp(page, path = "/") {
+  await page.goto(path);
   await page.waitForFunction(
     () =>
       window.app &&
       window.app.$store &&
       window.app.$store.state.online &&
-      window.app.$store.state.online.initialized &&
-      window.app.$store.state.online.user,
+      window.app.$store.state.online.initialized,
     null,
     { timeout: 30000 }
   );
@@ -90,12 +89,6 @@ async function signIn(page, account) {
     account.uid,
     { timeout: 15000 }
   );
-}
-
-/** Open the app as an anonymous guest and return their uid */
-async function signInAsGuest(page) {
-  await openApp(page);
-  return page.evaluate(() => window.app.$store.state.online.user.uid);
 }
 
 /** A JSON value in the Firestore REST API's form */
@@ -248,6 +241,20 @@ function hasStoredDiscordId(id) {
       database.close();
     }
   })();
+}
+
+/**
+ * An account made by signing in with Discord, as the server makes them: it has
+ * no email, password or name. Returns its uid.
+ */
+async function createDiscordAccount(discord) {
+  const uid = `discord${Date.now()}${counter++}`;
+  await post(
+    `${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
+    { token: customToken(uid), returnSecureToken: true }
+  );
+  await setDiscord(uid, discord);
+  return uid;
 }
 
 /** Click a square of the board, whichever way it's drawn */
@@ -532,6 +539,7 @@ module.exports = {
   clickSquare,
   connectDiscord,
   createAccount,
+  createDiscordAccount,
   customToken,
   deleteChat,
   deleteTakbotGame,
@@ -545,7 +553,6 @@ module.exports = {
   openApp,
   pendingRequests,
   signIn,
-  signInAsGuest,
   signInWithToken,
   AUTH,
   FIRESTORE,

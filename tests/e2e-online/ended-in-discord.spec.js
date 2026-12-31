@@ -7,7 +7,7 @@ const {
   deleteTakbotGame,
   seedTakbotGame,
   setTakbotPlies,
-  signInAsGuest,
+  openApp,
   takbotGameID,
 } = require("./helpers");
 
@@ -121,7 +121,7 @@ const waitForApp = (page) =>
   page.waitForFunction(
     () => {
       const store = window.app && window.app.$store;
-      return store && store.state.online?.user && store.state.game.name;
+      return store && store.state.online?.initialized && store.state.game.name;
     },
     null,
     { timeout: 30000 }
@@ -162,7 +162,7 @@ for (const scratchboard of [true, false]) {
       plies: ["a1", { ply: "e5", comments: ["good luck"] }, "c3"],
       config: { scratchboard },
     });
-    await signInAsGuest(page);
+    await openApp(page);
     await openTakbotGame(page, id);
     await expectPlies(page, PLIES);
     const { name, isLocked } = await current(page);
@@ -211,7 +211,7 @@ test("a background game ended in Discord becomes local when it's opened", async 
   const other = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
   await seedTakbotGame(other, { plies: ["b1", "b5"] });
-  await signInAsGuest(page);
+  await openApp(page);
   await openTakbotGame(page, id);
   await expectPlies(page, PLIES);
   const { name } = await current(page);
@@ -247,7 +247,7 @@ test("a game ended while Firestore can't be reached stays as it is until it can"
   const notices = await countNotices(page);
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openTakbotGame(page, id);
   await expectPlies(page, PLIES);
   const { name } = await current(page);
@@ -280,7 +280,7 @@ test("a finished game stays as it is", async ({ page }) => {
   const notices = await countNotices(page);
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openTakbotGame(page, id);
   await setTakbotPlies(id, PLIES, { hasEnded: true, result: "R-0" });
   await expect

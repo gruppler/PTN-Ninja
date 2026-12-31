@@ -4,14 +4,16 @@
 // everyone else only watches.
 const { test, expect } = require("@playwright/test");
 const {
+  AUTH,
   FIRESTORE,
   clickSquare,
   connectDiscord,
   createAccount,
+  seedChat,
   seedTakbotGame,
   setTakbotPlies,
   signIn,
-  signInAsGuest,
+  openApp,
   takbotGameID,
   takbotPlayers,
 } = require("./helpers");
@@ -20,6 +22,7 @@ test.describe.configure({ timeout: 60000 });
 
 const TIMEOUT = 15000;
 const PLIES = ["a1", "e5", "c3"];
+const THREAD = { guildId: "1", channelId: "2", exists: true };
 const OFF_ON_BOARD = { showRoads: false, flatCounts: false };
 
 let counter = 0;
@@ -156,7 +159,7 @@ test("the retired routes are gone", async ({ page }) => {
 
 for (const [who, enter] of [
   ["a registered user", signInRegistered],
-  ["a guest", signInAsGuest],
+  ["someone signed out", openApp],
   ["a Discord account that isn't playing", signInElsewhere],
 ]) {
   test(`${who} opens a takBot game from the Ongoing list and follows it`, async ({
@@ -245,7 +248,7 @@ test("an empty seat isn't taken for a user who isn't signed in yet", async ({
     plies: PLIES,
     config: { discordIds: [me, "2"] },
   });
-  await signInAsGuest(page);
+  await signInRegistered(page);
   await connectDiscord(page, me);
   await openLink(page, id);
   await expectSeat(page, 1);
@@ -256,6 +259,121 @@ test("an empty seat isn't taken for a user who isn't signed in yet", async ({
       return [getters["online/isPlayer"], getters["online/mySeat"]];
     })
   ).toEqual([false, 0]);
+});
+
+/* Signed out */
+
+const chatTexts = (page) =>
+  page.evaluate(() =>
+    window.app.$store.getters["online/chatMessages"].map(({ text }) => text)
+  );
+
+test("signed out, a Discord game opened by its link is followed, with its chat", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    config: { discordIds: ["1", "2"] },
+    discord: THREAD,
+  });
+  await openLink(page, id);
+  await expectPanelPlies(page, PLIES);
+  await setTakbotPlies(id, [...PLIES, "d4"]);
+  await expectPanelPlies(page, [...PLIES, "d4"]);
+  await seedChat(id, { id: `${id}-1`, text: "Hello" });
+  await expect
+    .poll(() => chatTexts(page), { timeout: TIMEOUT })
+    .toEqual(["Hello"]);
+  expect(await page.evaluate(() => Boolean(window.auth.currentUser))).toBe(
+    false
+  );
+
+  // As the current game when the app starts, too
+  await page.waitForTimeout(500);
+  await page.goto("/");
+  await waitForGame(page, id);
+  await setTakbotPlies(id, [...PLIES, "d4", "b2"]);
+  await expectPanelPlies(page, [...PLIES, "d4", "b2"]);
+  await seedChat(id, { id: `${id}-2`, text: "Again" });
+  await expect
+    .poll(() => chatTexts(page), { timeout: TIMEOUT })
+    .toEqual(["Hello", "Again"]);
+  expect(await page.evaluate(() => Boolean(window.auth.currentUser))).toBe(
+    false
+  );
+});
+
+test("before the app knows who is signed in, nothing says signed out", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    plies: PLIES,
+    config: { discordIds: ["1", "2"], scratchboard: false },
+    discord: THREAD,
+  });
+  await signInRegistered(page);
+  await openLink(page, id);
+  await page.evaluate(async () => {
+    const { $store } = window.app;
+    await $store.dispatch("ui/SET_UI", ["showText", true]);
+    await $store.dispatch("ui/SET_UI", ["textTab", "chat"]);
+  });
+  const signInButton = page.getByRole("button", {
+    name: "Sign in with Discord",
+  });
+  await expect(signInButton).toHaveCount(1);
+  await page.waitForTimeout(500);
+
+  // The stored account is looked up before the app is told of it
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  await page.route(`${AUTH}/**/getAccountInfo**`, async (route) => {
+    await released;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.waitForFunction(
+    (id) =>
+      window.app?.$store?.state.online &&
+      window.app.$store.state.game.config?.id === id,
+    id,
+    { timeout: 30000 }
+  );
+  const signedOut = page.getByText(
+    /sign in|log in|not signed in|connect discord/i
+  );
+  const expectUnknown = async () => {
+    await page.waitForTimeout(1000);
+    expect(
+      await page.evaluate(() => window.app.$store.getters["online/isKnown"])
+    ).toBe(false);
+    await expect(signedOut).toHaveCount(0);
+  };
+  await expect(page.locator('[data-test="discord-chat"]')).toBeVisible();
+  await expectUnknown();
+  for (const route of [
+    "/online/ongoing",
+    "/add/new/discord",
+    "/account",
+    "/settings/account",
+  ]) {
+    await page.evaluate((route) => {
+      window.app.$router.replace(route).catch(() => {});
+    }, route);
+    await expect(page.locator(".q-dialog")).toBeVisible();
+    await expectUnknown();
+    // Nor is it sent to Log In
+    expect(new URL(page.url()).pathname).toBe(route);
+  }
+  await page.evaluate(() => {
+    window.app.$router.replace("/").catch(() => {});
+  });
+
+  release();
+  await waitForGame(page, id);
+  await expect(signInButton).toHaveCount(1, { timeout: TIMEOUT });
 });
 
 /* A Discord player's seat in their own game */
@@ -450,7 +568,7 @@ test("a player of a locked game picks pieces from the reserve", async ({
 
 for (const [who, open] of [
   [
-    "a guest watching",
+    "someone signed out",
     async (page) => {
       const id = takbotGameID();
       await seedTakbotGame(id, {
@@ -458,7 +576,7 @@ for (const [who, open] of [
         tps: BLACK_TO_MOVE,
         config: { discordIds: ["1", "2"], scratchboard: false },
       });
-      await signInAsGuest(page);
+      await openApp(page);
       await openLink(page, id);
       await expectLocalPlies(page, PLIES);
     },
@@ -582,7 +700,7 @@ test("connecting Discord in an open game seats the player without a reload", asy
 test("a move's marks from Discord are kept", async ({ page }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: ["a1", "e5?", "c3"] });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   const ptn = () => page.evaluate(() => window.app.$game.toString());
@@ -607,7 +725,7 @@ test("move comments are that move's notes", async ({ page }) => {
   await seedTakbotGame(id, {
     plies: ["a1", { ply: "e5", comments: ["good luck"] }, "c3"],
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await showNotes(page);
   await expectPanelPlies(page, PLIES);
@@ -680,7 +798,7 @@ test("undoing a move played ahead keeps the comments that came since", async ({
 }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
 
@@ -705,7 +823,7 @@ test("Undo after an undo in Discord keeps the comments of the moves left", async
   const id = takbotGameID();
   const plies = ["a1", { ply: "e5", comments: ["good luck"] }, "c3"];
   await seedTakbotGame(id, { plies: [...plies, "d4"] });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, [...PLIES, "d4"]);
 
@@ -724,7 +842,7 @@ test("comments join the notes the viewer made on a move played ahead", async ({
 }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
 
@@ -759,7 +877,7 @@ test("comments show as they were typed in Discord", async ({ page }) => {
   await seedTakbotGame(id, {
     plies: plies.map((ply) => ({ ply, comments: typed[ply] })),
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await showNotes(page);
 
@@ -796,7 +914,7 @@ test("comments changed in Discord replace those a move brought back", async ({
   const id = takbotGameID();
   const withD4 = (...comments) => [...PLIES, { ply: "d4", comments }];
   await seedTakbotGame(id, { plies: withD4("nice") });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, [...PLIES, "d4"]);
   await page.evaluate(() =>
@@ -831,7 +949,7 @@ test("a takBot game opens whatever its players are called", async ({
     plies: PLIES,
     players: ['Joe "X" K', "Bob {UTC+1}"],
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   expect(await names(page)).toEqual(["Joe ''X'' K", "Bob (UTC+1)"]);
@@ -845,7 +963,7 @@ test("a takBot game opens whatever its players are called", async ({
 test("a takBot player with a blank name is unnamed", async ({ page }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES, players: ["  ", `Black${id}`] });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   expect(await names(page)).toEqual(["", `Black${id}`]);
@@ -872,7 +990,7 @@ test("tags PTN can't hold are left out, and the game still opens", async ({
     ...ending,
     tags: { komi: "lots", opening: "odd", flats: 1000, site: 'a"b', event: 5 },
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   await setTakbotPlies(id, [...PLIES, "d4"], ending);
@@ -903,7 +1021,7 @@ for (const [which, config, flatCounts] of [
   test(`an ongoing takBot game ${which}`, async ({ page }) => {
     const id = takbotGameID();
     await seedTakbotGame(id, { plies: PLIES, config });
-    await signInAsGuest(page);
+    await openApp(page);
     await openLink(page, id);
     await expectPanelPlies(page, PLIES);
     // The viewer's own choice is to show them all
@@ -933,7 +1051,7 @@ for (const [which, config, shown] of [
     const id = takbotGameID();
     const plies = ["a1", "e5", "e4", "a2"];
     await seedTakbotGame(id, { plies, config });
-    await signInAsGuest(page);
+    await openApp(page);
     await openLink(page, id);
     await expectPanelPlies(page, plies);
     // The viewer's own choice is to show them all
@@ -1011,7 +1129,7 @@ for (const [route, duplicate] of [
     const plies = ["a1", { ply: "e5", comments: ["good luck"] }, "c3"];
     const ending = { hasEnded: true, result: "R-0" };
     await seedTakbotGame(id, { plies, ...ending });
-    await signInAsGuest(page);
+    await openApp(page);
     await openLink(page, id);
     await expectPanelPlies(page, PLIES);
     const before = await listedGames(page);
@@ -1140,7 +1258,7 @@ test("a reopened takBot game offers no seat before its document arrives", async 
 test("an undo in Discord removes the moves", async ({ page }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: [...PLIES, "d4"] });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, [...PLIES, "d4"]);
   await setTakbotPlies(id, PLIES.slice(0, 2));
@@ -1152,7 +1270,7 @@ test("a line that branches off a move undone in Discord stays, and is stored", a
 }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   const errors = page.locator(".q-notification.bg-negative");
@@ -1194,7 +1312,7 @@ test("a takBot game that ends shows its result and moves to Recent", async ({
 }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, PLIES);
   await openList(page, "ongoing");
@@ -1235,7 +1353,7 @@ const DISCORD = { guildId: "1", channelId: "2", parentId: "3", exists: true };
 async function openShareMenu(page, discord) {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES, discord });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await page.waitForFunction(
     () => window.app.$store.state.online.currentGame.game,
@@ -1280,7 +1398,7 @@ for (const [which, discord] of [
 }
 
 test("a missing takBot game is unavailable", async ({ page }) => {
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${takbotGameID()}`);
   await expect(page.getByText("That game is unavailable.")).toBeVisible({
     timeout: TIMEOUT,
@@ -1307,11 +1425,11 @@ const expectLine = (page, plies, branches, synced) =>
     .poll(() => branchTexts(page), { timeout: TIMEOUT })
     .toEqual({ plies, branches, synced });
 
-/** Seed a game and open it as a guest watching it */
+/** Seed a game and open it signed out, watching it */
 async function watch(page, game = {}) {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES, ...game });
-  await signInAsGuest(page);
+  await openApp(page);
   await openLink(page, id);
   await expectPanelPlies(page, game.plies || PLIES);
   return id;

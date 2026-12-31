@@ -13,7 +13,7 @@ const {
   seedTakbotGame,
   setTakbotPlies,
   signIn,
-  signInAsGuest,
+  openApp,
   takbotGameID,
   AUTH,
   PROJECT,
@@ -60,7 +60,7 @@ const waitForGame = (page, id, { document = true } = {}) =>
     { timeout: 30000 }
   );
 
-/** Seed a takBot game and open it by its link as a guest */
+/** Seed a takBot game and open it by its link, signed out */
 async function openTakbotGame(page, config, options = {}) {
   const id = takbotGameID();
   await seedTakbotGame(id, {
@@ -69,7 +69,7 @@ async function openTakbotGame(page, config, options = {}) {
     config,
     ...options,
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
   await expect.poll(() => plies(page), { timeout: TIMEOUT }).toEqual(PLIES);
@@ -354,7 +354,7 @@ test("a locked game shows no analysis until it ends, wherever it's from", async 
 }) => {
   const id = takbotGameID();
   await seedTakbotGame(id, { plies: PLIES, config: LOCKED });
-  await signInAsGuest(page);
+  await openApp(page);
   await evaluateElsewhere(page);
   await expectAnalysis(page);
 
@@ -378,7 +378,7 @@ for (const [which, config] of [
   }) => {
     const id = takbotGameID();
     await seedTakbotGame(id, { plies: PLIES, config });
-    await signInAsGuest(page);
+    await openApp(page);
     await evaluateElsewhere(page);
 
     await dispatch(page, "online/OPEN_GAME", { id });
@@ -488,7 +488,7 @@ test.describe("a locked game", () => {
   test("stops an engine that was running when it opened", async ({ page }) => {
     const id = takbotGameID();
     await seedTakbotGame(id, { plies: PLIES, config: LOCKED });
-    await signInAsGuest(page);
+    await openApp(page);
     await withBots(page);
     await page.evaluate(() => {
       const bot = window.testBots["tinue-solver"] || window.testBots.tiltak;
@@ -753,7 +753,7 @@ const signInAccount = async (page) =>
 // Who's looking. `discordId` is their Discord account's, and `plays` whether
 // that's one of the game's players
 const VIEWERS = {
-  "a guest": { enter: signInAsGuest },
+  "someone signed out": { enter: openApp },
   "an account without Discord": { enter: signInAccount },
   "a Discord account that isn't playing": {
     enter: signInAccount,
@@ -804,8 +804,8 @@ async function openAs(
 
 // [viewer, scratchboard, isLocked, hidesAnalysis, offered to sign in]
 for (const [viewer, scratchboard, isLocked, hidden, offered] of [
-  ["a guest", true, false, false, false],
-  ["a guest", false, true, true, true],
+  ["someone signed out", true, false, false, false],
+  ["someone signed out", false, true, true, true],
   ["an account without Discord", true, false, false, false],
   ["an account without Discord", false, true, true, true],
   ["a Discord account that isn't playing", true, false, false, false],
@@ -968,7 +968,7 @@ for (const [viewer, scratchboard] of [
 for (const [viewer, scratchboard] of [
   ["a Discord account that's playing", true],
   ["a Discord account that's playing", false],
-  ["a guest", false],
+  ["an account without Discord", false],
 ]) {
   const board = scratchboard ? "with" : "without";
   test(`before ${viewer} is known, a game ${board} a scratchboard shows no analysis and offers no sign-in`, async ({
@@ -1001,7 +1001,7 @@ for (const [viewer, scratchboard] of [
     // Then it's as for anyone who's known
     release();
     await waitForGame(page, id);
-    const playing = viewer !== "a guest";
+    const playing = viewer === "a Discord account that's playing";
     expect(await getter(page, "game/hidesAnalysis")).toBe(
       playing || !scratchboard
     );
@@ -1142,7 +1142,7 @@ test("a player's scratch moves can be marked once the game ends", async ({
 /* Downloads follow the same rule as the rest */
 
 for (const [viewer, allowed] of [
-  ["a guest", false],
+  ["someone signed out", false],
   ["a Discord account that's playing", false],
   ["a Discord account that isn't playing", true],
 ]) {

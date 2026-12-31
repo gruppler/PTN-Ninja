@@ -26,6 +26,8 @@ export default function () {
     avatars: {},
     // Whether takBot is being asked for a new game, until it opens or fails
     isStartingDiscordGame: false,
+    // The account signed in. Null is nobody, once `initialized`: until then it
+    // isn't known who
     user: null,
   };
 }

@@ -5,7 +5,7 @@ const { test, expect } = require("@playwright/test");
 const {
   seedTakbotGame,
   setTakbotPlies,
-  signInAsGuest,
+  openApp,
   takbotGameID,
 } = require("./helpers");
 
@@ -115,7 +115,7 @@ test("a spectator trims their branches from an ongoing takBot game", async ({
   const id = takbotGameID();
   const server = ["a1", { ply: "e5", comments: ["good luck"] }, "c3", "d4"];
   await seedTakbotGame(id, { plies: server });
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
   await expectPlies(page, ["a1", "e5", "c3", "d4"]);
@@ -166,7 +166,7 @@ test("trimming doesn't cut an online game's main line", async ({ page }) => {
   const id = takbotGameID();
   // No moves on the server yet, so none are protected
   await seedTakbotGame(id, { plies: [] });
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
   await dispatch(page, "game/INSERT_PLY", "a1");
@@ -188,7 +188,7 @@ test("a locked game's Trim menu is unavailable", async ({ page }) => {
     plies: ["a1", "e5"],
     config: { scratchboard: false },
   });
-  await signInAsGuest(page);
+  await openApp(page);
   await page.goto(`/g/${id}`);
   await waitForGame(page, id);
   await expect(trimButton(page)).toHaveClass(/disabled/);

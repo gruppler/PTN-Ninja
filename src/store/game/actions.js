@@ -183,7 +183,7 @@ export const SET_GAME = function ({ commit, dispatch }, game) {
   }
 
   // Stop listening to the previous online game, and listen to this one once
-  // signed in (online/INIT listens to it otherwise)
+  // it's known who's signed in, if anyone (online/INIT listens to it otherwise)
   const config = this.state.game.config;
   const onlineID = config && config.isOnline ? config.id : null;
   if (
@@ -194,7 +194,7 @@ export const SET_GAME = function ({ commit, dispatch }, game) {
   ) {
     this.dispatch("online/UNLISTEN_GAME", previousConfig.id);
   }
-  if (onlineID && this.state.online && this.state.online.user) {
+  if (onlineID && this.state.online && this.state.online.initialized) {
     this.dispatch("online/LISTEN_GAME", { id: onlineID });
   }
 
