@@ -833,12 +833,11 @@ export default class GameMutations {
   }
 
   trimBranches() {
-    // In a live or online game the main line mirrors the server, so trim to what
-    // the server has of it rather than to whichever branch is being viewed. An
-    // online game's is the server's even before it has any moves
-    const protectedCount = this.getProtectedMainlinePlies().length;
-    if (this.config.isOnline || protectedCount) {
-      this.trimToMainline(protectedCount);
+    // In a live game the main line mirrors the server, so trim to what the
+    // server has of it (nothing, before the first move) rather than to
+    // whichever branch is being viewed
+    if (this.hasProtectedMainline()) {
+      this.trimToMainline(this.getProtectedMainlinePlies().length);
       return;
     }
     if (Object.keys(this.branches).length === 1) {
