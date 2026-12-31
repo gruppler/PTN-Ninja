@@ -691,7 +691,7 @@ test.describe("TRIM_BRANCHES", () => {
     page,
   }) => {
     await load(page, PTN);
-    await setProtectedMainline(page, 6);
+    await setProtectedMainline(page, 10);
     await goToBranchEnd(page, "4w1");
     const before = await snapshot(page);
     expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
@@ -702,5 +702,173 @@ test.describe("TRIM_BRANCHES", () => {
     expect(after.branchLines[""]).toEqual(before.branchLines[""]);
     expect(after.ptn).toContain("Cc3");
     expect(after.ptn).not.toContain("d3");
+  });
+
+  // Six moves played on the server: a1 f6 d4 c4 d2 d6. The main line goes on
+  // with the viewer's own Cc3 b2 d5 b5.
+  const SERVER_LINE = ["a1", "f6", "d4", "c4", "d2", "d6"];
+  const OWN_MOVES = `${LINEAR}4. Cc3 b2
+5. d5 b5
+`;
+
+  /** Trim a game with `count` protected plies and check only they are left */
+  async function trimProtected(page, count = 6) {
+    await setProtectedMainline(page, count);
+    const before = await snapshot(page);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    const after = await snapshot(page);
+    await expectHealthy(page, "trimmed game");
+    expect(after.historyIndex, "one history entry").toBe(
+      before.historyIndex + 1
+    );
+    expect(after.branchKeys).toEqual([""]);
+    expect(after.branchLines[""]).toEqual(SERVER_LINE.slice(0, count));
+    expect(after.targetBranch).toBe("");
+    await expectUndoRedo(page, before, after);
+    return { before, after };
+  }
+
+  test("R30: with a protected main line, the viewer's own moves go with the branches", async ({
+    page,
+  }) => {
+    await load(
+      page,
+      PTN.replace("2. d4 c4", "2. d4! {kept} c4").replace(
+        "4. Cc3 b2",
+        "4. Cc3 {gone} b2"
+      )
+    );
+    await goTo(page, { text: "d4" }, true);
+    const { before, after } = await trimProtected(page);
+    // The board was on a kept ply, so it stays
+    expect(after.position).toEqual(before.position);
+    expect(after.ptn).toContain("2. d4! {kept} c4");
+    expect(after.ptn).not.toContain("gone");
+    expect(after.header).toBe(before.header);
+  });
+
+  test("R31: with no branches, the viewer's own moves are trimmed from the menu", async ({
+    page,
+  }) => {
+    await load(page, OWN_MOVES);
+    await setProtectedMainline(page, 6);
+    // The Trim button, second in the PTN drawer's toolbar
+    await page
+      .locator(".q-drawer .q-toolbar .q-btn-group")
+      .first()
+      .locator("> .q-btn")
+      .nth(1)
+      .click();
+    const item = page.locator(".q-menu .q-item", { hasText: "Trim Branches" });
+    await expect(item).toBeVisible();
+    await expect(item).not.toHaveClass(/disabled/);
+    await item.click();
+    await expect
+      .poll(async () => (await snapshot(page)).branchLines[""])
+      .toEqual(SERVER_LINE);
+  });
+
+  for (const [label, ptn, where, isDone] of [
+    ["the viewer's own move", OWN_MOVES, { text: "d5" }, true],
+    ["the viewer's own first move, undone", OWN_MOVES, { text: "Cc3" }, false],
+    ["a branch off the viewer's own moves", LATER, { text: "a5" }, true],
+    ["a branch", PTN, { text: "a3" }, true],
+  ]) {
+    test(`R32: from ${label}, the board goes to the last protected ply`, async ({
+      page,
+    }) => {
+      await load(page, ptn);
+      await goTo(page, where, isDone);
+      const { after } = await trimProtected(page);
+      expect(after.position.isDone).toBe(true);
+      expect(after.position.path.split(SEP)).toHaveLength(6);
+    });
+  }
+
+  test("R33: on the last protected ply, undone, the board stays", async ({
+    page,
+  }) => {
+    await load(page, OWN_MOVES);
+    await goTo(page, { text: "d6" }, false);
+    const { before, after } = await trimProtected(page);
+    expect(after.position).toEqual(before.position);
+  });
+
+  test("R34: trims within a move, after white's ply", async ({ page }) => {
+    await load(page, OWN_MOVES);
+    await goTo(page, { text: "b5" }, true);
+    const { after } = await trimProtected(page, 5);
+    expect(after.ptn).toMatch(/3\. d2$/);
+  });
+
+  test("R35: the placeholder of a game black starts isn't counted", async ({
+    page,
+  }) => {
+    await load(
+      page,
+      `[TPS "x6/x6/x6/x6/x6/1,x4,2 2 2"]
+
+2. -- c4
+3. d2 d6
+4. Cc3 b2
+`
+    );
+    await setProtectedMainline(page, 3);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    await expectHealthy(page, "trimmed game");
+    const after = await snapshot(page);
+    expect(after.branchLines[""]).toEqual(["c4", "d2", "d6"]);
+    expect(after.ptn).toMatch(/2\. -- c4\r\n3\. d2 d6$/);
+  });
+
+  test("R36: with only the protected plies, nothing changes", async ({
+    page,
+  }) => {
+    await load(page, LINEAR);
+    await setProtectedMainline(page, 6);
+    const before = await snapshot(page);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    await expectUnchanged(page, before);
+  });
+
+  test("R37: a result the viewer's own moves reached goes with them", async ({
+    page,
+  }) => {
+    await load(
+      page,
+      `[Size "3"]
+
+1. a3 a1
+2. b1 b3
+3. c1
+`
+    );
+    const before = await snapshot(page);
+    expect(before.header).toContain('[Result "R-0"]');
+    await setProtectedMainline(page, 4);
+    const live = await snapshot(page);
+    expect(await act(page, "game/TRIM_BRANCHES")).toBeNull();
+    const after = await snapshot(page);
+    expect(after.branchLines[""]).toEqual(["a3", "a1", "b1", "b3"]);
+    expect(after.header).not.toContain("[Result");
+    await expectUndoRedo(page, live, after);
+  });
+
+  test("R38: trimming to no main-line plies leaves the header", async ({
+    page,
+  }) => {
+    await load(page, PTN);
+    const result = await page.evaluate((ptn) => {
+      const game = new window.Game({ ptn });
+      game.trimToMainline(0);
+      const trimmed = { ptn: game.ptn, plies: game.plies.length };
+      game.undo();
+      return { trimmed, header: game.headerText(), undone: game.ptn };
+    }, PTN.replace("1. a1", "{before the game}\n\n1. a1"));
+    expect(result.trimmed.plies).toBe(0);
+    expect(result.trimmed.ptn).toBe(
+      `${result.header}{before the game}\r\n\r\n1.`
+    );
+    expect(result.undone).toContain("{4w3}");
   });
 });

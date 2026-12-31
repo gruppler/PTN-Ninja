@@ -833,39 +833,66 @@ export default class GameMutations {
   }
 
   trimBranches() {
+    // In a live or online game the main line mirrors the server, so trim to what
+    // the server has of it rather than to whichever branch is being viewed. An
+    // online game's is the server's even before it has any moves
+    const protectedCount = this.getProtectedMainlinePlies().length;
+    if (this.config.isOnline || protectedCount) {
+      this.trimToMainline(protectedCount);
+      return;
+    }
     if (Object.keys(this.branches).length === 1) {
       return;
     }
-    // In a live or online game the main line mirrors the server, so trim to it
-    // rather than to whichever branch is being viewed. An online game's is the
-    // server's even before it has any moves.
-    const toMainline =
-      Boolean(this.config.isOnline) ||
-      this.getProtectedMainlinePlies().length > 0;
     this.recordChange(() => {
-      let ptn;
-      let state = { ...this.minState, targetBranch: "" };
-      if (toMainline) {
-        const mainline = this.plies.filter((ply) => ply && !ply.branch);
-        const last = mainline[mainline.length - 1];
-        const mainState = {
-          targetBranch: "",
-          plyIndex: last.index,
-          plyIsDone: true,
-          ply: last.toString(),
-        };
-        ptn = new this.constructor({
-          ptn: this.ptn,
-          state: mainState,
-          config: this.config,
-        }).toString({ showAllBranches: false });
-        if (this.board.ply && this.board.ply.branch) {
-          state = mainState;
+      this.init({
+        ...this.params,
+        ptn: this.toString({ showAllBranches: false }),
+        state: { ...this.minState, targetBranch: "" },
+      });
+    });
+  }
+
+  // Keep only the first `count` main-line plies: no branches, and nothing
+  // after them. With 0, no moves are left at all.
+  trimToMainline(count) {
+    const mainline = this.plies.filter((ply) => ply && !ply.branch);
+    const kept = mainline.slice(0, count);
+    if (
+      kept.length === mainline.length &&
+      Object.keys(this.branches).length <= 1
+    ) {
+      return;
+    }
+
+    const last = kept[kept.length - 1];
+    const lastState = {
+      targetBranch: "",
+      plyIndex: last ? last.index : 0,
+      plyIsDone: Boolean(last),
+      ply: last ? last.toString() : "",
+    };
+    const state = kept.includes(this.board.ply)
+      ? { ...this.minState, targetBranch: "" }
+      : lastState;
+
+    this.recordChange(() => {
+      const copy = (ptn) =>
+        new this.constructor({ ptn, state: lastState, config: this.config });
+
+      // Drop the branches, then the rest of the main line
+      const trimmed = copy(copy(this.ptn).toString({ showAllBranches: false }));
+      const removed = trimmed.plies.slice(kept.length);
+      if (removed.length) {
+        // A result that the removed plies reached isn't the game's
+        const { result } = removed[removed.length - 1];
+        if (result && result.text === trimmed.tag("result")) {
+          delete trimmed.tags.result;
         }
-      } else {
-        ptn = this.toString({ showAllBranches: false });
+        trimmed._deletePly(removed[0].id, true);
+        trimmed._updatePTN();
       }
-      this.init({ ...this.params, ptn, state });
+      this.init({ ...this.params, ptn: trimmed.ptn, state });
     });
   }
 
