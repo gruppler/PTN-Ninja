@@ -280,16 +280,21 @@ const message = (page, text) =>
   chat(page).locator(".q-message", { hasText: text });
 const unreadDot = (page) => page.locator('[data-test="chat-unread"]');
 
-const showPanel = (page) =>
-  page.evaluate(() =>
-    window.app.$store.dispatch("ui/SET_UI", ["showText", true])
+const dispatchUI = (page, setting) =>
+  page.evaluate(
+    (setting) => window.app.$store.dispatch("ui/SET_UI", setting),
+    setting
   );
+
+const showPanel = (page) => dispatchUI(page, ["showText", true]);
 
 async function openChat(page) {
   await showPanel(page);
   await page.locator('#right-drawer [data-test="chat"]').click();
   await expect(chat(page)).toBeVisible({ timeout: TIMEOUT });
 }
+
+const times = (page) => chat(page).locator('[data-test="chat-time"]');
 
 const chatRequests = async (gameId) =>
   (await pendingRequests()).filter((request) => request.gameId === gameId);
@@ -324,7 +329,7 @@ test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
   await openGame(page, id);
   await openChat(page);
 
-  await expect(chat(page).locator(".q-message-name")).toHaveText(
+  await expect(chat(page).locator('[data-test="chat-name"]')).toHaveText(
     ["Alice", "Bob", "Carol"],
     { timeout: TIMEOUT }
   );
@@ -345,7 +350,7 @@ test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
     message(page, "Message 3").locator(".q-message-text")
   ).toHaveClass(/text-ui/);
   await expect(
-    message(page, "Message 1").locator(".q-message-stamp")
+    message(page, "Message 1").locator('[data-test="chat-time"]')
   ).toContainText("ago");
 });
 
@@ -408,7 +413,8 @@ test("messages show who said them, edits and links", async ({ page }) => {
   const seed = (n, data) =>
     seedChat(id, {
       id: `${id}-${n}`,
-      createdAt: new Date(now - 500000 + n * 60000),
+      // (too far apart to be grouped)
+      createdAt: new Date(now - (7 - n) * 480000),
       ...data,
     });
   await seed(1, { discordId, text: "Mine" });
@@ -461,16 +467,17 @@ test("one author's messages in quick succession are grouped", async ({
   page,
 }) => {
   const id = await seedGame();
-  const now = Date.now();
+  // (midnight would split them)
+  const day = new Date().setHours(0, 0, 0, 0) - 12 * 36e5;
   for (const [n, seconds] of [
     [1, 0],
-    [2, 10],
-    [3, 100],
+    [2, 300],
+    [3, 800],
   ]) {
     await seedChat(id, {
       id: `${id}-${n}`,
       text: `Message ${n}`,
-      createdAt: new Date(now - 200000 + seconds * 1000),
+      createdAt: new Date(day + seconds * 1000),
       editedAt: n === 1 ? new Date() : null,
     });
   }
@@ -482,12 +489,106 @@ test("one author's messages in quick succession are grouped", async ({
     timeout: TIMEOUT,
   });
   await expect(chat(page).locator(".q-message")).toHaveCount(2);
+  await expect(times(page)).toHaveCount(2);
+  await expect(chat(page).locator(".player-avatar")).toHaveCount(2);
+  // Each still says when it was sent
+  const titles = await chat(page)
+    .locator(".chat-message")
+    .evaluateAll((els) => els.map((el) => el.title));
+  expect(new Set(titles).size).toBe(3);
   // Every edited message says so, wherever it is in its group
-  await expect(
-    message(page, "Message 1").locator(".q-message-stamp", {
-      hasText: "edited",
-    })
-  ).toBeVisible();
+  await expect(message(page, "Message 1").locator(".chat-edited")).toHaveCount(
+    1
+  );
+  await expect(message(page, "Message 1").locator(".chat-edited")).toHaveText(
+    /edited/
+  );
+});
+
+test("a move or midnight between one author's messages splits them", async ({
+  page,
+}) => {
+  const id = await seedGame("1", { plies: ["a1", "e5"] });
+  const midnight = new Date().setHours(0, 0, 0, 0) - 24 * 36e5;
+  for (const [n, seconds, plyIndex] of [
+    [1, -20, 0],
+    [2, -10, 0],
+    [3, 10, 0],
+    [4, 20, 1],
+  ]) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      text: `Message ${n}`,
+      plyIndex,
+      createdAt: new Date(midnight + seconds * 1000),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expectRows(page, ["message", "message", "a1", "message"]);
+  await expect(times(page)).toHaveCount(3);
+});
+
+test("the time is beside the name, outside the bubble, even if the name is long", async ({
+  page,
+}) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  for (const [n, author, name] of [
+    [1, "2", "Bob"],
+    [2, "3", "A_name_much_too_long_to_fit_in_the_drawer_beside_a_time"],
+    [3, discordId, "Mine_is_much_too_long_to_fit_in_the_drawer_as_well"],
+  ]) {
+    await seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: author,
+      name,
+      text: `Message ${n}`,
+      createdAt: new Date(Date.now() - 10000 + n * 1000),
+    });
+  }
+  await openGame(page, id);
+  await openChat(page);
+  await expect(times(page)).toHaveCount(3, { timeout: TIMEOUT });
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 });
+    // (a phone's screen closes the panel)
+    await page.waitForTimeout(500);
+    await dispatchUI(page, ["showText", false]);
+    await dispatchUI(page, ["showText", true]);
+    await expect(message(page, "Message 3")).toBeInViewport();
+    await page.waitForTimeout(500);
+    for (const n of [1, 2, 3]) {
+      const found = await message(page, `Message ${n}`).evaluate((el) => {
+        const box = (selector) =>
+          el.querySelector(selector).getBoundingClientRect();
+        const time = el.querySelector('[data-test="chat-time"]');
+        const [name, at, bubble, row] = [
+          box('[data-test="chat-name"]'),
+          time.getBoundingClientRect(),
+          box(".q-message-text"),
+          el.getBoundingClientRect(),
+        ];
+        return {
+          isBeside: at.left >= name.right && at.top < name.bottom,
+          isAbove: at.bottom <= bubble.top + 1,
+          isInBubble: Boolean(time.closest(".q-message-text")),
+          isWhole: time.scrollWidth <= time.clientWidth || !time.clientWidth,
+          isInside: at.right <= row.right + 1 && name.left >= row.left - 1,
+          lines: time.getClientRects().length,
+        };
+      });
+      expect(found, `Message ${n} at ${width}px`).toEqual({
+        isBeside: true,
+        isAbove: true,
+        isInBubble: false,
+        isWhole: true,
+        isInside: true,
+        lines: 1,
+      });
+    }
+  }
 });
 
 const separators = (page) => chat(page).locator('[data-test="chat-move"]');
@@ -970,9 +1071,7 @@ test("the list stays at its end, unless the reader scrolled up", async ({
       text: `Message ${n}`,
       createdAt: new Date(now - 100000 + n * 1000),
     });
-  for (let n = 10; n < 30; n++) {
-    await seed(n);
-  }
+  await Promise.all(Array.from({ length: 20 }, (_, i) => seed(10 + i)));
   await openApp(page);
   await openGame(page, id);
   await openChat(page);

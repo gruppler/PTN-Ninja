@@ -24,12 +24,21 @@
             <q-chat-message
               v-else
               :key="row.key"
-              :name="row.name"
               :sent="row.isSent"
               :bg-color="row.bgColor"
               :text-color="row.textColor"
-              name-sanitize
             >
+              <template v-slot:name>
+                <span class="ellipsis" data-test="chat-name">{{
+                  row.name
+                }}</span>
+                <span
+                  class="chat-time"
+                  data-test="chat-time"
+                  :title="absoluteTime(row.messages[0])"
+                  >{{ relativeTime(row.messages[0]) }}</span
+                >
+              </template>
               <template v-slot:avatar>
                 <PlayerAvatar
                   class="q-message-avatar"
@@ -44,6 +53,7 @@
               <div
                 v-for="message in row.messages"
                 :key="message.id"
+                class="chat-message"
                 :title="absoluteTime(message)"
               >
                 <div class="chat-text">
@@ -59,14 +69,8 @@
                     <template v-else>{{ part.text }}</template>
                   </template>
                 </div>
-                <div
-                  class="q-message-stamp"
-                  :class="{ edited: message.editedAt }"
-                >
-                  {{ relativeTime(message) }}
-                  <span v-if="message.editedAt">
-                    &middot; {{ $t("hint.edited") }}
-                  </span>
+                <div v-if="message.editedAt" class="chat-edited">
+                  {{ $t("hint.edited") }}
                 </div>
               </div>
             </q-chat-message>
@@ -146,12 +150,14 @@ import account from "../../mixins/account";
 
 import { format, formatDistanceToNow } from "date-fns";
 
-// Messages of one author this close together share a group
-const GROUP_MS = 3e4;
+// Messages of one author this close together share a group, as in Discord
+const GROUP_MS = 7 * 6e4;
 // How near the end of the list still counts as reading its end
 const END_SLACK = 8;
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
 const PUNCTUATION = /["'.,:;!?\]}]/;
+
+const isSameDay = (a, b) => a.toDateString() === b.toDateString();
 
 const countOf = (text, char) => text.split(char).length - 1;
 
@@ -293,7 +299,8 @@ export default {
         if (
           !group ||
           message.discordId !== previous.discordId ||
-          message.createdAt - previous.createdAt >= GROUP_MS
+          message.createdAt - previous.createdAt >= GROUP_MS ||
+          !isSameDay(message.createdAt, previous.createdAt)
         ) {
           group = this.group(message);
           rows.push(group);
@@ -421,12 +428,30 @@ export default {
       color: inherit;
     }
   }
-  // Quasar shows only a group's last stamp
-  .q-message-stamp {
-    white-space: nowrap;
-    &.edited {
-      display: block;
+  // The author, then when the first message was sent. A long name is cut short
+  .q-message-name {
+    display: flex;
+    align-items: baseline;
+    column-gap: 8px;
+    &--sent {
+      justify-content: flex-end;
     }
+  }
+  .q-message-container > div:last-child {
+    min-width: 0;
+  }
+  .chat-time {
+    flex: none;
+  }
+  .chat-time,
+  .chat-edited {
+    font-size: 0.75rem;
+    opacity: 0.6;
+  }
+  // As large as its bubble, for its title
+  .chat-message {
+    margin: -$chat-message-text-padding;
+    padding: $chat-message-text-padding;
   }
   // As high as the avatar, which is smaller than Quasar's
   .q-message-text:last-child {
