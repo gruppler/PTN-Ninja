@@ -5,7 +5,8 @@
     :disable="!hasAnyUserNotes"
     v-bind="$attrs"
     dense
-    round
+    :round="!stretch"
+    :stretch="stretch"
     flat
   >
     <q-menu auto-close>
@@ -43,6 +44,9 @@ const isUserNote = (note) =>
   note.clock2 === null;
 
 export default {
+  props: {
+    stretch: Boolean,
+  },
   name: "NotesDeleteButton",
   computed: {
     game() {

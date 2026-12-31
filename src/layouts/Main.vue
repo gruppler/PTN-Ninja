@@ -217,7 +217,7 @@
           </q-tab>
         </q-tabs>
         <div
-          class="row items-center justify-between bg-ui q-px-sm"
+          class="row items-center justify-between bg-ui q-pl-sm"
           style="height: 34px"
         >
           <div
@@ -249,7 +249,7 @@
               {{ tabStatsChat }}
             </template>
           </div>
-          <div class="row items-center no-wrap">
+          <div class="row items-center no-wrap self-stretch">
             <OpeningsFilterIcons
               v-if="textTab === 'openings'"
               class="q-mr-sm"
@@ -258,6 +258,8 @@
             <NotesDeleteButton
               v-if="textTab === 'notes' && !hasAnalysis"
               :color="$store.state.ui.theme.isDark ? 'textLight' : 'textDark'"
+              stretch
+              class="q-px-sm"
             />
             <template v-if="textTab === 'engines'">
               <q-btn
@@ -266,7 +268,8 @@
                 :color="$store.state.ui.theme.isDark ? 'textLight' : 'textDark'"
                 flat
                 dense
-                round
+                stretch
+                class="q-px-sm"
               >
                 <hint>{{ $t("Expand All") }}</hint>
               </q-btn>
@@ -276,7 +279,8 @@
                 :color="$store.state.ui.theme.isDark ? 'textLight' : 'textDark'"
                 flat
                 dense
-                round
+                stretch
+                class="q-px-sm"
               >
                 <hint>{{ $t("Collapse All") }}</hint>
               </q-btn>
@@ -296,7 +300,8 @@
               "
               flat
               dense
-              round
+              stretch
+              class="q-px-sm"
             />
           </div>
         </div>
