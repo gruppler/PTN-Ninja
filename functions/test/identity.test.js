@@ -408,6 +408,46 @@ test("signed out, an account whose claim went through is kept though the call fa
   });
 });
 
+test("signed out, a failed claim of a Discord id that's another's gives up only the new account", async () => {
+  const recorder = recordingAuth();
+  // Another sign-in takes the Discord id just before this one's claim fails
+  let before;
+  const takenDb = new Proxy(db, {
+    get(target, key) {
+      if (key === "runTransaction" && recorder.created.length) {
+        return async () => {
+          await makeAccount("b");
+          await link("b", ann, "Ann");
+          before = await world();
+          throw new Error("Firestore down");
+        };
+      }
+      const value = target[key];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  let tokens = 0;
+  recorder.auth = new Proxy(recorder.auth, {
+    get(target, key) {
+      tokens += key === "createCustomToken" ? 1 : 0;
+      return target[key];
+    },
+  });
+  await assert.rejects(
+    signIn(ann, signedOut, { auth: recorder.auth, db: takenDb }),
+    /Firestore down/
+  );
+  assert.equal(recorder.created.length, 1);
+  assert.deepEqual(recorder.deleted, recorder.created);
+  assert.equal(tokens, 0);
+  // All that's gone is the new account
+  const [uid] = recorder.created;
+  assert.ok(before.users[uid]);
+  delete before.users[uid];
+  assert.deepEqual(await world(), before);
+  assert.equal(before.discordLinks["111"].uid, "b");
+});
+
 test("signed out, an account that may own its link is kept if that can't be read", async () => {
   const recorder = recordingAuth();
   const collection = () => {
