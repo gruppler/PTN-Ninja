@@ -564,9 +564,7 @@ test("my move can be taken back until the opponent replies", async ({
   await expect(control(page, "undo")).toBeDisabled();
 });
 
-test("a draw is offered, shown as mine, and not withdrawn", async ({
-  page,
-}) => {
+test("a draw is offered, and shown as mine", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   await expectHint(page, "draw", "Offer Draw");
   await expect(control(page, "draw")).not.toHaveClass(/request-pending/);
@@ -578,10 +576,63 @@ test("a draw is offered, shown as mine, and not withdrawn", async ({
   await expect(control(page, "draw")).toHaveClass(/request-pending/, {
     timeout: TIMEOUT,
   });
-  await expect(control(page, "draw")).toBeDisabled();
+  await expect(control(page, "draw")).toBeEnabled();
   await expect(control(page, "draw")).toHaveClass(/bg-primary/);
-  await expect(control(page, "draw")).toHaveCSS("opacity", "0.7");
-  await expectHint(page, "draw", "You offered a draw");
+  await expectHint(page, "draw", "Withdraw Draw Offer");
+});
+
+/** Open a game in which I've offered a draw */
+async function openWithMyOffer(page) {
+  const { id } = await openAsPlayer(page);
+  await setDrawOffer(id, 2);
+  await expect(control(page, "draw")).toHaveClass(/request-pending/, {
+    timeout: TIMEOUT,
+  });
+  return id;
+}
+
+test("my draw offer is withdrawn once confirmed", async ({ page }) => {
+  const id = await openWithMyOffer(page);
+  await expect(control(page, "draw")).toBeEnabled();
+  await expect(control(page, "draw")).toHaveClass(/bg-primary/);
+
+  await control(page, "draw").click();
+  await expect(dialog(page)).toContainText("Withdraw Draw Offer");
+  await expect(dialog(page)).toContainText("Withdraw your draw offer?");
+  await answerDialog(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(await requestsFor(id)).toEqual([]);
+
+  await control(page, "draw").click();
+  await answerDialog(page, "OK");
+  await expectRequest(id, "draw", 3);
+
+  // It's busy until the offer is gone
+  let withdraw;
+  const withdrawn = new Promise((resolve) => (withdraw = resolve));
+  takbot(id, { status: "done", apply: () => withdrawn });
+  await expect(control(page, "draw")).toBeDisabled();
+  await setDrawOffer(id, null);
+  withdraw();
+  await expect(control(page, "draw")).toBeEnabled({ timeout: 4000 });
+  await expect(control(page, "draw")).not.toHaveClass(/request-pending/);
+  await expectHint(page, "draw", "Offer Draw");
+});
+
+test("my draw offer that lapses while it's being withdrawn asks nothing", async ({
+  page,
+}) => {
+  const id = await openWithMyOffer(page);
+  await control(page, "draw").click();
+  await expect(dialog(page)).toBeVisible();
+  await setDrawOffer(id, null);
+  await expect(control(page, "draw")).not.toHaveClass(/request-pending/, {
+    timeout: TIMEOUT,
+  });
+  await answerDialog(page, "OK");
+  await page.waitForTimeout(1500);
+  expect(await requestsFor(id)).toEqual([]);
 });
 
 test("the opponent's draw offer is accepted once confirmed", async ({

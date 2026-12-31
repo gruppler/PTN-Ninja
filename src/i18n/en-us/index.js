@@ -478,6 +478,7 @@ export default {
   Volume: "Volume",
   Walls: "Walls",
   Width: "Width",
+  "Withdraw Draw Offer": "Withdraw Draw Offer",
   "x days": "1 day | {n} days",
   Zoom: "Zoom",
   Normal: "Normal",
@@ -492,10 +493,6 @@ export default {
     F: "{player} wins by flats",
     R: "{player} wins by road",
     tie: "Draw",
-  },
-
-  request: {
-    drawOffered: "You offered a draw",
   },
 
   openings: {
@@ -672,6 +669,7 @@ export default {
     resetMaterials: "Reset the materials?",
     resetPNG: "Reset image export settings to default?",
     resetTheme: "Reset the theme?",
+    withdrawDraw: "Withdraw your draw offer?",
   },
 
   error: {

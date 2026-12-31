@@ -90,15 +90,14 @@
           </hint>
         </q-btn>
 
-        <!-- Draw Button: offers a draw. It's lit while an offer is pending.
-             An offer can't be withdrawn or declined, and the opponent's is
-             accepted by this button. -->
+        <!-- Draw Button: offers a draw. It's lit while an offer is pending:
+             it then withdraws mine, or accepts the opponent's, which can't
+             be declined. -->
         <q-btn
           class="draw-button"
           :class="{
             'request-pending': drawOffer === 'mine',
             'opponent-request': drawOffer === 'theirs',
-            'draw-offered': drawOffer === 'mine',
           }"
           @touchstart="vibrate"
           @click="draw"
@@ -109,7 +108,7 @@
           icon="draw"
         >
           <hint v-if="drawOffer === 'mine'">
-            {{ $t("request.drawOffered") }}
+            {{ $t("Withdraw Draw Offer") }}
           </hint>
           <hint v-else-if="drawOffer === 'theirs'">
             {{ $t("Accept Draw") }}
@@ -241,9 +240,9 @@ export default {
     canResign() {
       return this.canAct && !this.busy;
     },
-    // Offer a draw, or accept theirs
+    // Offer a draw, withdraw my offer, or accept theirs
     canDraw() {
-      return this.canAct && !this.busy && this.drawOffer !== "mine";
+      return this.canAct && !this.busy;
     },
     // Whether takBot can be asked to take back my last move: only with no
     // unsent move left to undo
@@ -323,6 +322,14 @@ export default {
             this.askTakbot("draw", "OFFER_DRAW");
           }
         });
+      } else if (this.drawOffer === "mine") {
+        this.confirm("Withdraw Draw Offer", "confirm.withdrawDraw", () => {
+          // It may have been accepted or ended since then, and asking again
+          // would make a new offer
+          if (this.drawOffer === "mine") {
+            this.askTakbot("draw", "OFFER_DRAW");
+          }
+        });
       } else if (this.playsBothSeats) {
         // takBot ends the game at once
         this.confirm("Offer Draw", "confirm.acceptDraw", () =>
@@ -340,9 +347,10 @@ export default {
         return;
       }
       const count = this.syncedPlyCount;
+      const isWithdrawing = type === "draw" && this.drawOffer === "mine";
       const isReflected = () =>
         this.hasEnded ||
-        (type === "draw" && this.drawOffer === "mine") ||
+        (type === "draw" && (this.drawOffer === "mine") !== isWithdrawing) ||
         (type === "undo" && this.syncedPlyCount < count);
       clearTimeout(this.busyTimer);
       this.busy = type;
@@ -460,11 +468,6 @@ export default {
 .gameplay-controls {
   .q-btn.disabled {
     opacity: 0.3 !important;
-
-    // My draw offer to takBot stays lit, with nothing more to press
-    &.draw-offered {
-      opacity: 0.7 !important;
-    }
   }
 
   .row {
