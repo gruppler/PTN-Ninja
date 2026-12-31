@@ -2,6 +2,27 @@
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { test, expect, openApp } = require("./helpers");
 
+/** In the page: have no WebGL, so that no 3D scene is made */
+function noWebGL() {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+  };
+}
+
+// The settings depend on the view chosen, not on its scene, which these tests
+// do without: the 2.5D board shows in its place. WebGL is software here, and
+// making a scene holds the page for seconds; leaving 3D while one is being made
+// and coming back, as tests that share the page do, held it for half a minute.
+const WITHOUT_SCENE = new WeakSet();
+test.beforeEach(async ({ page }) => {
+  if (!WITHOUT_SCENE.has(page)) {
+    WITHOUT_SCENE.add(page);
+    await page.addInitScript(noWebGL);
+    await page.evaluate(noWebGL);
+  }
+});
+
 /**
  * Settings registry. Every test runs in the page against
  * window.app.$settingsRegistry, the registry module exposed by
@@ -1810,12 +1831,7 @@ test.describe("board menu", () => {
     // and many more under load, where WebGL is software. The rows depend on
     // the view chosen, not on the scene: none is made here, and the 2.5D
     // board shows in its place.
-    await host.addInitScript(() => {
-      const getContext = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
-      };
-    });
+    await host.addInitScript(noWebGL);
     await host.route("**/embed-host", (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -1875,12 +1891,7 @@ test.describe("board menu", () => {
   test("an embed's 3D rows offer no Edit Materials", async ({ page }) => {
     const host = await page.context().newPage();
     // (no scene made: the rows are the same without one)
-    await host.addInitScript(() => {
-      const getContext = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
-      };
-    });
+    await host.addInitScript(noWebGL);
     await host.route("**/embed-host", (route) =>
       route.fulfill({
         contentType: "text/html",
