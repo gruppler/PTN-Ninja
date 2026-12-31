@@ -365,7 +365,8 @@ The interface stops caring whether a user is a guest, while the app still signs 
 
 2. Push `online`. CI deploys the functions, rules and indexes, then the site. Indexes removed from the file stay in the project until deleted in the console; they cost nothing but storage.
 3. On the dev site, signed out: open a Discord game by its link and see it update; sign in with Discord; sign out.
-4. takBot needs no change for this plan.
+4. In the Firebase console, under Authentication → Sign-in method, disable the **Anonymous** provider. The app no longer uses it, and while it's on anyone can still make guest accounts through Firebase's own API.
+5. takBot needs no change for this plan.
 
 ## Not in this plan
 
