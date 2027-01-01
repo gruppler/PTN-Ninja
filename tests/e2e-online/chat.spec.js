@@ -137,6 +137,10 @@ test("the chat of the game on screen is followed", async ({ page }) => {
       editedAt: null,
       plyIndex: n === 1 ? null : n,
       via: n === 3 ? "app" : "discord",
+      // Mirrored before takBot stored these
+      content: null,
+      mentions: { users: {}, roles: {}, channels: {} },
+      replyTo: null,
     }))
   );
   expect(await chatListeners(page)).toEqual([`chat:${id}`]);
@@ -161,6 +165,60 @@ test("the chat of the game on screen is followed", async ({ page }) => {
 
   await deleteChat(first);
   await expectChat(page, ["Edited", "Message 3", "Message 4"]);
+});
+
+test("a message's raw text, mentions and reply reach the store", async ({
+  page,
+}) => {
+  const id = await seedGame();
+  const now = Date.now();
+  const replyTo = { id: `${id}-0`, discordId: "2", name: "Black", text: "Hi" };
+  const messages = [
+    {
+      content: "**Hi** <@2> in <#9>",
+      mentions: { users: { 2: "Black" }, channels: { 9: "games" } },
+      replyTo,
+    },
+    // Only an image, answering what's been deleted
+    { content: "", replyTo: { id: `${id}-0`, gone: true } },
+  ];
+  for (const [i, message] of messages.entries()) {
+    await seedChat(id, {
+      id: `${id}-${i + 1}`,
+      text: "Hi @Black in #games",
+      createdAt: new Date(now + i * 1000),
+      ...message,
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          (window.app.$store.state.online.chat?.messages || []).map(
+            ({ content, mentions, replyTo }) => ({ content, mentions, replyTo })
+          )
+        ),
+      { timeout: TIMEOUT }
+    )
+    .toEqual([
+      {
+        content: "**Hi** <@2> in <#9>",
+        mentions: {
+          users: { 2: "Black" },
+          roles: {},
+          channels: { 9: "games" },
+        },
+        replyTo,
+      },
+      {
+        content: "",
+        mentions: { users: {}, roles: {}, channels: {} },
+        replyTo: { id: `${id}-0`, gone: true },
+      },
+    ]);
 });
 
 test("another game shows only its own chat, and closing it leaves none", async ({

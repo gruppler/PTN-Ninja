@@ -1550,6 +1550,11 @@ const chatMessage = (doc) => {
     editedAt: data.editedAt ? data.editedAt.toDate() : null,
     plyIndex: data.plyIndex ?? null,
     via: data.via,
+    // Discord's own text, the names of what it mentions and what it answers.
+    // Messages from before takBot stored them have only `text`
+    content: data.content ?? null,
+    mentions: { users: {}, roles: {}, channels: {}, ...data.mentions },
+    replyTo: data.replyTo || null,
   };
 };
 

@@ -398,7 +398,10 @@ async function seedTakbotGame(id, options = {}) {
 const setTakbotPlies = (id, plies, options = {}) =>
   seedTakbotGame(id, { ...takbotGames[id], plies, ...options });
 
-/** Write a chat message of a game's thread as takBot does, new or edited */
+/**
+ * Write a chat message of a game's thread as takBot does, new or edited. Only
+ * what has them stores `content`, `mentions` and `replyTo`
+ */
 const seedChat = (
   gameId,
   {
@@ -411,6 +414,7 @@ const seedChat = (
     plyIndex = null,
     editedAt = null,
     via = "discord",
+    ...rich
   }
 ) =>
   setDocument(`chat/${id}`, {
@@ -424,6 +428,7 @@ const seedChat = (
     editedAt,
     plyIndex,
     via,
+    ...rich,
   });
 
 /** Delete a seeded chat message */
