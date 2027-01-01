@@ -117,6 +117,8 @@ const defaultState = {
   komi: 0,
   // The annotation mode the board's button opens: "highlight" or "arrow"
   lastAnnotationMode: "highlight",
+  // The drawers' widths as dragged, in px, or null for the automatic width
+  leftDrawerWidth: null,
   moveNumber: true,
   nativeSharing:
     navigator.canShare && !Platform.is.desktop
@@ -134,6 +136,7 @@ const defaultState = {
   playtakGameTypeFilter: "",
   playtakPlayerFilter: "",
   playSpeed: 120, // Steps a minute
+  rightDrawerWidth: null,
   scrollNavigation: Platform.is.desktop,
   scrollThreshold: 0,
   selectedPiece: { color: 1, type: "F" },
@@ -344,6 +347,13 @@ if (!["auto", ...TIERS].includes(state.board3DQuality)) {
 if (!TIERS.includes(state.board3DAutoQuality)) {
   state.board3DAutoQuality = null;
 }
+
+// Likewise a drawer's width is a number or none
+["leftDrawerWidth", "rightDrawerWidth"].forEach((key) => {
+  if (!Number.isFinite(state[key])) {
+    state[key] = null;
+  }
+});
 // Spotlight is an amount in its range
 state.board3DSpotlight = spotlightAmount(state.board3DSpotlight);
 
