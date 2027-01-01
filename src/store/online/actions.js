@@ -1059,6 +1059,10 @@ const openFollowForm = async ({ dispatch, rootState }, id) => {
         .catch(() => {});
     }
     await dispatch("OPEN_GAME", { id });
+    // Another was opened meanwhile, so there's no game here for it to follow
+    if (rootState.game.config?.id !== id) {
+      return;
+    }
   }
   const method = router.currentRoute.name === "add" ? "replace" : "push";
   router[method]({

@@ -1976,6 +1976,50 @@ test("the notice's New Game shows the form though the Discord list is open over 
   expect(await currentId(page)).toBe(id);
 });
 
+test("another game opened while the notice's one loads leaves no form for Anyone", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  const other = takbotGameID();
+  await seedTakbotGame(other);
+  await openOther(page, other);
+
+  // What's read from the database is held back
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  let held = 0;
+  await page.route(
+    "**/google.firestore.v1.Firestore/Listen/**",
+    async (route) => {
+      held++;
+      await released;
+      await route.continue().catch(() => {});
+    }
+  );
+  await rematchNotice(page)
+    .getByRole("button", { name: "Create Game" })
+    .click();
+  await expect.poll(() => held, { timeout: TIMEOUT }).toBeGreaterThan(0);
+  expect(await currentId(page)).toBe(other);
+  // The local game the app started with, picked as the game list does
+  // (without waiting for it: what's behind it is held too)
+  await page.evaluate(() => {
+    const { state, dispatch } = window.app.$store;
+    const index = state.game.list.findIndex((game) => !game.config?.isOnline);
+    dispatch("game/SELECT_GAME", { index });
+  });
+  await page.waitForFunction(() => !window.app.$store.state.game.config?.id);
+  release();
+
+  await page.waitForTimeout(3000);
+  expect(await currentId(page)).toBeUndefined();
+  await expect(discordForm(page)).toHaveCount(0);
+  await expect(page.locator(".seek-public")).toHaveCount(0);
+  expect(new URL(page.url()).pathname).not.toContain("/new");
+});
+
 test("the notice that a game has ended fits a phone", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   await page.setViewportSize({ width: 320, height: 700 });
