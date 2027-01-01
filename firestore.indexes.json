@@ -89,10 +89,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "guildId",
-          "order": "ASCENDING"
-        },
-        {
           "fieldPath": "status",
           "order": "ASCENDING"
         },
@@ -106,10 +102,6 @@
       "collectionGroup": "staging_seeks",
       "queryScope": "COLLECTION",
       "fields": [
-        {
-          "fieldPath": "guildId",
-          "order": "ASCENDING"
-        },
         {
           "fieldPath": "status",
           "order": "ASCENDING"

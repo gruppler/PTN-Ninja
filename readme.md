@@ -41,10 +41,6 @@ yarn emulate
 
 The app needs `DISCORD_CLIENT_ID`, in the shell or the root `.env`; restart the dev server after setting it. The client secret never goes in the root `.env`, as every value there is compiled into the client build (`quasar.conf.js`). The functions emulator reads it from `functions/.secret.local`, as `DISCORD_CLIENT_SECRET`.
 
-#### Open Discord games (optional)
-
-Listing the games put up in Discord for anyone to take needs `DISCORD_GUILD_ID` in the root `.env`: the id of the Discord server whose games are listed. Restart the dev server after setting it.
-
 #### Lint the files
 
 ```bash

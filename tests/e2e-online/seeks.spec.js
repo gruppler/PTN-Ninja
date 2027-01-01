@@ -5,6 +5,7 @@ const { test, expect } = require("@playwright/test");
 const {
   answerRequests,
   answerSeekRequests,
+  clearSeeks,
   connectDiscord,
   createAccount,
   deleteSeek,
@@ -22,22 +23,13 @@ let counter = 0;
 const unique = () => `${Date.now()}${counter++}`;
 
 let stopTakbot = null;
+test.beforeEach(clearSeeks);
 test.afterEach(() => {
   if (stopTakbot) {
     stopTakbot();
     stopTakbot = null;
   }
 });
-
-/** Have the app read a Discord server that no other test has seeks in */
-async function useServer(page) {
-  const guildId = unique();
-  await page.addInitScript((id) => {
-    // @ts-ignore
-    window.discordGuildID = id;
-  }, guildId);
-  return guildId;
-}
 
 /** Sign in with a Discord account connected, and return its id */
 async function signInDiscord(page) {
@@ -47,8 +39,8 @@ async function signInDiscord(page) {
   return me;
 }
 
-const takbot = (me, guildId) => {
-  const { requests, stop } = answerSeekRequests(me, guildId);
+const takbot = (me) => {
+  const { requests, stop } = answerSeekRequests(me);
   stopTakbot = stop;
   return requests;
 };
@@ -96,17 +88,12 @@ const ago = (ms) => new Date(Date.now() - ms);
 test("open seeks arrive, mine first, and leave when taken", async ({
   page,
 }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
-  const [mine, older, newer, elsewhere, expired] = Array.from(
-    { length: 5 },
-    takbotSeekID
-  );
-  await seedSeek(mine, { guildId, discordId: me, createdAt: ago(3e5) });
-  await seedSeek(older, { guildId, createdAt: ago(2e5) });
-  await seedSeek(newer, { guildId, createdAt: ago(1e5), params: { size: 5 } });
-  await seedSeek(elsewhere, { guildId: unique() });
-  await seedSeek(expired, { guildId, expiresAt: ago(1000) });
+  const [mine, older, newer, expired] = Array.from({ length: 4 }, takbotSeekID);
+  await seedSeek(mine, { discordId: me, createdAt: ago(3e5) });
+  await seedSeek(older, { createdAt: ago(2e5) });
+  await seedSeek(newer, { createdAt: ago(1e5), params: { size: 5 } });
+  await seedSeek(expired, { expiresAt: ago(1000) });
 
   await listen(page);
   await expectOpen(page, [mine, newer, older]);
@@ -134,16 +121,15 @@ test("open seeks arrive, mine first, and leave when taken", async ({
 });
 
 test("no longer listened to, seeks are forgotten", async ({ page }) => {
-  const guildId = await useServer(page);
   await openApp(page);
   const [first, second] = [takbotSeekID(), takbotSeekID()];
-  await seedSeek(first, { guildId, createdAt: ago(1000) });
+  await seedSeek(first, { createdAt: ago(1000) });
   await listen(page);
   await expectOpen(page, [first]);
 
   await dispatch(page, "UNLISTEN_SEEKS");
   expect(await openSeeks(page)).toEqual([]);
-  await seedSeek(second, { guildId });
+  await seedSeek(second);
   await page.waitForTimeout(1000);
   expect(await openSeeks(page)).toEqual([]);
 
@@ -152,13 +138,12 @@ test("no longer listened to, seeks are forgotten", async ({ page }) => {
 });
 
 test("a seek leaves when its time passes", async ({ page }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
   const [brief, mine, lasting] = Array.from({ length: 3 }, takbotSeekID);
   const expiresAt = new Date(Date.now() + 10000);
-  await seedSeek(brief, { guildId, expiresAt });
-  await seedSeek(mine, { guildId, discordId: me, expiresAt });
-  await seedSeek(lasting, { guildId, createdAt: ago(1000) });
+  await seedSeek(brief, { expiresAt });
+  await seedSeek(mine, { discordId: me, expiresAt });
+  await seedSeek(lasting, { createdAt: ago(1000) });
   await listen(page);
   await expect
     .poll(async () => (await openSeeks(page)).length, { timeout: 8000 })
@@ -171,33 +156,12 @@ test("a seek leaves when its time passes", async ({ page }) => {
   expect(await mySeeks(page)).toEqual([]);
 });
 
-test("without a Discord server set, listening says it's unavailable", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    // @ts-ignore
-    window.discordGuildID = null;
-  });
-  await openApp(page);
-  const message = await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        window.app.$store.dispatch("online/LISTEN_SEEKS", {
-          error: (error) => resolve(error.message),
-        });
-      })
-  );
-  expect(message).toBe("Discord unavailable");
-});
-
 test("my seek is followed while my Discord account is connected", async ({
   page,
 }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
-  const [mine, elsewhere] = [takbotSeekID(), takbotSeekID()];
-  await seedSeek(elsewhere, { guildId: unique(), discordId: me });
-  await seedSeek(mine, { guildId, discordId: me });
+  const mine = takbotSeekID();
+  await seedSeek(mine, { discordId: me });
   await expectMine(page, mine);
 
   // Joined, it's still mine but no longer open
@@ -209,12 +173,7 @@ test("my seek is followed while my Discord account is connected", async ({
     expiresAt: ago(1000),
   });
   await expectMine(page, null);
-  expect((await mySeeks(page)).sort()).toEqual(
-    [
-      [mine, "joined"],
-      [elsewhere, "open"],
-    ].sort()
-  );
+  expect(await mySeeks(page)).toEqual([[mine, "joined"]]);
 
   const isFollowed = () =>
     page.evaluate(() =>
@@ -231,15 +190,14 @@ test("my seek is followed while my Discord account is connected", async ({
 test("joining asks takBot and opens the game it answers with", async ({
   page,
 }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
   const [id, other] = [takbotSeekID(), takbotSeekID()];
-  await seedSeek(id, { guildId });
-  await seedSeek(other, { guildId });
+  await seedSeek(id);
+  await seedSeek(other);
   await listen(page);
   await expect.poll(() => openSeeks(page)).toHaveLength(2);
 
-  const requests = takbot(me, guildId);
+  const requests = takbot(me);
   // Asked again meanwhile, it's the same one
   await page.evaluate(
     ([id, other]) =>
@@ -268,12 +226,11 @@ for (const [reason, shown] of [
   ["Seek unavailable", "That game was already taken or is gone."],
   ["That's your own game", "That's your own game."],
   ["You already have an open game", "You already have an open game."],
-  ["Post it in a regular channel", "takBot couldn't post that here."],
+  ["Post it in a regular channel", "TakBot couldn't post that here."],
 ]) {
   test(`a refused join says why and opens nothing: ${reason}`, async ({
     page,
   }) => {
-    await useServer(page);
     const me = await signInDiscord(page);
     const before = await currentGame(page);
     stopTakbot = answerRequests((request) =>
@@ -296,15 +253,14 @@ for (const [reason, shown] of [
 }
 
 test("cancelling asks takBot", async ({ page }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
   const id = takbotSeekID();
-  await seedSeek(id, { guildId, discordId: me });
+  await seedSeek(id, { discordId: me });
   await listen(page);
   await expectOpen(page, [id]);
   await expectMine(page, id);
 
-  const requests = takbot(me, guildId);
+  const requests = takbot(me);
   expect(await dispatch(page, "CANCEL_SEEK", id)).not.toHaveProperty("error");
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
@@ -319,10 +275,9 @@ test("cancelling asks takBot", async ({ page }) => {
 test("a new game with no opponent resolves with its seek and opens no game", async ({
   page,
 }) => {
-  const guildId = await useServer(page);
   const me = await signInDiscord(page);
   const before = await currentGame(page);
-  const requests = takbot(me, guildId);
+  const requests = takbot(me);
   const { result } = await dispatch(page, "START_DISCORD_GAME", {
     size: 5,
     color: "random",
@@ -346,10 +301,9 @@ test("a new game with no opponent resolves with its seek and opens no game", asy
 test("signed out, seeks are listed and joining is refused Not signed in", async ({
   page,
 }) => {
-  const guildId = await useServer(page);
   await openApp(page);
   const id = takbotSeekID();
-  await seedSeek(id, { guildId });
+  await seedSeek(id);
   await listen(page);
   await expectOpen(page, [id]);
   await expectMine(page, null);

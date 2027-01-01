@@ -334,13 +334,6 @@ export const heldPly = (state, getters) =>
     ? getters.unsentPly
     : null;
 
-// The Discord server whose open seeks are listed, or null if none is set. In
-// development it can be set on the window, for tests
-export const discordGuildID = () =>
-  (process.env.DEV && window.discordGuildID !== undefined
-    ? window.discordGuildID
-    : process.env.DISCORD_GUILD_ID) || null;
-
 // The open seeks: the user's own first, then the newest first
 export const openSeeks = (state) => {
   const discordId = state.user?.discordId;
@@ -350,13 +343,9 @@ export const openSeeks = (state) => {
   ]);
 };
 
-// The user's open seek on the app's server, which allows each player one, or
-// null
-export const mySeek = (state, getters) =>
-  Object.values(state.mySeeks).find(
-    ({ guildId, status }) =>
-      status === "open" && guildId === getters.discordGuildID
-  ) || null;
+// The user's open seek, or null: takBot allows each player one
+export const mySeek = (state) =>
+  Object.values(state.mySeeks).find(({ status }) => status === "open") || null;
 
 // How many open games are followed while they aren't the current one
 const MAX_BACKGROUND_GAMES = 10;

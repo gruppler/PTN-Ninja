@@ -547,27 +547,21 @@ export const DROP_EXPIRED_SEEKS = function ({ commit, dispatch, state }) {
   }
 };
 
-// Follow the open seeks of the app's Discord server, until UNLISTEN_SEEKS.
-// `next` is called as they change, with them and the snapshot's metadata. The
-// query is the one the (guildId, status, expiresAt DESC) index serves: the
-// emulator answers any other, and the deployed database doesn't
+// Follow the open seeks, until UNLISTEN_SEEKS. `next` is called as they change,
+// with them and the snapshot's metadata. The query is the one the (status,
+// expiresAt DESC) index serves: the emulator answers any other, and the deployed
+// database doesn't
 export const LISTEN_SEEKS = function (
-  { commit, dispatch, getters },
+  { dispatch },
   { next, error = console.error } = {}
 ) {
   dispatch("UNLISTEN_SEEKS");
-  const guildId = getters.discordGuildID;
-  if (!guildId) {
-    error(new Error("Discord unavailable"));
-    return;
-  }
   return dispatch("LISTEN_COLLECTION", {
     converter: seekConverter,
     path: SEEKS,
     stateKey: "seeks",
     listenerPath: SEEKS_LISTENER,
     where: [
-      ["guildId", "==", guildId],
       ["status", "==", "open"],
       ["expiresAt", ">", new Date()],
     ],

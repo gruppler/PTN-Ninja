@@ -579,12 +579,27 @@ async function deleteSeek(id) {
   }
 }
 
+/** Delete every seek: the app lists them all, so a test needs the rest gone */
+async function clearSeeks() {
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/seeks?pageSize=300`,
+    { headers: { Authorization: "Bearer owner" } }
+  );
+  if (!response.ok) {
+    throw new Error(`seeks list failed: ${await response.text()}`);
+  }
+  const { documents = [] } = await response.json();
+  await Promise.all(
+    documents.map(({ name }) => deleteSeek(name.split("/").pop()))
+  );
+}
+
 /**
  * Stand in for takBot for one Discord account's requests about seeks: post one
- * in `guildId` (a newGame without an opponent), join one or cancel one. Returns
- * the requests taken up, and a function that stops it.
+ * (a newGame without an opponent), join one or cancel one. Returns the requests
+ * taken up, and a function that stops it.
  */
-function answerSeekRequests(discordId, guildId = "1") {
+function answerSeekRequests(discordId) {
   const requests = [];
   const unavailable = { status: "rejected", reason: "Seek unavailable" };
   const answers = {
@@ -600,7 +615,6 @@ function answerSeekRequests(discordId, guildId = "1") {
         apply: () =>
           seedSeek(seekId, {
             discordId,
-            guildId,
             params: color && color !== "random" ? { color, ...params } : params,
           }),
       };
@@ -651,6 +665,7 @@ function answerSeekRequests(discordId, guildId = "1") {
 module.exports = {
   answerRequests,
   answerSeekRequests,
+  clearSeeks,
   clickSquare,
   connectDiscord,
   createAccount,

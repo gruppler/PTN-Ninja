@@ -418,11 +418,10 @@ const seek = () => ({
 test("seeks can be read, never written", async () => {
   for (const table of seekTables) {
     await seed((db) => db.doc(`${table}/s`).set(seek()));
-    // A server's open games, as the Open list asks for them
+    // The open games, as the Open list asks for them
     const query = (db) =>
       db
         .collection(table)
-        .where("guildId", "==", "guild")
         .where("status", "==", "open")
         .where("expiresAt", ">", new Date())
         .orderBy("expiresAt", "desc")
