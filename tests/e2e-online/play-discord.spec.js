@@ -1953,6 +1953,29 @@ for (const [what, leave] of [
   });
 }
 
+test("the notice's New Game shows the form though the Discord list is open over another game", async ({
+  page,
+}) => {
+  const { id } = await openAsPlayer(page);
+  await endGame(page, id);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  const other = takbotGameID();
+  await seedTakbotGame(other);
+  await openOther(page, other);
+  await go(page, "/add/online/discord/recent");
+  await expect(newGameDialog(page).locator(".game-table")).toBeVisible();
+
+  await rematchNotice(page)
+    .getByRole("button", { name: "Create Game" })
+    .click();
+  await expect(discordForm(page).locator(".same-thread")).toBeVisible({
+    timeout: TIMEOUT,
+  });
+  await expect(opponentInput(page)).not.toBeEditable();
+  expect(new URL(page.url()).searchParams.get("after")).toBe(id);
+  expect(await currentId(page)).toBe(id);
+});
+
 test("the notice that a game has ended fits a phone", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   await page.setViewportSize({ width: 320, height: 700 });

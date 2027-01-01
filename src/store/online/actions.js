@@ -1051,6 +1051,13 @@ export const REMATCH = function (
 // the board: the form follows no other
 const openFollowForm = async ({ dispatch, rootState }, id) => {
   if (rootState.game.config?.id !== id) {
+    // Games listed in the Add Game dialog would close it as the game changes,
+    // and take the form with it
+    if (router.currentRoute.name === "add") {
+      await router
+        .replace({ name: "add", params: { tab: "local" } })
+        .catch(() => {});
+    }
     await dispatch("OPEN_GAME", { id });
   }
   const method = router.currentRoute.name === "add" ? "replace" : "push";
