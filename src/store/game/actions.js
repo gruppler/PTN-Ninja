@@ -708,6 +708,12 @@ export async function FETCH_PLAYTAK_GAME({}, { id, state = null }) {
       throw "Unexpected PlayTak API response";
     }
     let game = new Game({ ptn, state });
+    // The history also has games still being played, without their moves or a
+    // result (the "0-0" it gives is dropped). To callers those aren't in it
+    // yet, which is what makes them follow the live game instead.
+    if (!game.plies.length && !game.tag("result")) {
+      throw "Game does not exist";
+    }
     const idStr = String(id);
     if (idStr && game.tag("playtakid") !== idStr) {
       game.setTags({ playtakid: idStr }, false, true);

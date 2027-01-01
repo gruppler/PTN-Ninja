@@ -113,14 +113,28 @@ async function expectMainlineCount(page, expected) {
   );
 }
 
-/**
- * Start following, and wait for the opening burst to commit.
- *
- * The dispatch is deliberately not awaited in the page: following a game
- * navigates, which destroys the evaluate's execution context before the
- * returned promise can settle.
- */
-async function startFollowing(page) {
+/** The history's copy of a game still being played: no moves, no result. */
+async function mockUnfinishedHistory(page) {
+  await page.route("**/games-history/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      body: `[Player1 "alice"]
+[Player2 "bob"]
+[Result "0-0"]
+[Size "6"]
+[Komi "0"]
+[Flats "30"]
+[Caps "1"]
+
+
+0-0
+`,
+    })
+  );
+}
+
+async function openApp(page) {
   await page.goto("/");
   // Following saves the game's config, which needs the app's first game to be
   // in the list: the store exists a moment before that
@@ -132,6 +146,17 @@ async function startFollowing(page) {
     null,
     { timeout: 30000 }
   );
+}
+
+/**
+ * Start following, and wait for the opening burst to commit.
+ *
+ * The dispatch is deliberately not awaited in the page: following a game
+ * navigates, which destroys the evaluate's execution context before the
+ * returned promise can settle.
+ */
+async function startFollowing(page) {
+  await openApp(page);
 
   await page.evaluate((id) => {
     window.app.$store.dispatch("game/FOLLOW_PLAYTAK_GAME", { id });
@@ -216,6 +241,43 @@ test.describe("PlayTak spectate resync", () => {
     expect(config.playtakLive).toBe(true);
     expect(config.isOngoing).not.toBe(false);
 
+    server.play("P C1");
+    await expectMainlineCount(page, OPENING_MOVES.length + 1);
+  });
+
+  // PlayTak's history has a live game too, with no moves and no result. Taking
+  // that copy for the finished game emptied the board and ended the follow.
+  test("a reconnect that times out keeps the moves when the history's copy is empty", async ({
+    page,
+  }) => {
+    test.setTimeout(120000);
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await mockUnfinishedHistory(page);
+    await startFollowing(page);
+
+    server.state.silentObserves = 1;
+    server.drop();
+
+    await expect.poll(() => server.state.observes, { timeout: 60000 }).toBe(2);
+    expect(await mainlineCount(page)).toBe(OPENING_MOVES.length);
+    expect(await page.evaluate(() => window.app.$game.config.playtakLive)).toBe(
+      true
+    );
+
+    server.play("P C1");
+    await expectMainlineCount(page, OPENING_MOVES.length + 1);
+  });
+
+  test("a live game added by its ID is followed", async ({ page }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await mockUnfinishedHistory(page);
+    await openApp(page);
+
+    await page.evaluate((id) => {
+      window.app.$store.dispatch("game/ADD_PLAYTAK_GAME", { id });
+    }, GAME_ID);
+
+    await expectMainlineCount(page, OPENING_MOVES.length);
     server.play("P C1");
     await expectMainlineCount(page, OPENING_MOVES.length + 1);
   });
