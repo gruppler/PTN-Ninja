@@ -58,6 +58,33 @@ test("a quote and a code block", () => {
   ]);
 });
 
+test("a code block's first line is its language only if it's one word", () => {
+  for (const [content, lang, code] of [
+    ["```js\nlet a;\n```", "js", "let a;"],
+    ["```C++\n\n\n  a\n\nb\n\n```", "C++", "  a\n\nb"],
+    ["```\nlet a;\nb\n```", "", "let a;\nb"],
+    ["```one line```", "", "one line"],
+    ["```let a;\nlet b;\n```", "", "let a;\nlet b;"],
+    // With no code after it, a language is the code
+    ["```js\n```", "", "js"],
+    ["```js```", "", "js"],
+  ]) {
+    assert.deepEqual(nodes(content), [{ type: "codeBlock", text: code, lang }]);
+  }
+  assert.deepEqual(nodes("a\n```js\nb\n```\nc"), [
+    text("a"),
+    { type: "break" },
+    { type: "codeBlock", text: "b", lang: "js" },
+    { type: "break" },
+    text("c"),
+  ]);
+  assert.deepEqual(nodes("```js\nb"), [
+    text("```js"),
+    { type: "break" },
+    text("b"),
+  ]);
+});
+
 test("mentions and custom emoji carry their ids", () => {
   const ids = nodes("<@1> <@&2> <#3> <:tak:5> <a:spin:6> @everyone");
   assert.deepEqual(
@@ -187,11 +214,25 @@ test("a hostile message takes no time", () => {
     fill("**"),
     fill("_"),
     fill("a"),
+    "```a" + "\n".repeat(400) + "x",
+    "```a" + "\n".repeat(3990) + "x",
+    "```" + "\n".repeat(3990),
+    "```a" + "\nb".repeat(1900) + "\n".repeat(100),
+    "```" + "\n".repeat(3990) + "```",
+    fill("\n"),
+    fill("> \n"),
+    fill("> a\n"),
+    fill("```\n"),
+    fill("```a\n"),
+    fill("# \n"),
   ]) {
     const start = performance.now();
     nodes(content);
     const elapsed = performance.now() - start;
-    assert.ok(elapsed < 1000, `${content.slice(0, 20)}… took ${elapsed} ms`);
+    assert.ok(
+      elapsed < 1000,
+      `${JSON.stringify(content.slice(0, 20))}… took ${elapsed} ms`
+    );
   }
 });
 

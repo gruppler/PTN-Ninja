@@ -8,6 +8,11 @@
 const LINK =
   /^\[((?:\\[^]|[^[\]\\]|\[[^[\]]*\])+)\]\(\s*<?(https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)>?(?:\s+"([^"]*)")?\s*\)/i;
 
+// ```lang, a new line and the code, or the code alone. The library's pattern can
+// split a run of newlines between four parts of itself, so that a fence nobody
+// closes freezes the page
+const CODE_BLOCK = /^```(?:([a-z0-9_+\-.#]+)\n)?([^]+?)```/i;
+
 // The library's patterns want ids of at least 17 digits. takBot finds names for
 // ids of any length
 const IDS = {
@@ -27,6 +32,14 @@ const createParser = ({ SimpleMarkdown, rulesExtended }) => {
       ...rulesExtended.link,
       match: (source) => LINK.exec(source),
     },
+    codeBlock: {
+      ...rulesExtended.codeBlock,
+      match: (source) => CODE_BLOCK.exec(source),
+      parse: ([, lang, code]) => ({
+        lang: lang || "",
+        content: code.replace(/^\n+/, "").replace(/\n+$/, ""),
+      }),
+    },
   };
   Object.keys(IDS).forEach((type) => {
     rules[type] = {
@@ -35,6 +48,7 @@ const createParser = ({ SimpleMarkdown, rulesExtended }) => {
     };
   });
   PLAIN.forEach((type) => delete rules[type]);
+  // Before any rule runs, this turns each tab into four spaces
   const parse = SimpleMarkdown.parserFor(rules);
   return (content) => parse(content, { inline: true });
 };
