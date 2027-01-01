@@ -754,7 +754,7 @@ export default {
       "Your opponent isn't in that game's Discord server.",
     "Out of sync": "Out of sync with the game. Please try again.",
     "Player exists": "That name is already taken",
-    "Post it in a regular channel": "takBot couldn't post that here.",
+    "Post it in a regular channel": "TakBot couldn't post that here.",
     "Seek unavailable": "That game was already taken or is gone.",
     "Slow down": "You're sending messages too quickly.",
     "takBot delayed":
