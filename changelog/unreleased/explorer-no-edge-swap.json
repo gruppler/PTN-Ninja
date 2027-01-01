@@ -1,9 +1,0 @@
-{
-  "bump": "minor",
-  "changes": [
-    {
-      "type": "added",
-      "description": "The Opening Explorer leaves out first moves on an edge in No-Edge Swap games."
-    }
-  ]
-}

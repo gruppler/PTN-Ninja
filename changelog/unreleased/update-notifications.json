@@ -1,9 +1,0 @@
-{
-  "bump": "patch",
-  "changes": [
-    {
-      "type": "changed",
-      "description": "Update notifications appear in the top-right corner, in the theme's colors, and no longer have a Changelog button."
-    }
-  ]
-}

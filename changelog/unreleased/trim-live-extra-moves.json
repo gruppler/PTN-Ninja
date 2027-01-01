@@ -1,9 +1,0 @@
-{
-  "bump": "patch",
-  "changes": [
-    {
-      "type": "changed",
-      "description": "Trim Branches in a live PlayTak game now also removes moves you added after the last move played."
-    }
-  ]
-}
