@@ -1,8 +1,13 @@
 <template>
   <q-select
+    ref="select"
     class="discord-opponent"
     :value="value"
-    @input="$emit('input', $event)"
+    @input="pick"
+    @input-value="onText"
+    @focus="isFocused = true"
+    @blur="isFocused = false"
+    :error="Boolean(unpicked) && !isFocused"
     :options="options"
     :label="$t('Opponent')"
     :loading="loading"
@@ -20,6 +25,7 @@
     use-input
     fill-input
     hide-selected
+    hide-bottom-space
     filled
   >
     <template v-slot:prepend>
@@ -64,7 +70,8 @@ import PlayerAvatar from "../general/PlayerAvatar";
 
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
 // that have a profile. Null is anyone: the game is put up for someone to take.
-// When `readonly`, it's only shown, by the `name` given
+// When `readonly`, it's only shown, by the `name` given. It emits `validate` with
+// whether its text is who's chosen: a name typed and not picked isn't
 export default {
   name: "DiscordOpponent",
   components: { PlayerAvatar },
@@ -77,6 +84,9 @@ export default {
     return {
       profiles: [],
       search: "",
+      // The text, if it isn't the name of who's chosen
+      unpicked: "",
+      isFocused: false,
       loading: false,
     };
   },
@@ -107,12 +117,37 @@ export default {
       }
       return this.profiles.find(({ id }) => id === this.value) || null;
     },
+    selectedName() {
+      // (an id until the profiles are here)
+      return this.selected?.name || this.value || this.$t("Anyone");
+    },
   },
   methods: {
     filter(search, update) {
       update(() => {
         this.search = search;
       });
+    },
+    pick(id) {
+      this.unpicked = "";
+      this.$emit("input", id);
+    },
+    // The text was typed, or set by the field: to the option picked or stepped
+    // to, and back to who's chosen once it's left. Left with a name that wasn't
+    // picked, it keeps that instead, so that nobody is taken to be meant who
+    // wasn't
+    onText(text) {
+      const name = text.trim().toLowerCase();
+      if (name && name !== this.selectedName.toLowerCase()) {
+        this.unpicked = text;
+      } else if (this.unpicked && !this.isFocused) {
+        const { unpicked } = this;
+        this.$nextTick(() => {
+          this.$refs.select?.updateInputValue(unpicked, true);
+        });
+      } else {
+        this.unpicked = "";
+      }
     },
   },
   async created() {
@@ -127,6 +162,14 @@ export default {
     } finally {
       this.loading = false;
     }
+  },
+  watch: {
+    unpicked: {
+      handler(unpicked) {
+        this.$emit("validate", !unpicked);
+      },
+      immediate: true,
+    },
   },
 };
 </script>

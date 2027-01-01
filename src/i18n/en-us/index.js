@@ -768,7 +768,7 @@ export default {
     "Name already set": "This account already has a player name.",
     "No active game": "No game is open.",
     "Not allowed to post": "You're not allowed to post in the Discord channel.",
-    "Not in the server": "You're not in that game's Discord server.",
+    "Not in the server": "You're not in the Discord server.",
     "Not signed in": "Sign in to do that.",
     "Not your Discord account": "Your Discord account can't do that.",
     Offline: "Offline",
@@ -787,6 +787,10 @@ export default {
     "takBot busy": "TakBot is still answering your last request.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
+    "takBot delayed cancel":
+      "TakBot is taking a while. Check Open before cancelling again.",
+    "takBot delayed join":
+      "TakBot is taking a while. Check Mine before joining again.",
     "takBot delayed post":
       "TakBot is taking a while. Check Open before posting again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",
@@ -943,6 +947,7 @@ export default {
     seekJoined: "{name} joined your game.",
     seekNotListed:
       "Your open game was posted in Discord, but it can't be listed here.",
+    seekPublic: "Posted in Discord for anyone to join.",
     themeNameChanged: "Save makes a new theme. Rename changes this one's name.",
     tpsEditMode: "Edit in TPS Mode",
   },

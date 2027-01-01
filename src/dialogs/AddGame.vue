@@ -109,6 +109,7 @@
                           v-else
                           key="new"
                           v-model="opponentId"
+                          @validate="isOpponentValid = $event"
                         />
                         <q-item-label
                           v-if="followed"
@@ -116,6 +117,13 @@
                           caption
                         >
                           {{ $t("hint.sameThread") }}
+                        </q-item-label>
+                        <q-item-label
+                          v-else-if="!opponentId && isOpponentValid"
+                          class="seek-public q-mt-sm"
+                          caption
+                        >
+                          {{ $t("hint.seekPublic") }}
                         </q-item-label>
                       </q-item-section>
                     </q-item>
@@ -255,7 +263,9 @@
           v-else-if="hasForm"
           :label="$t('Create')"
           @click="create"
-          :disable="isOnline && (isStarting || isAwaitingFollowed)"
+          :disable="
+            isOnline && (isStarting || isAwaitingFollowed || !hasOpponent)
+          "
           :loading="isOnline && isStarting"
           :flat="!isOnline || !canStart"
           color="primary"
@@ -332,6 +342,8 @@ export default {
       uiOptions,
       // Null is anyone
       opponentId: null,
+      // Not while a name is typed that isn't anyone picked
+      isOpponentValid: true,
       discordValues,
       isDiscordInfoValid: false,
       tags: {
@@ -525,8 +537,12 @@ export default {
     uiOptionsEnabled() {
       return this.uiOptions.filter((option) => this.config[option.key]);
     },
+    // It's settled who the game is for, if only that it's for anyone
+    hasOpponent() {
+      return Boolean(this.followed) || this.isOpponentValid;
+    },
     canStart() {
-      return this.isConnected && this.isDiscordInfoValid;
+      return this.isConnected && this.isDiscordInfoValid && this.hasOpponent;
     },
     showPTN: {
       get() {
@@ -849,6 +865,20 @@ export default {
         throw error;
       }
     },
+    // Wait for the open game being joined (`join`), and close the list of them
+    // once takBot has started it. Anything else shown by then stays
+    async followJoin(join) {
+      try {
+        await join;
+      } catch (error) {
+        if (error.message !== "Game not arrived") {
+          return;
+        }
+      }
+      if (!this._isDestroyed && this.isListing && this.place === "discord") {
+        this.close();
+      }
+    },
     isShowingDiscord() {
       return (
         !this.isClosing &&
@@ -943,14 +973,11 @@ export default {
       },
       immediate: true,
     },
-    // End as the form does once it has started. (It's the same request: the
-    // list that asked shows its error)
+    // (It's the same request: the list that asked shows its error)
     joiningSeek: {
       handler(id) {
         if (id) {
-          this.followDiscordStart(
-            this.$store.dispatch("online/JOIN_SEEK", id)
-          ).catch(() => {});
+          this.followJoin(this.$store.dispatch("online/JOIN_SEEK", id));
         }
       },
       immediate: true,

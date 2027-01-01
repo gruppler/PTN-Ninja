@@ -688,7 +688,7 @@ export const JOIN_SEEK = function (context, id) {
       payload: { seekId: id },
       // It makes a thread and posts a board first
       timeout: takbotTimeout(30000),
-    });
+    }).catch(rewordDelay(TAKBOT_DELAYED_JOIN));
     await dispatch("OPEN_DISCORD_GAME", result.gameId);
   });
 };
@@ -696,10 +696,12 @@ export const JOIN_SEEK = function (context, id) {
 // Have takBot take the user's own seek down. It leaves through the listeners
 export const CANCEL_SEEK = function (context, id) {
   return askAboutSeek(this, context, "cancellingSeek", id, () =>
-    context.dispatch("REQUEST", {
-      type: "cancelSeek",
-      payload: { seekId: id },
-    })
+    context
+      .dispatch("REQUEST", {
+        type: "cancelSeek",
+        payload: { seekId: id },
+      })
+      .catch(rewordDelay(TAKBOT_DELAYED_CANCEL))
   );
 };
 
@@ -726,8 +728,16 @@ const isRefusal = (error) =>
 const TAKBOT_UNAVAILABLE = "takBot unavailable";
 // takBot has the request, and may still carry it out
 const TAKBOT_DELAYED = "takBot delayed";
-// The same, of a game put up for anyone to take
+// The same, of a game put up for anyone to take, of joining one, and of taking
+// one down: each says where to look before asking again
 const TAKBOT_DELAYED_POST = "takBot delayed post";
+const TAKBOT_DELAYED_JOIN = "takBot delayed join";
+const TAKBOT_DELAYED_CANCEL = "takBot delayed cancel";
+
+// Handle a request's rejection: a delay is rethrown with `reason` instead
+const rewordDelay = (reason) => (error) => {
+  throw error.message === TAKBOT_DELAYED ? new Error(reason) : error;
+};
 
 // How long takBot has to take a request up. In development it can be set on the
 // window, for tests.
@@ -1059,7 +1069,8 @@ const offerJoinedGame = (dispatch, gameId, name) =>
   notifyHint("seekJoined", {
     message: i18n.t("hint.seekJoined", { name }),
     icon: "discord",
-    timeout: 1e4,
+    // It can come at any time, so it waits to be seen
+    timeout: 0,
     group: false,
     actions: [
       {

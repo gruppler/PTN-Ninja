@@ -1456,6 +1456,59 @@ test("opponents are filtered by name as it's typed, myself after Anyone", async 
   await expect(page.locator(".q-menu .q-item")).toHaveText(["No results"]);
 });
 
+test("a name typed but not picked is never posted to everyone", async ({
+  page,
+}) => {
+  const { name } = await openForm(page);
+  const input = opponentInput(page);
+  const invalid = discordForm(page).locator(".discord-opponent.q-field--error");
+  const caption = discordForm(page).locator(".seek-public");
+  await expect(input).toHaveValue("Anyone");
+  await expect(caption).toHaveText("Posted in Discord for anyone to join.");
+  await expect(createButton(page)).toBeEnabled();
+
+  const text = name.slice(0, -1);
+  await input.click();
+  await input.fill(text);
+  await expect(createButton(page)).toBeDisabled();
+  await expect(caption).toHaveCount(0);
+  await createButton(page).click({ force: true });
+  await field(page, "komi").click();
+  // Left, it keeps the text, and is marked
+  await expect(invalid).toHaveCount(1);
+  await expect(input).toHaveValue(text);
+  await expect(createButton(page)).toBeDisabled();
+  await page.waitForTimeout(1000);
+  await expect(input).toHaveValue(text);
+  expect(await myRequests(page)).toEqual([]);
+
+  // Anyone, picked again, is meant
+  await input.click();
+  await input.fill("any");
+  await option(page, "Anyone").click();
+  await expect(input).toHaveValue("Anyone");
+  await expect(createButton(page)).toBeEnabled();
+  await expect(caption).toBeVisible();
+
+  // Stepped to with the keyboard but not picked, it isn't meant either
+  await input.fill(name);
+  await expect(page.locator(".q-menu .q-item")).toHaveText([name]);
+  await input.press("ArrowDown");
+  await field(page, "komi").click();
+  await expect(invalid).toHaveCount(1);
+  await expect(createButton(page)).toBeDisabled();
+
+  // So is someone picked
+  await input.click();
+  await option(page, name).click();
+  await field(page, "komi").click();
+  await expect(input).toHaveValue(name);
+  await expect(invalid).toHaveCount(0);
+  await expect(caption).toHaveCount(0);
+  await expect(createButton(page)).toBeEnabled();
+  expect(await myRequests(page)).toEqual([]);
+});
+
 test("a new game is asked of takBot with what was chosen, and opens", async ({
   page,
 }) => {

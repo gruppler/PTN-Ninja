@@ -410,6 +410,9 @@ test("Anyone is offered first, and Create posts an open game and shows it under 
   await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
   await page.locator(".q-menu .q-item").first().click();
   await expect(opponent).toHaveValue("Anyone");
+  await expect(dialog(page).locator(".seek-public")).toHaveText(
+    "Posted in Discord for anyone to join."
+  );
 
   const requests = takbot(me);
   await createButton(page).click();
@@ -534,6 +537,48 @@ test("a post takBot is slow with goes to Open, to check there", async ({
   await expect(tab(page, "Open")).toHaveClass(/bg-primary/);
   expect(new URL(page.url()).pathname).toBe("/add/online/discord/open");
 });
+
+for (const [what, action, name, button, shown] of [
+  [
+    "join",
+    "joinSeek",
+    "Ann",
+    ".seek-join",
+    "TakBot is taking a while. Check Mine before joining again.",
+  ],
+  [
+    "cancel",
+    "cancelSeek",
+    "Myself",
+    ".seek-cancel",
+    "TakBot is taking a while. Check Open before cancelling again.",
+  ],
+]) {
+  test(`a ${what} takBot is slow with says where to check, and the list stays`, async ({
+    page,
+  }) => {
+    const me = await signInDiscord(page);
+    const before = await currentGame(page);
+    await seedSeek(takbotSeekID(), { name: "Ann" });
+    await seedSeek(takbotSeekID(), { name: "Myself", discordId: me });
+    await openList(page);
+    await page.evaluate(() => (window.takbotTimeout = 3000));
+    stopTakbot = answerRequests((request) =>
+      request.discordId === me && request.type === action
+        ? { status: "handling" }
+        : null
+    );
+    await rowOf(page, name).locator(button).click();
+    await answer(page, "OK");
+    await expect(
+      page.locator(".q-notification", { hasText: shown })
+    ).toBeVisible({ timeout: TIMEOUT });
+    await page.waitForTimeout(1000);
+    await expect(rows(page)).toHaveCount(2);
+    expect(new URL(page.url()).pathname).toBe("/add/online/discord/open");
+    expect(await currentGame(page)).toBe(before);
+  });
+}
 
 test("Open lists who is looking and what for", async ({ page }) => {
   await openApp(page);
@@ -953,6 +998,22 @@ test("when my seek is joined, a notice says who and opens the game", async ({
   await expect.poll(() => currentGame(page), { timeout: TIMEOUT }).toBe(gameId);
   // Nothing is left over the game
   await expect(dialog(page)).toHaveCount(0);
+});
+
+test("the notice that my seek was joined stays until it's dismissed", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  await join(id, await seedJoinedGame(me));
+  await expect(notice(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(12000);
+  await expect(notice(page)).toBeVisible();
+  // (its close button, after Open)
+  await notice(page).locator(".q-btn").last().click();
+  await expect(notice(page)).toHaveCount(0);
 });
 
 test("a joined seek is announced once, however it's followed again", async ({
