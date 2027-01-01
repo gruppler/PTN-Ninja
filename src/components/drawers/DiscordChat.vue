@@ -381,12 +381,13 @@ export default {
       // To the end at once, even for one who had scrolled up to read
       this.isAtEnd = true;
       this.stayAtEnd();
+      const resets = this.draftResets;
       try {
         await this.$store.dispatch("online/SEND_CHAT", text);
         // The input stays open to typing: a disabled one would lose focus, and
         // close a phone's keyboard. What was added meanwhile is the next message,
         // as is one that no longer starts with what was sent
-        if (this.gameID === gameID) {
+        if (this.draftResets === resets) {
           this.draft = withoutSent(this.draft, text);
         }
       } catch (error) {
@@ -419,11 +420,14 @@ export default {
     // A draft belongs to the thread it was written for
     gameID() {
       this.draft = "";
+      this.draftResets += 1;
       this.isAtEnd = true;
     },
   },
   created() {
     this.isAtEnd = true;
+    // How many times the draft has been cleared for another game
+    this.draftResets = 0;
   },
   mounted() {
     this.stayAtEnd();

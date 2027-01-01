@@ -811,6 +811,38 @@ for (const [what, sent, edit, left] of [
   });
 }
 
+test("a draft written after coming back to a game is kept whole", async ({
+  page,
+}) => {
+  const { id, discordId } = await openOwnChat(page);
+  const other = await seedGame(discordId);
+  await page.evaluate(() => (window.takbotTimeout = 60000));
+  const openAnother = async (id) => {
+    await page.evaluate(
+      (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+      id
+    );
+    await waitForGame(page, id);
+    await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
+  };
+  await input(page).fill("Hi");
+  await input(page).press("Enter");
+  await expect
+    .poll(async () => (await chatRequests(id)).length, { timeout: TIMEOUT })
+    .toBe(1);
+  await openAnother(other);
+  await openAnother(id);
+  await input(page).fill("Hi there");
+
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id ? { status: "done" } : null
+  );
+  await expect(
+    chat(page).locator('[data-test="chat-send"] .q-spinner')
+  ).toHaveCount(0, { timeout: TIMEOUT });
+  await expect(input(page)).toHaveValue("Hi there");
+});
+
 test("each game knows its own message is being sent", async ({ page }) => {
   const { id, discordId } = await openOwnChat(page);
   const other = await seedGame(discordId);
