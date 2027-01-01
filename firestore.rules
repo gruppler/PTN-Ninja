@@ -98,6 +98,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Games waiting for an opponent, and the takBot mirror's staging copy of
+    // them. Written by takBot; a client posts, joins or cancels one by creating
+    // a request.
+    match /seeks/{id} {
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
+      allow write: if false;
+    }
+
+    match /staging_seeks/{id} {
+      allow get: if canReadPublic();
+      allow list: if canListPublic();
+      allow write: if false;
+    }
+
     // Requests asking takBot to act for a Discord-connected account. takBot
     // answers by updating them with the Admin SDK.
     function isShortString(value, max) {
@@ -114,7 +129,8 @@ service cloud.firestore {
           'tps', 'caps', 'flats', 'caps1', 'flats1', 'caps2', 'flats2',
           'inactiveInterval', 'flatCounts', 'stackCounts', 'showRoads',
           'highlight', 'scratchboard']) &&
-        isShortString(p.get('opponentId', null), 32) &&
+        (p.get('opponentId', null) == null ||
+          isShortString(p.opponentId, 32)) &&
         isShortString(p.get('color', ''), 64) &&
         isShortString(p.get('opening', ''), 64) &&
         isShortString(p.get('highlight', ''), 64) &&
@@ -141,10 +157,25 @@ service cloud.firestore {
           p.keys().hasOnly(['ply', 'plyIndex']) &&
           isShortString(p.ply, 500) && p.ply.size() > 0 && hasPlyIndex(p)
         : type == 'rematch' ? p.keys().hasOnly([])
+        : type in ['joinSeek', 'cancelSeek'] ?
+          p.keys().hasAll(['seekId']) && p.keys().hasOnly(['seekId']) &&
+          isShortString(p.seekId, 64) && p.seekId.size() > 0
         : type == 'chat' ? p.keys().hasOnly(['text']) &&
           isShortString(p.get('text', null), 2000) && p.text.size() > 0
         : p.keys().hasAll(['plyIndex']) && p.keys().hasOnly(['plyIndex']) &&
           hasPlyIndex(p);
+    }
+
+    // Without an opponent, a new game is an open one for anyone to join. Naming
+    // a finished game, to play the new one in its thread, takes an opponent.
+    // Joining or cancelling an open game names no game, and every other request
+    // names one.
+    function isValidGameId(data) {
+      return data.type == 'newGame' ?
+          data.gameId == null || (isShortString(data.gameId, 64) &&
+            data.payload.get('opponentId', null) != null)
+        : data.type in ['joinSeek', 'cancelSeek'] ? data.gameId == null
+        : isShortString(data.gameId, 64);
     }
 
     function canCreateRequest() {
@@ -157,14 +188,12 @@ service cloud.firestore {
         data.discordId != null &&
         data.discordId == request.auth.token.get('discordId', null) &&
         data.type in ['move', 'undo', 'draw', 'resign', 'rematch', 'newGame',
-          'chat'] &&
+          'chat', 'joinSeek', 'cancelSeek'] &&
         data.status == 'pending' &&
         data.createdAt == request.time &&
         data.payload is map &&
         isValidPayload(data.type, data.payload) &&
-        (data.type == 'newGame'
-          ? data.gameId == null
-          : isShortString(data.gameId, 64));
+        isValidGameId(data);
     }
 
     // Deleting a request cancels it, which is only possible before takBot

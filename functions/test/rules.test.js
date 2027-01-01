@@ -399,6 +399,49 @@ test("chat: nobody can write a message", async () => {
   }
 });
 
+// Games waiting for an opponent, written by takBot, and their staging copy
+const seekTables = ["seeks", "staging_seeks"];
+
+const seek = () => ({
+  discordId: "222",
+  name: "bob",
+  avatar: null,
+  guildId: "guild",
+  channelId: "c1",
+  messageId: "m1",
+  params: { size: 6 },
+  status: "open",
+  createdAt: new Date(),
+  expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+});
+
+test("seeks can be read, never written", async () => {
+  for (const table of seekTables) {
+    await seed((db) => db.doc(`${table}/s`).set(seek()));
+    // A server's open games, as the Open list asks for them
+    const query = (db) =>
+      db
+        .collection(table)
+        .where("guildId", "==", "guild")
+        .where("status", "==", "open")
+        .where("expiresAt", ">", new Date())
+        .orderBy("expiresAt", "desc")
+        .limit(500);
+    for (const db of [
+      as("zed"),
+      registeredAs("alice", "Alice"),
+      connected("carol", "222"),
+      noAuth(),
+    ]) {
+      await assertSucceeds(db.doc(`${table}/s`).get());
+      await assertSucceeds(query(db).get());
+      await assertFails(db.doc(`${table}/new`).set(seek()));
+      await assertFails(db.doc(`${table}/s`).update({ status: "joined" }));
+      await assertFails(db.doc(`${table}/s`).delete());
+    }
+  }
+});
+
 // Requests asking takBot to act in a game, and its staging copy of them
 const requestTables = ["requests", "staging_requests"];
 
@@ -420,6 +463,8 @@ const shapes = {
   resign: { gameId: "g1", payload: { plyIndex: 3 } },
   rematch: { gameId: "g1", payload: {} },
   chat: { gameId: "g1", payload: { text: "gg" } },
+  joinSeek: { gameId: null, payload: { seekId: "1767139200000abcd" } },
+  cancelSeek: { gameId: null, payload: { seekId: "1767139200000abcd" } },
   // Everything AddGame's startDiscordGame can send
   newGame: {
     gameId: null,
@@ -546,10 +591,56 @@ test("requests: a chat message is bounded", async () => {
   ]);
 });
 
+for (const type of ["joinSeek", "cancelSeek"]) {
+  test(`requests: ${type} takes a seek id and nothing else`, async () => {
+    await assertAllowed([
+      shaped(type),
+      shaped(type, { seekId: "s" }),
+      shaped(type, { seekId: "s".repeat(64) }),
+    ]);
+    await assertDenied([
+      without(type, "seekId"),
+      shaped(type, { seekId: "" }),
+      shaped(type, { seekId: "s".repeat(65) }),
+      shaped(type, { seekId: 1 }),
+      shaped(type, { seekId: null }),
+      shaped(type, { extra: 1 }),
+      shaped(type, {}, { gameId: "g1" }),
+    ]);
+  });
+}
+
+// takBot reads a missing or null opponent as a game anyone may take
+test("requests: a new game may have no opponent", async () => {
+  await assertAllowed([
+    without("newGame", "opponentId"),
+    shaped("newGame", { opponentId: null }),
+    request({ type: "newGame", gameId: null, payload: {} }),
+  ]);
+});
+
+// The finished game whose thread the new one is played in
+test("requests: a new game may name a game, with an opponent", async () => {
+  await assertAllowed([
+    shaped("newGame", {}, { gameId: "g1" }),
+    shaped("newGame", {}, { gameId: "g".repeat(64) }),
+  ]);
+  await assertDenied(
+    [
+      without("newGame", "opponentId"),
+      shaped("newGame", { opponentId: null }),
+    ].map((data) => ({ ...data, gameId: "g1" }))
+  );
+  await assertDenied([
+    shaped("newGame", {}, { gameId: "g".repeat(65) }),
+    shaped("newGame", {}, { gameId: 1 }),
+  ]);
+});
+
 test("requests: a new game is bounded", async () => {
   await assertAllowed([
     shaped("newGame"),
-    // Only the opponent is required
+    // Nothing but the opponent
     request({
       type: "newGame",
       gameId: null,
@@ -558,7 +649,7 @@ test("requests: a new game is bounded", async () => {
     shaped("newGame", { tps: "x".repeat(1000), highlight: "x".repeat(64) }),
   ]);
   const wrong = {
-    opponentId: ["2".repeat(33), 222, null],
+    opponentId: ["2".repeat(33), 222],
     color: ["x".repeat(65), 1],
     opening: ["x".repeat(65), true],
     highlight: ["x".repeat(65), 1],
@@ -579,11 +670,9 @@ test("requests: a new game is bounded", async () => {
   };
   await assertDenied([
     shaped("newGame", { extra: 1 }),
-    without("newGame", "opponentId"),
     ...Object.entries(wrong).flatMap(([key, values]) =>
       values.map((value) => shaped("newGame", { [key]: value }))
     ),
-    shaped("newGame", {}, { gameId: "g1" }),
   ]);
 });
 
@@ -700,14 +789,15 @@ test("requests: nobody can list them", async () => {
 
 const prefixes = ["", "staging_"];
 
-test("public games, their root branch, chat and profiles can be read signed out", async () => {
+test("public games, their root branch, chat, profiles and seeks can be read signed out", async () => {
   for (const prefix of prefixes) {
     await seedGame(`${prefix}gamesPublic`, "x", mirroredGame());
     await seed(async (db) => {
       await db.doc(`${prefix}chat/x`).set(chatMessage());
       await db.doc(`${prefix}profiles/x`).set({ name: "X" });
+      await db.doc(`${prefix}seeks/x`).set(seek());
     });
-    for (const table of ["gamesPublic", "chat", "profiles"]) {
+    for (const table of ["gamesPublic", "chat", "profiles", "seeks"]) {
       await assertSucceeds(noAuth().doc(`${prefix}${table}/x`).get());
       await assertSucceeds(
         noAuth().collection(`${prefix}${table}`).limit(500).get()
@@ -723,7 +813,7 @@ test("public games, their root branch, chat and profiles can be read signed out"
 
 test("public collections are listed 500 documents at a time at most", async () => {
   for (const prefix of prefixes) {
-    for (const table of ["gamesPublic", "chat", "profiles"]) {
+    for (const table of ["gamesPublic", "chat", "profiles", "seeks"]) {
       for (const db of [as("zed"), registeredAs("alice", "Alice"), noAuth()]) {
         const list = db.collection(`${prefix}${table}`);
         await assertFails(list.get());
@@ -747,7 +837,13 @@ test("a name can be looked up signed out; names can't be listed", async () => {
 test("signed out, nothing can be written", async () => {
   const paths = ["names", "users"];
   for (const prefix of prefixes) {
-    for (const table of ["gamesPublic", "chat", "profiles", "requests"]) {
+    for (const table of [
+      "gamesPublic",
+      "chat",
+      "profiles",
+      "seeks",
+      "requests",
+    ]) {
       paths.push(`${prefix}${table}`);
     }
     paths.push(`${prefix}gamesPublic/x/branches`);

@@ -85,6 +85,42 @@
       ]
     },
     {
+      "collectionGroup": "seeks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "guildId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "expiresAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "staging_seeks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "guildId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "expiresAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "urls",
       "queryScope": "COLLECTION",
       "fields": [
