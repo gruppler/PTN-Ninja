@@ -727,6 +727,42 @@ test("Join asks to confirm, then opens the game", async ({ page }) => {
   expect(requests[0].payload).toEqual({ seekId: id });
 });
 
+for (const [where, path] of [
+  ["Local", "/add/local"],
+  ["PlayTak", "/add/online/playtak"],
+]) {
+  test(`a join that ends leaves the dialog alone on ${where}`, async ({
+    page,
+  }) => {
+    // (PlayTak isn't asked for its list)
+    await page.routeWebSocket(
+      (url) => String(url).includes("/ws"),
+      () => {}
+    );
+    const me = await signInDiscord(page);
+    await seedSeek(takbotSeekID(), { name: "Ann" });
+    await openList(page);
+    await rowOf(page, "Ann").locator(".seek-join").click();
+    await answer(page, "OK");
+    await expect(rows(page).locator(".q-spinner")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Cancel" }).last().click();
+    await expect(dialog(page)).toHaveCount(0);
+    await go(page, path);
+
+    takbot(me);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.app.$store.state.game.config.discordIds),
+        { timeout: TIMEOUT }
+      )
+      .toEqual(["1", me]);
+    await page.waitForTimeout(1500);
+    await expect(dialog(page)).toBeVisible();
+    expect(new URL(page.url()).pathname).toContain(path);
+  });
+}
+
 test("a refused join says why, and the list stays", async ({ page }) => {
   const me = await signInDiscord(page);
   await seedSeek(takbotSeekID());
