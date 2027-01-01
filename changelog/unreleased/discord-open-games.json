@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Post an open Discord game for anyone to join, or join one from the new Open list. After a Discord game ends, start another with the same opponent in the same thread."
+    }
+  ]
+}
