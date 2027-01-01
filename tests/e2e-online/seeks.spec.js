@@ -672,9 +672,7 @@ for (const [what, action, name, button, shown] of [
 test("Open lists who is looking and what for", async ({ page }) => {
   await openApp(page);
   await openList(page);
-  const empty = dialog(page).getByText(
-    "Nobody is looking for a game. Start one with Create Game."
-  );
+  const empty = dialog(page).getByText("Nobody is looking for a game yet.");
   await expect(empty).toBeVisible({ timeout: TIMEOUT });
   await expect(dialog(page).locator(".game-list-tabs .q-btn")).toHaveText([
     "Open",

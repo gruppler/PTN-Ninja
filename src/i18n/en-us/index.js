@@ -926,7 +926,7 @@ export default {
     materialsThemeShown: "The theme's materials show when this closes",
     nextGameStarted: "A new game has started in this thread.",
     noChat: "Nothing has been said yet.",
-    noOpenGames: "Nobody is looking for a game. Start one with Create Game.",
+    noOpenGames: "Nobody is looking for a game yet.",
     notAtLowQuality: "Not drawn at Low quality",
     pasteCode: "Paste the code here",
     pasteMaterialsCode: "Paste materials code here",
