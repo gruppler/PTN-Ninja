@@ -924,7 +924,7 @@ test("Shift+Enter makes a new line and Esc blurs", async ({ page }) => {
 
 for (const [reason, shown] of [
   ["Slow down", "You're sending messages too quickly."],
-  ["Not allowed to post", "You can't post in that Discord channel."],
+  ["Not allowed to post", "You're not allowed to post in the Discord channel."],
 ]) {
   test(`a message refused as "${reason}" stays in the input`, async ({
     page,

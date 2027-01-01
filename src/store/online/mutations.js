@@ -79,6 +79,10 @@ export const SET_STARTING_DISCORD_GAME = (state, isStarting) => {
   state.isStartingDiscordGame = isStarting;
 };
 
+export const SET_ASKED_SEEK = (state, { stateKey, id }) => {
+  state[stateKey] = id;
+};
+
 // Empty a list's bucket, e.g. before its listener is recreated: a new
 // snapshot never reports docs that left the query while it was unlistened
 export const CLEAR_LIST = (state, stateKey) => {

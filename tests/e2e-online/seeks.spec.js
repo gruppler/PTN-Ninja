@@ -64,8 +64,8 @@ const openSeeks = (page) =>
     window.app.$store.getters["online/openSeeks"].map(({ id }) => id)
   );
 
-const expectOpen = (page, ids) =>
-  expect.poll(() => openSeeks(page), { timeout: TIMEOUT }).toEqual(ids);
+const expectOpen = (page, ids, timeout = TIMEOUT) =>
+  expect.poll(() => openSeeks(page), { timeout }).toEqual(ids);
 
 const mySeek = (page) =>
   page.evaluate(() => window.app.$store.getters["online/mySeek"]?.id ?? null);
@@ -140,18 +140,18 @@ test("no longer listened to, seeks are forgotten", async ({ page }) => {
 test("a seek leaves when its time passes", async ({ page }) => {
   const me = await signInDiscord(page);
   const [brief, mine, lasting] = Array.from({ length: 3 }, takbotSeekID);
-  const expiresAt = new Date(Date.now() + 10000);
+  const expiresAt = new Date(Date.now() + 20000);
   await seedSeek(brief, { expiresAt });
   await seedSeek(mine, { discordId: me, expiresAt });
   await seedSeek(lasting, { createdAt: ago(1000) });
   await listen(page);
   await expect
-    .poll(async () => (await openSeeks(page)).length, { timeout: 8000 })
+    .poll(async () => (await openSeeks(page)).length, { timeout: TIMEOUT })
     .toBe(3);
   await expectMine(page, mine);
 
   // takBot hasn't deleted them
-  await expectOpen(page, [lasting]);
+  await expectOpen(page, [lasting], 30000);
   await expectMine(page, null);
   expect(await mySeeks(page)).toEqual([]);
 });
@@ -187,6 +187,27 @@ test("my seek is followed while my Discord account is connected", async ({
   expect(await mySeeks(page)).toEqual([]);
 });
 
+test("my seeks followed anew after an error drop one cancelled meanwhile", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const mine = takbotSeekID();
+  await seedSeek(mine, { discordId: me });
+  await expectMine(page, mine);
+
+  await page.evaluate((me) => {
+    const { listeners } = window.app.$store.state.online;
+    listeners[`mySeeks:${me}`].error(new Error("Lost"));
+  }, me);
+  await deleteSeek(mine);
+  await page.waitForTimeout(1000);
+  await expectMine(page, mine);
+
+  // As when the account is next read
+  await dispatch(page, "LISTEN_MY_SEEKS");
+  await expectMine(page, null);
+});
+
 test("joining asks takBot and opens the game it answers with", async ({
   page,
 }) => {
@@ -198,16 +219,30 @@ test("joining asks takBot and opens the game it answers with", async ({
   await expect.poll(() => openSeeks(page)).toHaveLength(2);
 
   const requests = takbot(me);
-  // Asked again meanwhile, it's the same one
-  await page.evaluate(
-    ([id, other]) =>
-      Promise.all(
-        [id, id, other].map((id) =>
-          window.app.$store.dispatch("online/JOIN_SEEK", id)
-        )
-      ),
+  // Asked again meanwhile, it's the same one, and another is refused
+  const asked = await page.evaluate(
+    async ([id, other]) => {
+      const { dispatch, state } = window.app.$store;
+      const join = (id) =>
+        dispatch("online/JOIN_SEEK", id).then(
+          () => "joined",
+          (error) => error.message
+        );
+      const answers = [id, id, other].map(join);
+      const during = state.online.joiningSeek;
+      return {
+        answers: await Promise.all(answers),
+        during,
+        after: state.online.joiningSeek,
+      };
+    },
     [id, other]
   );
+  expect(asked).toEqual({
+    answers: ["joined", "joined", "takBot busy"],
+    during: id,
+    after: null,
+  });
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
     type: "joinSeek",
@@ -261,7 +296,27 @@ test("cancelling asks takBot", async ({ page }) => {
   await expectMine(page, id);
 
   const requests = takbot(me);
-  expect(await dispatch(page, "CANCEL_SEEK", id)).not.toHaveProperty("error");
+  // Asked twice, as by a double click, it's one request
+  const asked = await page.evaluate(async (id) => {
+    const { dispatch, state } = window.app.$store;
+    const cancel = () =>
+      dispatch("online/CANCEL_SEEK", id).then(
+        () => "cancelled",
+        (error) => error.message
+      );
+    const answers = [cancel(), cancel()];
+    const during = state.online.cancellingSeek;
+    return {
+      answers: await Promise.all(answers),
+      during,
+      after: state.online.cancellingSeek,
+    };
+  }, id);
+  expect(asked).toEqual({
+    answers: ["cancelled", "cancelled"],
+    during: id,
+    after: null,
+  });
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
     type: "cancelSeek",

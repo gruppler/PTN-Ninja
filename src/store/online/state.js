@@ -32,6 +32,10 @@ export default function () {
     avatars: {},
     // Whether takBot is being asked for a new game, until it opens or fails
     isStartingDiscordGame: false,
+    // The seeks takBot is being asked to start the game of, until it opens or
+    // fails, and to take down: their ids, or null
+    joiningSeek: null,
+    cancellingSeek: null,
     // The account signed in. Null is nobody, once `initialized`: until then it
     // isn't known who
     user: null,

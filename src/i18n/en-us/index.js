@@ -745,7 +745,7 @@ export default {
     "Missing board size": "Missing board size",
     "Name already set": "This account already has a player name.",
     "No active game": "No game is open.",
-    "Not allowed to post": "You can't post in that Discord channel.",
+    "Not allowed to post": "You're not allowed to post in the Discord channel.",
     "Not in the server": "You're not in that game's Discord server.",
     "Not signed in": "Sign in to do that.",
     "Not your Discord account": "Your Discord account can't do that.",
@@ -757,6 +757,7 @@ export default {
     "Post it in a regular channel": "TakBot couldn't post that here.",
     "Seek unavailable": "That game was already taken or is gone.",
     "Slow down": "You're sending messages too quickly.",
+    "takBot busy": "TakBot is still answering your last request.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",

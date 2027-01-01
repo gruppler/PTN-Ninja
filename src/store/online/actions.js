@@ -584,7 +584,7 @@ export const UNLISTEN_SEEKS = ({ commit, dispatch }) => {
 
 // Follow the seeks the user's Discord account put up, if it has one and they
 // aren't followed already, and no other account's
-export const LISTEN_MY_SEEKS = function ({ dispatch, state }) {
+export const LISTEN_MY_SEEKS = function ({ commit, dispatch, state }) {
   const discordId = state.user?.discordId;
   const listenerPath = discordId && MY_SEEKS_LISTENER + discordId;
   Object.keys(state.listeners)
@@ -593,6 +593,8 @@ export const LISTEN_MY_SEEKS = function ({ dispatch, state }) {
   if (!discordId || state.listeners[listenerPath]) {
     return;
   }
+  // What an earlier listener left may be gone: a new one wouldn't say so
+  commit("CLEAR_LIST", "mySeeks");
   return dispatch("LISTEN_COLLECTION", {
     converter: seekConverter,
     path: SEEKS,
@@ -610,35 +612,57 @@ export const LISTEN_MY_SEEKS = function ({ dispatch, state }) {
   });
 };
 
-// The seek being joined, per store (`this` in an action is the store)
-const seekJoins = new WeakMap();
+// What takBot is being asked about a seek, per store (`this` in an action is the
+// store): `{ id, answer }` by the state key that holds the seek's id meanwhile
+const seekRequests = new WeakMap();
 
-// Have takBot start the game of someone's seek, and open it. Only one is joined
-// at a time: asked while that's under way, it's the same one, whichever was
-// asked for
-export const JOIN_SEEK = function ({ dispatch }, id) {
-  if (!seekJoins.has(this)) {
-    const join = async () => {
-      try {
-        const result = await dispatch("REQUEST", {
-          type: "joinSeek",
-          payload: { seekId: id },
-          // It makes a thread and posts a board first
-          timeout: takbotTimeout(30000),
-        });
-        await dispatch("OPEN_DISCORD_GAME", result.gameId);
-      } finally {
-        seekJoins.delete(this);
-      }
-    };
-    seekJoins.set(this, join());
+// Ask takBot about a seek, one at a time of each kind. Asked again for the same
+// seek meanwhile, it's the same request. For another, it's refused
+const askAboutSeek = (store, { commit }, stateKey, id, ask) => {
+  if (!seekRequests.has(store)) {
+    seekRequests.set(store, {});
   }
-  return seekJoins.get(this);
+  const requests = seekRequests.get(store);
+  if (requests[stateKey]) {
+    return requests[stateKey].id === id
+      ? requests[stateKey].answer
+      : Promise.reject(new Error("takBot busy"));
+  }
+  const start = async () => {
+    try {
+      await ask();
+    } finally {
+      delete requests[stateKey];
+      commit("SET_ASKED_SEEK", { stateKey, id: null });
+    }
+  };
+  commit("SET_ASKED_SEEK", { stateKey, id });
+  requests[stateKey] = { id, answer: start() };
+  return requests[stateKey].answer;
+};
+
+// Have takBot start the game of someone's seek, and open it
+export const JOIN_SEEK = function (context, id) {
+  const { dispatch } = context;
+  return askAboutSeek(this, context, "joiningSeek", id, async () => {
+    const result = await dispatch("REQUEST", {
+      type: "joinSeek",
+      payload: { seekId: id },
+      // It makes a thread and posts a board first
+      timeout: takbotTimeout(30000),
+    });
+    await dispatch("OPEN_DISCORD_GAME", result.gameId);
+  });
 };
 
 // Have takBot take the user's own seek down. It leaves through the listeners
-export const CANCEL_SEEK = async ({ dispatch }, id) => {
-  await dispatch("REQUEST", { type: "cancelSeek", payload: { seekId: id } });
+export const CANCEL_SEEK = function (context, id) {
+  return askAboutSeek(this, context, "cancellingSeek", id, () =>
+    context.dispatch("REQUEST", {
+      type: "cancelSeek",
+      payload: { seekId: id },
+    })
+  );
 };
 
 // GAMES
