@@ -21,6 +21,7 @@ const {
   takbotGameID,
   takbotPlayers,
 } = require("./helpers");
+const { expectRowLayout } = require("../e2e/row-layout");
 
 test.describe.configure({ timeout: 60000 });
 
@@ -303,8 +304,9 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
     .toBe(tps);
   await expectRows(page, [ongoing, ended]);
 
+  // (my own name isn't said, only my opponent's)
   await page
-    .locator(".game-table tbody tr", { hasText: takbotPlayers(ongoing)[0] })
+    .locator(".game-table tbody tr", { hasText: takbotPlayers(ongoing)[1] })
     .click();
   await page.waitForFunction(
     (id) => window.app.$store.state.game.config.id === id,
@@ -313,6 +315,58 @@ test("Mine lists the Discord games you play in, ongoing first", async ({
   );
   await expect(page.locator(".game-table")).toBeHidden();
 });
+
+for (const width of [320, 375, 1280]) {
+  test(`the Discord list's rows are two lines of one height at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const { uid } = await signInRegistered(page);
+    const me = discordAccount().id;
+    await setDiscord(uid, { id: me, name: "Me" });
+    await refreshUser(page);
+    const long = "Bartholomew_Gruppler_the_Third_of_That_Name";
+    const mine = await seedGameOf([me, "1"], {
+      players: ["Myself", long],
+      tags: { komi: 2, opening: "no-edge swap" },
+    });
+    const ended = await seedGameOf(["1", me], {
+      players: ["Boris", "Myself"],
+      hasEnded: true,
+      result: "R-0",
+    });
+    const both = await seedGameOf([me, me], { players: ["Myself", "Myself"] });
+    const watched = await seedGameOf(["1", "2"], { players: ["Ann", long] });
+
+    await openList(page, "mine");
+    await expectRows(page, [both, mine, ended]);
+    // Past the opening transition
+    await page.waitForTimeout(600);
+    const list = page.locator(".game-table tbody tr");
+    const found = await expectRowLayout(list);
+    expect(
+      found.map(({ names, details, dot }) => [names.text, details.text, dot])
+    ).toEqual([
+      ["Myself vs Myself", "5x5", null],
+      [long, "5x5 · komi 2", "Player 2"],
+      ["Boris", "5x5", "Player 1"],
+    ]);
+    expect(found.map(({ result }) => !!result)).toEqual([false, false, true]);
+    for (const { board, source, timeText } of found) {
+      expect(board).not.toBeNull();
+      expect(source.part).not.toBeNull();
+      expect(timeText).toBe("now");
+    }
+    await expect(list.locator(".q-btn")).toHaveCount(0);
+
+    await selectTab(page, "Ongoing");
+    const row = list.filter({ hasText: `Ann vs ${long}` });
+    await expect(row, watched).toHaveCount(1);
+    const [{ dot }] = await expectRowLayout(row);
+    expect(dot).toBeNull();
+    await expectRowLayout(list);
+  });
+}
 
 const tabs = (page) => page.locator(".game-list-tabs .q-btn");
 

@@ -57,7 +57,7 @@
               <q-skeleton type="text" width="7rem" />
             </q-item-section>
             <q-item-section class="items-end" side>
-              <q-skeleton type="text" width="3rem" />
+              <q-skeleton type="text" width="1.5rem" />
               <q-skeleton type="text" width="3.6rem" />
             </q-item-section>
           </q-item>
@@ -156,20 +156,8 @@
               class="col q-pa-none"
               :option="cardOption(props.row)"
               no-thumbnail
-              show-ratings
-            >
-              <template v-slot:details>
-                <div class="row justify-end items-center q-gutter-x-xs">
-                  <q-icon
-                    v-if="gameTypeIcon(props.row)"
-                    :name="gameTypeIcon(props.row)"
-                  >
-                    <hint>{{ formatGameType(props.row) }}</hint>
-                  </q-icon>
-                  <span>{{ rowTimeControl(props.row) }}</span>
-                </div>
-              </template>
-            </GameSelectorOption>
+              show-source
+            />
           </div>
         </td>
         <q-td
@@ -432,7 +420,7 @@ export default {
       );
     },
     placeholderRowHeight() {
-      return this.tableView ? 57 : 75;
+      return this.tableView ? 57 : 59;
     },
     tableRows() {
       if (!this.showLoadMorePlaceholder) {
@@ -754,6 +742,9 @@ export default {
     cardOption(game) {
       return {
         value: game.id,
+        playtakID: game.id,
+        // (Recent has those that ended, but for any it says have no result)
+        playtakFinished: this.showResult,
         config: { size: game.size },
         state: {},
         tags: gameCardTags({
@@ -763,10 +754,12 @@ export default {
           rating2: this.playerRating(game, 2),
           size: game.size,
           komi: this.formatKomi(game.komiHalf),
-          opening: game.opening,
+          clock: this.rowTimeControl(game).replace(/^-$/, ""),
           result: this.showResult ? game.result : null,
           date: this.showDate ? this.toDateOrNull(game.date) : null,
         }),
+        // (only what isn't normal has an icon)
+        details: this.gameTypeIcon(game) ? [this.formatGameType(game)] : [],
       };
     },
     isTruthyFlag(value) {
@@ -878,11 +871,6 @@ export default {
     pointer-events: none;
     opacity: 0.7;
     height: 57px;
-  }
-
-  // As tall as a card with a thumbnail
-  &.cards .game-selector-option {
-    min-height: 60px;
   }
 }
 </style>

@@ -55,6 +55,19 @@ export const gameCardTags = ({ player1, player2, ...tags }) => ({
   player2: player2 || "?",
 });
 
+// What any open game's row says besides who plays, as the tags of a
+// GameSelectorOption
+export const getListedGameDetails = (game) => {
+  const tags = getTags(game);
+  return {
+    size: tags.size,
+    komi: tags.komi,
+    clock: tags.clock,
+    result: tags.result,
+    date: getDate(tags),
+  };
+};
+
 // The same for an open game, as it's listed in the store. Null for a local
 // game, or one with no players to know it by: these go by their names
 export const getListedGameTags = (game) => {
@@ -73,11 +86,7 @@ export const getListedGameTags = (game) => {
     player2,
     rating1: Number(tags.rating1) || null,
     rating2: Number(tags.rating2) || null,
-    size: tags.size,
-    komi: tags.komi,
     opening: tags.opening,
-    clock: tags.clock,
-    result: tags.result,
-    date: getDate(tags),
+    ...getListedGameDetails(game),
   });
 };

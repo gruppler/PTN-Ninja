@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { expectRowLayout } = require("./row-layout");
 
 /**
  * The Add Game dialog's Online tab lists Discord's games and PlayTak's in one
@@ -324,13 +325,49 @@ test("a PlayTak list found empty before isn't said to be while it loads again", 
   await expect(message).toBeVisible();
 });
 
-test("PlayTak cards show the details", async ({ page }) => {
-  await open(page, DIALOGS[1].route);
-  const card = dialogOf(page).locator("tbody tr", { hasText: "alice" });
-  for (const text of ["bob", "1500", "1600", "6x6", "2½", "10:0 +10"]) {
-    await expect(card).toContainText(text);
-  }
-});
+for (const width of [320, 375, 1280]) {
+  test(`PlayTak's rows are two lines of one height at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, DIALOGS[1].route);
+    const dialog = dialogOf(page);
+    // (but for the placeholders at the end of Recent)
+    const list = dialog.locator("tbody tr[tabindex]");
+    await expect(list).toHaveCount(2);
+    const ongoing = await expectRowLayout(list);
+    const alice = ongoing.find(({ names }) => names.text.includes("alice"));
+    expect(alice.names.text).toBe("alice 1500 vs bob 1600");
+    expect(alice.details.text).toBe("6x6 · komi 2½ · 10:0 +10 · Unrated");
+    for (const { timeText, result, source } of ongoing) {
+      expect(timeText).toBe("");
+      expect(result).toBeNull();
+      expect(source.part).not.toBeNull();
+    }
+
+    await selectTab(page, "Recent");
+    await expect(list).toHaveCount(20);
+    const [recent] = await expectRowLayout(list);
+    expect(recent.names.text).toBe(
+      "white5000 1700 vs a_player_with_quite_a_long_name 1800"
+    );
+    expect(recent.names.isCut).toBe(width < 600);
+    expect(recent.details.text).toBe("6x6 · komi 2 · 10:0 +10");
+    expect(recent.timeText).toBe("1h");
+    expect(recent.result).not.toBeNull();
+    await expect(list.locator(".game-thumbnail, .q-btn")).toHaveCount(0);
+    // What stands for the games to come is as tall as they are
+    const heights = await dialog
+      .locator(".playtak-load-more-row")
+      .evaluateAll((els) =>
+        els.map((el) => el.querySelector("td").clientHeight)
+      );
+    expect(heights.length).toBeGreaterThan(0);
+    for (const height of heights) {
+      expect(Math.abs(height - recent.height)).toBeLessThan(1);
+    }
+  });
+}
 
 test("PlayTak's ID field opens several games by itself", async ({ page }) => {
   await open(page, DIALOGS[1].route);

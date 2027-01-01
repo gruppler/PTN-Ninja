@@ -17,6 +17,7 @@ const {
   takbotGameID,
   takbotSeekID,
 } = require("./helpers");
+const { expectRowLayout } = require("../e2e/row-layout");
 
 test.describe.configure({ timeout: 90000 });
 
@@ -698,40 +699,49 @@ test("Open lists who is looking and what for", async ({ page }) => {
     name: "Placed",
     params: { color: "black", tps: "x4/x4/x4/1,x3 2 1" },
   });
-  for (const view of ["cards", "table"]) {
-    await expect(rows(page)).toHaveCount(3, { timeout: TIMEOUT });
-    await expect(empty).toHaveCount(0);
-    const plain = rowOf(page, "Plain");
-    await expect(plain).toContainText("6x6");
-    await expect(plain).toContainText("about 1 hour ago");
-    await expect(plain).not.toContainText("Reminder");
-    await expect(plain).not.toContainText("Flats");
-    await expect(plain.locator(".mdi-dice-3")).toBeVisible();
-    await expect(plain.locator(".mdi-checkerboard-plus")).toBeVisible();
+  await expect(rows(page)).toHaveCount(3, { timeout: TIMEOUT });
+  await expect(empty).toHaveCount(0);
+  const plain = rowOf(page, "Plain");
+  const fussy = rowOf(page, "Fussy");
+  const placed = rowOf(page, "Placed");
 
-    const fussy = rowOf(page, "Fussy");
-    for (const text of [
-      "5x5",
-      "3.5",
-      "No Swap",
-      "Flats: 25",
-      "Caps 1: 2",
-      "Caps 2: 1",
-      "Reminder: Never",
-    ]) {
-      await expect(fussy).toContainText(text);
-    }
-    await expect(fussy.locator(".mdi-account")).toBeVisible();
-    await expect(fussy.locator(".mdi-checkerboard-plus")).toHaveCount(0);
-
-    const placed = rowOf(page, "Placed");
-    await expect(placed).toContainText("4x4");
-    await expect(placed.locator(".mdi-account-outline")).toBeVisible();
-    await expect(placed.locator(".game-thumbnail")).toBeVisible();
-    if (view === "cards") {
-      await dialog(page).locator(".game-list-view").click();
-    }
+  // As cards: who and the same details as any game's row
+  for (const [row, name, details] of [
+    [plain, "Plain", "6x6"],
+    [fussy, "Fussy", "5x5 · komi 3.5"],
+    [placed, "Placed", "4x4"],
+  ]) {
+    await expect(row.locator(".game-selector-title")).toHaveText(name);
+    await expect(row.locator(".game-selector-details")).toHaveText(details);
+    await expect(row.locator(".game-thumbnail, .player-avatar")).toHaveCount(0);
   }
+  await expect(plain.locator(".relative-time")).toHaveText("1h");
+
+  // As a table: everything
+  await dialog(page).locator(".game-list-view").click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(plain).toContainText("6x6");
+  await expect(plain).toContainText("about 1 hour ago");
+  await expect(plain).not.toContainText("Reminder");
+  await expect(plain).not.toContainText("Flats");
+  await expect(plain.locator(".mdi-dice-3")).toBeVisible();
+  await expect(plain.locator(".mdi-checkerboard-plus")).toBeVisible();
+  for (const text of [
+    "5x5",
+    "3.5",
+    "No Swap",
+    "Flats: 25",
+    "Caps 1: 2",
+    "Caps 2: 1",
+    "Reminder: Never",
+  ]) {
+    await expect(fussy).toContainText(text);
+  }
+  await expect(fussy.locator(".mdi-account")).toBeVisible();
+  await expect(fussy.locator(".mdi-checkerboard-plus")).toHaveCount(0);
+  await expect(placed).toContainText("4x4");
+  await expect(placed.locator(".mdi-account-outline")).toBeVisible();
+  await expect(placed.locator(".game-thumbnail")).toBeVisible();
 });
 
 test("Join asks to confirm, then opens the game", async ({ page }) => {
@@ -983,6 +993,42 @@ test("Open isn't said to be empty before it has loaded", async ({ page }) => {
   await expect(empty).toBeVisible({ timeout: 30000 });
   await expect(progress).toBeHidden();
 });
+
+for (const width of [320, 375, 1280]) {
+  test(`Open's rows are two lines of one height at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openApp(page);
+    const long = "A_player_with_quite_a_long_name_for_any_phone";
+    const seedAll = async (me) => {
+      await seedSeek(takbotSeekID(), { name: long, params: { komi: 2.5 } });
+      await seedSeek(takbotSeekID(), {
+        name: "Placed",
+        params: { tps: "x4/x4/x4/1,x3 2 1", flats: 25, opening: "no-swap" },
+      });
+      if (me) {
+        await seedSeek(takbotSeekID(), { name: "Myself", discordId: me });
+      }
+    };
+    const expectRows = async (count) => {
+      await openList(page);
+      await expect(rows(page)).toHaveCount(count, { timeout: TIMEOUT });
+      await expect(rows(page).locator(".seek-button")).toHaveCount(count);
+      // Past the opening transition
+      await page.waitForTimeout(600);
+      const found = await expectRowLayout(rows(page));
+      expect(found.every(({ button }) => button)).toBe(true);
+      const row = found.find(({ names }) => names.text === long);
+      expect(row.names.isCut).toBe(width < 600);
+    };
+    await seedAll();
+    await expectRows(2);
+    await clearSeeks();
+    await seedAll(await signInDiscord(page));
+    await expectRows(3);
+  });
+}
 
 for (const width of [320, 375]) {
   test(`Open fits a phone, its buttons large enough to tap at ${width}px`, async ({

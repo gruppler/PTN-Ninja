@@ -3,6 +3,14 @@
     {{ invert ? tooltip : label }}
   </span>
   <span
+    v-else-if="date && short"
+    v-bind="$attrs"
+    v-on="$listeners"
+    class="relative-time text-no-wrap"
+    :title="tooltip"
+    >{{ label }}</span
+  >
+  <span
     v-else-if="date"
     v-bind="$attrs"
     v-on="$listeners"
@@ -17,6 +25,7 @@
 <script>
 import { format, formatDistanceToNow } from "date-fns";
 import { timestampToDate } from "../../utilities";
+import { shortTimeSince } from "../../utils/shortTime";
 
 export default {
   name: "relative-time",
@@ -24,6 +33,8 @@ export default {
     value: [Date, Number, String],
     textOnly: Boolean,
     invert: Boolean,
+    // "now", "5m", "3h" or "2d", for where there's little room
+    short: Boolean,
     dark: Boolean,
   },
   data() {
@@ -42,6 +53,11 @@ export default {
   },
   methods: {
     updateLabel() {
+      if (this.short) {
+        const since = shortTimeSince(this.date);
+        this.label = since ? this.$t("gameRow." + since.unit, since) : "";
+        return;
+      }
       this.label = formatDistanceToNow(this.date, { addSuffix: true });
     },
   },

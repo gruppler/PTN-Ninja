@@ -18,7 +18,7 @@
       popup-content-class="game-selector-options"
       transition-show="none"
       transition-hide="none"
-      :virtual-scroll-item-size="84"
+      :virtual-scroll-item-size="60"
       emit-value
       filled
       dense
@@ -92,20 +92,12 @@
         <GameSelectorOption
           :key="scope.opt.key"
           :option="scope.opt"
-          :show-icon="hasOnlineGames"
+          :show-source="hasOnlineGames"
           :show-close="games.length > 1"
-          show-ratings
           @close="close"
           v-bind="scope.itemProps"
           v-on="scope.itemEvents"
-        >
-          <template
-            v-if="scope.opt.tags && scope.opt.tags.clock"
-            v-slot:details
-          >
-            <span>{{ scope.opt.tags.clock }}</span>
-          </template>
-        </GameSelectorOption>
+        />
       </template>
 
       <template v-slot:append>
@@ -134,7 +126,10 @@
 <script>
 import GameSelectorOption from "./GameSelectorOption";
 import account from "../../mixins/account";
-import { getListedGameTags } from "../../utils/onlineGame";
+import {
+  getListedGameDetails,
+  getListedGameTags,
+} from "../../utils/onlineGame";
 import {
   getPlaytakConnectionState,
   getPlaytakIDFromGame,
@@ -175,20 +170,29 @@ export default {
     gameTags() {
       return this.$store.state.game.list.map(getListedGameTags);
     },
+    gameDetails() {
+      return this.$store.state.game.list.map(getListedGameDetails);
+    },
     games() {
+      const { gamesBackground = {} } = this.$store.state.online || {};
       return this.$store.state.game.list.map((game, index) => {
         const tags = this.gameTags[index];
         const playtakID = getPlaytakIDFromGame(game);
+        const config = game.config || {};
+        // As it was last on screen, or as it is now if that's since changed
+        const updatedAt = Math.max(
+          (config.seen && config.seen.updatedAt) || 0,
+          Number((gamesBackground[config.id] || {}).updatedAt) || 0
+        );
         return {
           key: (game.config && game.config.id) || game.name,
           label: tags ? "" : game.name,
-          tags,
+          tags: tags || this.gameDetails[index],
           value: index,
           config: game.config,
           state: game.state,
           editingTPS: game.editingTPS,
-          updatedAt:
-            tags && game.config.seen ? game.config.seen.updatedAt : null,
+          updatedAt: updatedAt || null,
           playtakID,
           playtakResult: playtakID ? getPlaytakResultFromGame(game) : "",
           playtakFinished: playtakID ? isPlaytakGameMainlineEnded(game) : false,

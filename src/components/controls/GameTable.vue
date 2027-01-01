@@ -131,7 +131,11 @@
               tabindex="-1"
               dense
             />
-            <GameSelectorOption class="col q-pa-none" :option="props.row" />
+            <GameSelectorOption
+              class="col q-pa-none"
+              :option="cardOption(props.row)"
+              show-source
+            />
           </div>
         </td>
       </q-tr>
@@ -465,6 +469,15 @@ export default {
         this.user,
         turnOf(game.state && game.state.tps)
       );
+    },
+    // A game as GameSelectorOption shows it
+    cardOption(game) {
+      const { player1, player2 } = game.tags;
+      return {
+        ...game,
+        label: player1 || player2 ? "" : game.name,
+        config: { ...game.config, player: this.seatOf(game), isOnline: true },
+      };
     },
     roleText(player) {
       return player !== undefined

@@ -878,6 +878,15 @@ export default {
       "Komi {komi} is not supported; using komi {usingKomi} instead.",
   },
 
+  gameRow: {
+    days: "{n}d",
+    hours: "{n}h",
+    komi: "komi {komi}",
+    minutes: "{n}m",
+    now: "now",
+    years: "{n}y",
+  },
+
   harmony: {
     analogous: "Analogous",
     complementary: "Complementary",

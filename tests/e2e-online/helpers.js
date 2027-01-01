@@ -342,11 +342,11 @@ async function seedTakbotGame(id, options = {}) {
     drawOffer = null,
     nextGameId = null,
     source = "takbot",
+    updatedAt = new Date(),
   } = options;
   takbotGames[id] = { discord, players, config, tags, tps, nextGameId };
   const [player1, player2] = players;
   const createdAt = new Date(Number(id.slice(0, 13)));
-  const updatedAt = new Date();
   await setDocument(`gamesPublic/${id}`, {
     source,
     name: "",

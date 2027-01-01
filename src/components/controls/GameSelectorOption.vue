@@ -7,22 +7,16 @@
     <q-item-section v-if="!noThumbnail" side>
       <div class="relative-position">
         <GameThumbnail
-          v-if="option.editingTPS"
-          :tps="option.editingTPS"
+          v-if="thumbnail"
+          v-bind="thumbnail"
           :config="option.config"
+          :height="44"
+          :width="44"
           class="rounded-borders"
         />
-        <GameThumbnail
-          v-else-if="option.state.tps"
-          :tps="option.state.tps"
-          :hl="option.state.ply"
-          :plyIsDone="option.state.plyIsDone"
-          :config="option.config"
-          class="rounded-borders"
-        />
-        <div v-else style="width: 60px; height: 60px" />
+        <div v-else class="game-selector-no-board" />
         <q-badge
-          v-if="hasBadge"
+          v-if="unseen"
           :text-color="primaryFG"
           :label="unseen"
           floating
@@ -31,174 +25,130 @@
     </q-item-section>
     <q-item-section class="fg-inherit">
       <div class="game-selector-text">
-        <div class="game-selector-names">
-          <!-- Where the game is from, at the start of the title -->
-          <q-icon
-            v-if="hasIcon"
-            :name="icon"
-            :color="iconColor"
-            class="game-selector-source"
-            :class="{ 'is-offline': isPlaytakOption && !isPlaytakConnected }"
+        <!-- Who plays, and when they last did -->
+        <div class="game-selector-line">
+          <span
+            v-if="opponent"
+            class="game-selector-dot"
+            :class="'is-player' + opponent"
+            :title="$t('Player' + opponent)"
           />
-          <div class="game-selector-title">
-            <slot name="title" />
-            <q-item-label v-if="option.label">{{ option.label }}</q-item-label>
-            <template v-if="option.tags">
-              <q-item-label
-                v-if="option.tags.player1"
-                class="game-selector-player fg-inherit"
-              >
-                <q-icon name="player1">
-                  <hint>{{ $t("Player1") }}</hint>
-                </q-icon>
-                <span class="ellipsis" :title="option.tags.player1">{{
-                  option.tags.player1
-                }}</span>
-                <span
-                  v-if="showRatings && option.tags.rating1"
-                  class="text-bold"
-                >
-                  {{ option.tags.rating1 }}
-                </span>
-              </q-item-label>
-              <q-item-label
-                v-if="option.tags.player2"
-                class="game-selector-player fg-inherit"
-              >
-                <q-icon name="player2">
-                  <hint>{{ $t("Player2") }}</hint>
-                </q-icon>
-                <span class="ellipsis" :title="option.tags.player2">{{
-                  option.tags.player2
-                }}</span>
-                <span
-                  v-if="showRatings && option.tags.rating2"
-                  class="text-bold"
-                >
-                  {{ option.tags.rating2 }}
-                </span>
-              </q-item-label>
-            </template>
-            <q-item-label v-if="datetime" class="q-pt-xs fg-inherit">
-              <relative-time :value="datetime" class="fg-inherit" />
-            </q-item-label>
+          <div class="game-selector-title ellipsis" :title="title">
+            {{ title }}
+          </div>
+          <div class="game-selector-time">
+            <relative-time v-if="datetime" :value="datetime" short />
           </div>
         </div>
-        <div class="game-selector-details">
-          <div class="game-selector-rules">
-            <GameRules :komi="komi" :opening="opening" inline />
-            <span class="text-bold">
-              {{ option.config.size || option.tags.size }}x{{
-                option.config.size || option.tags.size
-              }}
-            </span>
+        <!-- What they play, how it ended, and where it's from -->
+        <div class="game-selector-line">
+          <div class="game-selector-details ellipsis" :title="details">
+            {{ details }}
           </div>
-          <slot name="details" />
-          <div v-if="uiOptions.length" class="game-selector-ui-options">
-            <q-icon v-for="o in uiOptions" :key="o.key" :name="o.icon">
-              <hint>{{ $t(o.label) }}</hint>
-            </q-icon>
+          <Result v-if="result" :result="result" />
+          <div v-if="showSource" class="game-selector-source">
+            <q-icon
+              v-if="icon"
+              :name="icon"
+              :color="iconColor"
+              :class="{ 'is-offline': isPlaytakOffline }"
+            />
           </div>
-          <Result
-            v-if="option.tags && option.tags.result"
-            :result="option.tags.result"
-          />
         </div>
       </div>
     </q-item-section>
-    <q-item-section v-if="showClose" class="fg-inherit" side>
-      <q-btn @click.stop="close" icon="close" flat dense />
+    <q-item-section
+      v-if="showClose || $scopedSlots.action"
+      class="game-selector-action fg-inherit"
+      side
+    >
+      <slot name="action">
+        <q-btn @click.stop="close" icon="close" flat dense />
+      </slot>
     </q-item-section>
   </q-item>
 </template>
 
 <style lang="scss">
+// The height of its board, its two lines, or its button on a phone
+$row-height: 44px;
+
 .game-selector-option {
-  // A file's name without spaces, on a narrow screen
-  .q-item__label {
-    overflow-wrap: anywhere;
+  // (GameSelector's `virtual-scroll-item-size` is this and the padding)
+  height: $row-height + 16px;
+  .game-list-table & {
+    height: $row-height;
+    min-height: 0;
   }
+
+  .q-item__section--side {
+    padding-right: 12px;
+  }
+  .game-selector-action {
+    padding: 0 0 0 8px;
+  }
+
+  // (its section would let it grow past the edge)
   .game-selector-text {
-    // (its section would let it grow past the edge)
     width: 100%;
+  }
+  .game-selector-line {
     display: flex;
     align-items: center;
-    column-gap: 16px;
+    column-gap: 8px;
+    height: $row-height / 2;
+    line-height: $row-height / 2;
   }
-  .game-selector-names {
+  .game-selector-title,
+  .game-selector-details {
     flex: 1 1 0;
     min-width: 0;
-    display: flex;
-    align-items: flex-start;
-    column-gap: 4px;
   }
-  .game-selector-title {
-    flex: 1 1 auto;
-    min-width: 0;
+  .game-selector-details,
+  .game-selector-time {
+    font-size: 13px;
+  }
+
+  // The color that the opponent plays
+  .game-selector-dot {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 1px solid;
+    border-radius: 50%;
+    &.is-player1 {
+      background-color: var(--q-color-player1);
+    }
+    &.is-player2 {
+      background-color: var(--q-color-player2);
+    }
+  }
+
+  // Both lines' ends keep their places, whatever a game has to put there
+  .game-selector-time {
+    flex: none;
+    width: 34px;
+    text-align: right;
   }
   .game-selector-source {
     flex: none;
-    height: 1.2em;
-    &.is-offline {
+    display: flex;
+    width: 18px;
+    font-size: 18px;
+    .is-offline {
       opacity: 0.4;
     }
   }
-  // On one line, its name cut short if need be
-  .game-selector-player {
-    display: flex;
-    align-items: center;
-    column-gap: 4px;
-    .q-icon,
-    .text-bold {
-      flex: none;
-    }
-  }
-  .game-selector-details {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-  }
-  .game-selector-rules,
-  .game-selector-ui-options {
-    display: flex;
-    align-items: center;
-    gap: 4px 8px;
-  }
-  .game-selector-ui-options {
-    margin-top: 4px;
-    column-gap: 4px;
-  }
-
-  // On a phone the details go under the names, on as many lines as they need,
-  // unless both fit side by side
-  @media (max-width: $breakpoint-xs-max) {
-    .game-selector-text {
-      flex-wrap: wrap;
-      row-gap: 4px;
-    }
-    .game-selector-names {
-      flex-basis: auto;
-      max-width: 100%;
-    }
-    .game-selector-details {
-      flex-flow: row wrap;
-      align-items: center;
-      max-width: 100%;
-      gap: 4px 8px;
-      .result,
-      .game-selector-ui-options {
-        margin: 0;
-      }
-    }
-    .relative-time {
-      white-space: normal !important;
-    }
-    // (its parts flow with the other details)
-    .game-selector-rules {
-      display: contents;
-    }
-    .game-rules {
-      flex-wrap: wrap;
+  .result {
+    flex: none;
+    margin: 0;
+    font-size: 12px;
+    line-height: 18px;
+    height: 18px;
+    .player1,
+    .player2 {
+      padding-top: 0;
+      padding-bottom: 0;
     }
   }
 
@@ -207,15 +157,16 @@
     @media (max-width: $breakpoint-xs-max) {
       padding-left: 8px;
       padding-right: 4px;
-      .q-item__section--side {
-        padding-right: 8px;
-      }
-      .q-item__section--main ~ .q-item__section--side {
-        padding: 0;
+      .game-selector-action {
+        padding-left: 4px;
       }
     }
   }
 
+  .game-selector-no-board {
+    width: $row-height;
+    height: $row-height;
+  }
   .game-thumbnail {
     border: 1px solid;
     border-color: var(--q-color-bg);
@@ -225,24 +176,32 @@
 
 <script>
 import GameThumbnail from "./GameThumbnail";
-import GameRules from "./GameRules";
 import Result from "../PTN/Result";
 
-import { uiOptions } from "../../dialogs/GameInfo";
+import ResultTag from "../../Game/PTN/Result";
 import {
   getPlaytakConnectionState,
   getPlaytakStatusColor,
   normalizePlaytakResult,
 } from "../../store/game/playtak";
 
+/**
+ * A game as a row of a list: who plays and when they last did, over what they
+ * play, how it ended and where it's from. Each is on one line, so every row is
+ * as tall as the next. An `action` slot takes the place of the close button.
+ *
+ * The option is known by its `label` if it has one, or else by the players in
+ * its `tags`: only the opponent, if `config.player` is the viewer's seat.
+ * `details` are any more texts for the second line.
+ */
 export default {
   name: "GameSelectorOption",
-  components: { GameRules, GameThumbnail, Result },
+  components: { GameThumbnail, Result },
   props: {
     option: Object,
-    showIcon: Boolean,
+    // Leave room for where each game is from
+    showSource: Boolean,
     showClose: Boolean,
-    showRatings: Boolean,
     // For lists whose games have no board to show
     noThumbnail: Boolean,
   },
@@ -252,23 +211,73 @@ export default {
     };
   },
   computed: {
+    config() {
+      return this.option.config || {};
+    },
+    tags() {
+      return this.option.tags || {};
+    },
+    thumbnail() {
+      const { editingTPS, state } = this.option;
+      if (editingTPS) {
+        return { tps: editingTPS };
+      }
+      return state && state.tps
+        ? { tps: state.tps, hl: state.ply, plyIsDone: state.plyIsDone }
+        : null;
+    },
+    // The player that isn't the viewer: 1 or 2, or 0 in a game that the viewer
+    // watches, or plays against themselves
+    opponent() {
+      const { player, discordIds: ids } = this.config;
+      const playsBoth = Array.isArray(ids) && ids[0] && ids[0] === ids[1];
+      return !this.option.label && player && !playsBoth ? 3 - player : 0;
+    },
+    title() {
+      if (this.option.label) {
+        return this.option.label;
+      }
+      const [player1, player2] = [1, 2].map((player) =>
+        [this.tags["player" + player] || "?", this.tags["rating" + player]]
+          .filter(Boolean)
+          .join(" ")
+      );
+      return this.opponent
+        ? [player1, player2][this.opponent - 1]
+        : this.$t("vs", { player1, player2 });
+    },
+    details() {
+      const size = this.config.size || this.tags.size;
+      const komi = this.tags.komi || this.config.komi;
+      return [
+        size && `${size}x${size}`,
+        komi && String(komi) !== "0" && this.$t("gameRow.komi", { komi }),
+        this.tags.clock,
+        ...(this.option.details || []),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    },
+    // None if it's still played, which PlayTak writes as 0-0
+    result() {
+      const { result } = this.tags;
+      if (!result || typeof result !== "string") {
+        return result || null;
+      }
+      try {
+        return /^\s*0\s*-\s*0/.test(result) ? null : ResultTag.parse(result);
+      } catch (error) {
+        return null;
+      }
+    },
+    // When the last move was made, as far as the list knows
+    datetime() {
+      return this.option.updatedAt || this.tags.date || this.option.createdAt;
+    },
     playtakID() {
-      const game = this.option;
-      const config = game && game.config;
       return String(
-        (config && config.playtakID) || (game && game.playtakID) || ""
+        this.config.playtakID || this.option.playtakID || ""
       ).trim();
-    },
-    playtakResult() {
-      const game = this.option;
-      return normalizePlaytakResult(game && game.playtakResult);
-    },
-    playtakFinished() {
-      const game = this.option;
-      return !!(game && game.playtakFinished);
-    },
-    isPlaytakOption() {
-      return !!this.playtakID && !this.playtakFinished;
     },
     isPlaytakConnected() {
       return (
@@ -276,75 +285,48 @@ export default {
         this.playtakConnectionState.ongoing
       );
     },
+    isPlaytakOffline() {
+      return (
+        Boolean(this.playtakID) &&
+        !this.option.playtakFinished &&
+        !this.isPlaytakConnected
+      );
+    },
     icon() {
-      let game = this.option;
-      if (this.isPlaytakOption) {
+      if (this.playtakID) {
         return "playtak";
       }
-      if (game.config.isOnline) {
-        return this.$store.getters["ui/onlineGameIcon"](game);
-      } else {
-        return null;
-      }
-    },
-    hasIcon() {
-      return this.showIcon && Boolean(this.icon);
-    },
-    hasBadge() {
-      return this.hasIcon && Boolean(this.unseen);
-    },
-    // How many new moves there are, or that something else changed
-    unseen() {
-      const unseen = this.option.config.unseen;
-      return unseen === true ? "!" : unseen;
-    },
-    primaryFG() {
-      return this.$store.state.ui.theme.primaryDark ? "textLight" : "textDark";
-    },
-    komi() {
-      return (
-        (this.option.tags && this.option.tags.komi) ||
-        (this.option.config && this.option.config.komi)
-      );
-    },
-    opening() {
-      return (
-        (this.option.tags && this.option.tags.opening) ||
-        (this.option.config && this.option.config.opening)
-      );
-    },
-    datetime() {
-      return (
-        (this.option.tags && this.option.tags.date) ||
-        this.option.updatedAt ||
-        this.option.createdAt
-      );
-    },
-    uiOptions() {
-      return this.option.config
-        ? uiOptions.filter((o) => this.option.config[o.key])
-        : [];
+      // (as a game without a seat has it, since a seat has an icon of its own)
+      return this.config.isOnline
+        ? this.$store.getters["ui/onlineGameIcon"]({
+            ...this.option,
+            config: { ...this.config, player: 0 },
+          })
+        : null;
     },
     iconColor() {
-      if (this.isPlaytakOption) {
+      if (this.playtakID) {
         return getPlaytakStatusColor({
           playtakID: this.playtakID,
-          playtakResult: this.playtakResult,
-          finished: this.playtakFinished,
+          playtakResult: normalizePlaytakResult(this.option.playtakResult),
+          finished: Boolean(this.option.playtakFinished),
           connected: this.isPlaytakConnected,
         });
       }
       return this.option.value === 0 ? "primary" : null;
     },
-    isLastGame() {
-      return this.$store.state.game.list.length === 1;
+    // How many new moves there are, or that something else changed
+    unseen() {
+      const { unseen } = this.config;
+      return unseen === true ? "!" : unseen;
+    },
+    primaryFG() {
+      return this.$store.state.ui.theme.primaryDark ? "textLight" : "textDark";
     },
   },
   methods: {
     close() {
-      if (this.showClose) {
-        this.$emit("close", this.option.value);
-      }
+      this.$emit("close", this.option.value);
     },
   },
 };

@@ -94,51 +94,20 @@
         </template>
 
         <td v-else :colspan="visibleColumns.length">
-          <div class="seek-card">
-            <PlayerAvatar
-              :value="props.row.name"
-              :src="props.row.avatar"
-              size="lg"
-              style="font-size: 38px"
-            />
-            <GameSelectorOption
-              class="seek-offer q-pa-none"
-              :option="props.row"
-              no-thumbnail
-            >
-              <template v-slot:title>
-                <q-item-label class="game-selector-player fg-inherit">
-                  <q-icon :name="props.row.colorIcon">
-                    <hint>{{ props.row.colorLabel }}</hint>
-                  </q-icon>
-                  <span class="ellipsis" :title="props.row.name">{{
-                    props.row.name
-                  }}</span>
-                </q-item-label>
-              </template>
-              <template v-slot:details>
-                <div
-                  v-for="text in props.row.extras"
-                  :key="text"
-                  class="text-no-wrap"
-                >
-                  {{ text }}
-                </div>
-                <GameThumbnail
-                  v-if="props.row.config.tps"
-                  :tps="props.row.config.tps"
-                  :config="props.row.config"
-                  class="rounded-borders"
-                />
-              </template>
-            </GameSelectorOption>
-            <q-btn
-              v-if="isKnown"
-              v-bind="buttonFor(props.row)"
-              @click="act(props.row)"
-              unelevated
-            />
-          </div>
+          <GameSelectorOption
+            class="q-pa-none"
+            :option="cardOption(props.row)"
+            no-thumbnail
+            show-source
+          >
+            <template v-if="isKnown" v-slot:action>
+              <q-btn
+                v-bind="buttonFor(props.row, $q.screen.xs)"
+                @click="act(props.row)"
+                unelevated
+              />
+            </template>
+          </GameSelectorOption>
         </td>
       </q-tr>
     </template>
@@ -324,6 +293,15 @@ export default {
         this.$store.dispatch("online/UNLISTEN_SEEKS");
       }
     },
+    // A seek as GameSelectorOption shows it: a game known by its poster. The
+    // table says the rest of what it asks for
+    cardOption({ name, createdAt, config }) {
+      return {
+        label: name,
+        createdAt,
+        config: { ...config, source: "takbot", isOnline: true },
+      };
+    },
     colorOf(color) {
       const [player, label] = {
         white: [1, "Player1"],
@@ -463,17 +441,10 @@ export default {
 
 <style lang="scss">
 .seek-list {
-  // On a narrow screen a wide button goes under the offer
-  .seek-card {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px 12px;
-  }
-  .seek-offer {
-    flex: 1 1 130px;
-    min-width: 0;
+  // One width, so that the rows' times line up beside them
+  &.cards .seek-join,
+  &.cards .seek-cancel {
+    min-width: 88px;
   }
 
   // In reach however wide the table is

@@ -4,6 +4,7 @@
 const { test, expect } = require("@playwright/test");
 const {
   FIRESTORE,
+  connectDiscord,
   createAccount,
   deleteTakbotGame,
   seedTakbotGame,
@@ -13,6 +14,7 @@ const {
   takbotGameID,
   takbotPlayers,
 } = require("./helpers");
+const { expectRowLayout } = require("../e2e/row-layout");
 
 test.describe.configure({ timeout: 90000 });
 
@@ -298,6 +300,10 @@ test("nothing but the badge tells of a background game", async ({ page }) => {
   expect((await listedIDs(page))[0]).toBe(a);
 });
 
+const optionRows = (page) => page.locator(".game-selector-option");
+
+const field = (page) => page.locator(".game-selector .q-field__native");
+
 /** Show a Discord game with much to say of it among the open games */
 async function openWide(page) {
   const id = takbotGameID();
@@ -305,7 +311,7 @@ async function openWide(page) {
   const plies = ["b2", "d4"];
   await seedTakbotGame(id, {
     plies,
-    players: ["Its_Just_Boris_2", "Bartholomew_Gruppler"],
+    players: ["Its_Just_Boris_2", "Bartholomew_Gruppler_the_Third"],
     tags: { komi: 1, opening: "no-edge swap" },
   });
   await openApp(page);
@@ -320,65 +326,49 @@ async function openWide(page) {
   await importPTN(
     page,
     "A PlayTak file",
-    `[PlayTakID "869820"]\n[Player1 "Its_Just_Boris_2"]\n[Player2 "Bartholomew_Gruppler"]\n[Rating1 "1500"]\n[Rating2 "1600"]\n[Size "6"]\n[Komi "2"]\n[Opening "no-edge swap"]\n[Clock "10:0 +10"]\n[Result "R-0"]\n\n1. a1 f6\n`
+    `[PlayTakID "869820"]\n[Player1 "Its_Just_Boris_2"]\n[Player2 "Bartholomew_Gruppler_the_Third"]\n[Rating1 "1500"]\n[Rating2 "1600"]\n[Size "6"]\n[Komi "2"]\n[Opening "no-edge swap"]\n[Clock "10:0 +10"]\n[Result "R-0"]\n\n1. a1 f6\n`
   );
 }
 
-for (const width of [320, 375]) {
-  test(`the selector's rows fit a screen ${width}px wide`, async ({ page }) => {
+for (const width of [320, 375, 1280]) {
+  test(`the selector's rows are two lines of one height at ${width}px`, async ({
+    page,
+  }) => {
     await openWide(page);
     await page.setViewportSize({ width, height: 700 });
-    await page.locator(".game-selector .q-field__native").click();
-    const rows = page.locator(".game-selector-option");
+    await field(page).click();
+    const rows = optionRows(page);
     await expect(rows).toHaveCount((await listedIDs(page)).length);
-    const found = await rows.evaluateAll((els) =>
-      els.map((el) => {
-        // (a file without a date has no time)
-        const time = (
-          el.querySelector(".relative-time") || el
-        ).getBoundingClientRect();
-        const names = el.querySelector(".q-item__label").parentElement;
-        const bounds = el.getBoundingClientRect();
-        return {
-          text: el.innerText.replace(/\s+/g, " "),
-          height: Math.round(bounds.height),
-          names: Math.round(names.getBoundingClientRect().width),
-          // Past the row's edge, or over the button that closes the game
-          overflow: Math.max(
-            el.scrollWidth - el.clientWidth,
-            ...[...names.closest(".q-item__section").querySelectorAll("*")].map(
-              (part) =>
-                Math.floor(part.getBoundingClientRect().right) -
-                Math.ceil(
-                  el.querySelector(".q-btn").getBoundingClientRect().left
-                )
-            )
-          ),
-          isTimeInside:
-            time.bottom <= bounds.bottom && time.right <= bounds.right,
-        };
-      })
+    const found = await expectRowLayout(rows);
+    expect(found.every(({ button }) => button)).toBe(true);
+
+    const [playtak, local, discord] = found;
+    const players =
+      "Its_Just_Boris_2 1500 vs Bartholomew_Gruppler_the_Third 1600";
+    expect(playtak.names.text).toBe(players);
+    expect(playtak.details.text).toBe("6x6 · komi 2 · 10:0 +10");
+    expect(local.names.text).toBe("PlayTak_game_between_two_very_long_names");
+    expect(local.details.text).toBe("6x6 · komi 2");
+    expect(discord.names.text).toBe(
+      "Its_Just_Boris_2 vs Bartholomew_Gruppler_the_Third"
     );
-    for (const row of found) {
-      const message = JSON.stringify(row);
-      // (the unnamed game's "6x6" needs less, and shares its line)
-      if (row.text !== "6x6 6x6") {
-        expect(row.names, message).toBeGreaterThanOrEqual(115);
-      }
-      expect(row.height, message).toBeLessThanOrEqual(160);
-      expect(row.overflow, message).toBeLessThanOrEqual(0);
-      expect(row.isTimeInside, message).toBe(true);
+    expect(discord.details.text).toBe("5x5 · komi 1");
+    expect(discord.timeText).toBe("now");
+    for (const { names } of [playtak, local, discord]) {
+      expect(names.isCut, names.text).toBe(width < 600);
     }
-    // The Discord game with a komi and an opening is among them
-    expect(found.map(({ text }) => text).join(" | ")).toMatch(
-      /Its_Just_Boris_2 .*ago.* 1 .*No-Edge.*5x5/
-    );
+    // What one lacks doesn't move what the others have
+    expect([playtak, local, discord].map(({ result }) => !!result)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(Math.abs(playtak.result.right - local.result.right)).toBeLessThan(1);
+    expect(
+      [playtak, local, discord].map(({ source }) => !!source.part)
+    ).toEqual([true, false, true]);
   });
 }
-
-const optionRows = (page) => page.locator(".game-selector-option");
-
-const field = (page) => page.locator(".game-selector .q-field__native");
 
 /** Close the game selector's list, or stop searching it */
 async function closeSelector(page) {
@@ -436,28 +426,36 @@ test("the selector lists online games as their tables do, and local ones by name
   await expect(rows).toHaveCount(names.length);
 
   const playtak = rows.nth(0);
-  for (const text of ["alice", "1500", "bob", "1600", "10:0 +10", "6x6"]) {
-    await expect(playtak).toContainText(text);
-  }
+  await expect(playtak.locator(".game-selector-title")).toHaveText(
+    "alice 1500 vs bob 1600"
+  );
+  await expect(playtak.locator(".game-selector-details")).toHaveText(
+    "6x6 · komi 2 · 10:0 +10"
+  );
   await expect(playtak).not.toContainText("PlayTak file");
   await expect(playtak.locator(".result")).toHaveText(/R\s*0/);
-  await expect(playtak.locator(".relative-time")).toContainText("ago");
+  const time = playtak.locator(".relative-time");
+  await expect(time).toHaveText(/^\d+y$/);
+  await expect(time).toHaveAttribute("title", /Mar \d, 2024 \d+:\d\d[AP]M/);
   await expect(playtak.locator(".q-btn")).toHaveCount(1);
 
   const local = rows.nth(1);
-  await expect(local).toContainText("Our file");
+  await expect(local.locator(".game-selector-title")).toHaveText("Our file");
+  await expect(local.locator(".game-selector-details")).toHaveText(
+    "6x6 · komi 2 · 10:0 +10"
+  );
+  await expect(local.locator(".result")).toHaveText(/R\s*0/);
   await expect(local).not.toContainText("alice");
 
   for (const [row, id, players] of [
     [rows.nth(2), a, [whiteA, blackA]],
     [rows.nth(3), b, [whiteB, blackB]],
   ]) {
-    for (const player of players) {
-      await expect(row).toContainText(player);
-    }
-    await expect(row, id).not.toContainText(" vs ");
-    await expect(row).toContainText("5x5");
-    await expect(row.locator(".relative-time")).toContainText("ago");
+    await expect(row.locator(".game-selector-title"), id).toHaveText(
+      players.join(" vs ")
+    );
+    await expect(row.locator(".game-selector-details")).toHaveText("5x5");
+    await expect(row.locator(".relative-time")).toHaveText("now");
     await expect(row.locator(".q-btn")).toHaveCount(1);
   }
   await closeSelector(page);
@@ -479,7 +477,7 @@ test("the selector lists online games as their tables do, and local ones by name
   await search("Our file", ["Our file"]);
 });
 
-test("an online game's row has its icon in the title, and its badge on the board", async ({
+test("an online game's row ends with its source, and has its badge on the board", async ({
   page,
 }) => {
   const { b } = await openTwo(page);
@@ -490,38 +488,101 @@ test("an online game's row has its icon in the title, and its badge on the board
   const rows = optionRows(page);
   const local = rows.filter({ hasText: "Our file" });
   const online = rows.filter({ hasText: takbotPlayers(b)[0] });
-  const icon = online.locator(".game-selector-source");
-  await expect(icon).toHaveCount(1);
+  const source = ".game-selector-source .q-icon";
+  await expect(online.locator(source)).toHaveCount(1);
+  expect(await online.locator(source).evaluate((el) => el.__vue__.name)).toBe(
+    "discord"
+  );
   await expect(online.locator(".q-badge")).toHaveText("1");
-  await expect(local.locator(".game-selector-source, .q-badge")).toHaveCount(0);
+  await expect(local.locator(`${source}, .q-badge`)).toHaveCount(0);
 
-  // A name too long for its line can still be read
-  expect(
-    await online
-      .locator(".game-selector-player .ellipsis")
-      .evaluateAll((els) => els.map((el) => el.title))
-  ).toEqual(takbotPlayers(b));
-
-  const sections = (row) => row.locator(".q-item__section");
-  expect(await sections(online).count()).toBe(await sections(local).count());
-  const box = (row, selector) => row.locator(selector).boundingBox();
-  const [source, title, badge, board, localTitle] = await Promise.all([
-    icon.boundingBox(),
-    online.locator(".q-icon").nth(1).boundingBox(),
-    box(online, ".q-badge"),
-    box(online, ".game-thumbnail"),
-    box(local, ".game-selector-title"),
-  ]);
-  // It starts where a local game's title does, level with the first line
-  expect(Math.abs(source.x - localTitle.x)).toBeLessThan(2);
-  expect(title.x).toBeGreaterThan(source.x + source.width);
-  const middle = ({ y, height }) => y + height / 2;
-  expect(Math.abs(middle(source) - middle(title))).toBeLessThan(3);
+  await expectRowLayout(rows);
+  const [[{ badge, board, names }], [{ names: localNames }]] =
+    await Promise.all([expectRowLayout(online), expectRowLayout(local)]);
+  expect(Math.abs(names.left - localNames.left)).toBeLessThan(1);
+  expect(Math.round(board.right - board.left)).toBe(44);
   // On the board's top right corner
-  expect(badge.x).toBeLessThan(board.x + board.width);
-  expect(badge.x + badge.width).toBeGreaterThan(board.x + board.width);
-  expect(badge.y).toBeLessThan(board.y);
-  expect(badge.y + badge.height).toBeGreaterThan(board.y);
+  expect(badge.left).toBeLessThan(board.right);
+  expect(badge.right).toBeGreaterThan(board.right);
+  expect(badge.top).toBeLessThan(board.top);
+  expect(badge.bottom).toBeGreaterThan(board.top);
+});
+
+test("a game with new moves says when the last was made", async ({ page }) => {
+  const [a, b] = [takbotGameID(), takbotGameID()];
+  const updatedAt = new Date(Date.now() - 3.5 * 36e5);
+  await seedTakbotGame(b, { plies: PLIES, updatedAt });
+  await seedTakbotGame(a, { plies: PLIES });
+  await openApp(page);
+  for (const id of [b, a]) {
+    await dispatch(page, "online/OPEN_GAME", { id });
+    await waitForGame(page, id);
+    await expectPlies(page, PLIES);
+  }
+  const time = optionRows(page)
+    .filter({ hasText: takbotPlayers(b)[0] })
+    .locator(".relative-time");
+  await field(page).click();
+  await expect(time).toHaveText("3h");
+  await closeSelector(page);
+
+  await setTakbotPlies(b, [...PLIES, "d4"]);
+  await expect(selectorBadge(page)).toHaveText("1", { timeout: TIMEOUT });
+  await field(page).click();
+  await expect(time).toHaveText("now");
+});
+
+test("my own games show my opponent, in their color", async ({ page }) => {
+  const me = `${Date.now()}`;
+  await signIn(page, await createAccount(uniqueName("Me")));
+  await connectDiscord(page, me);
+  const games = [
+    // Who plays, and the row's first line and dot
+    [[me, "1"], ["Myself", "Boris"], "Boris 1720", "Player 2"],
+    [["1", me], ["Boris", "Myself"], "Boris 1850", "Player 1"],
+    [["1", "2"], ["Ann", "Bea"], "Ann 1850 vs Bea 1720", null],
+    [[me, me], ["Myself", "Myself"], "Myself 1850 vs Myself 1720", null],
+  ];
+  const ids = [];
+  for (const [discordIds, players] of games) {
+    const id = takbotGameID();
+    ids.push(id);
+    await seedTakbotGame(id, {
+      plies: PLIES,
+      players,
+      config: { discordIds },
+      tags: { rating1: 1850, rating2: 1720 },
+    });
+    await dispatch(page, "online/OPEN_GAME", { id });
+    await waitForGame(page, id);
+    await expectPlies(page, PLIES);
+  }
+  const listed = await listedIDs(page);
+  await field(page).click();
+  const found = await expectRowLayout(optionRows(page));
+  for (const [i, [, , text, dot]] of games.entries()) {
+    const row = found[listed.indexOf(ids[i])];
+    expect(row.names.text).toBe(text);
+    expect(row.dot).toBe(dot);
+    expect(row.source.part).not.toBeNull();
+  }
+  // The dot is the theme's color for that player
+  const colors = await optionRows(page)
+    .locator(".game-selector-dot")
+    .evaluateAll((els) =>
+      els.map((el) => getComputedStyle(el).backgroundColor)
+    );
+  const themed = await page.evaluate(() =>
+    ["player1", "player2"].map((name) => {
+      const el = document.body.appendChild(document.createElement("i"));
+      el.style.color = `var(--q-color-${name})`;
+      const { color } = getComputedStyle(el);
+      el.remove();
+      return color;
+    })
+  );
+  // (the game opened last is first)
+  expect(colors).toEqual(themed);
 });
 
 test("closing a game found by a search closes that game", async ({ page }) => {
