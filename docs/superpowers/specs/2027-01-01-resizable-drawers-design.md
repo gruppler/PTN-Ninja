@@ -39,7 +39,8 @@ a bigger board can't give the drawers less.
 ## Design
 
 - **Handle.** The last child of each `q-drawer` in `src/layouts/Main.vue`:
-  6 px wide, full height, on the inner edge (the left drawer's right edge,
+  6 px wide (4 px on the left drawer, whose list has its 10 px scrollbar
+  under it), full height, on the inner edge (the left drawer's right edge,
   the right drawer's left edge), `cursor: col-resize`, above the drawer's
   contents. Rendered only while that drawer is docked beside the board, not
   while it overlays it, so it never competes with swipe-to-close. A hint
@@ -48,8 +49,13 @@ a bigger board can't give the drawers less.
   width at the drag's start plus the pointer's travel (minus it, for the
   right drawer), clamped, drives the drawer's `:width` through a local
   value. On release it is saved and the local value cleared.
-- **Limits.** At least 280 px and at most a third of the window's width;
-  if a third is less than 280, a third wins.
+- **Limits.** At least 280 px and at most a third of the window's width.
+  Where a third is less than 280 (windows up to 839 px) there is nothing to
+  choose: no handle, and the automatic width whatever is saved. With both
+  drawers open, a drag also stops just short of the width at which they
+  would overlay the board.
+- **One drag at a time.** With two fingers on both handles, the second is
+  ignored until it is lifted.
 - **Storage.** Two `ui` settings, `leftDrawerWidth` and `rightDrawerWidth`,
   default `null` (automatic), saved with `ui/SET_UI` on release only and
   registered as never synced. A saved width is clamped again whenever it is
@@ -58,9 +64,11 @@ a bigger board can't give the drawers less.
 - **When drawers overlay the board.** Today's thresholds assume 300 px
   drawers: 1025 px with both open, 600 px with one. They become the open
   drawers' widths plus the room the board is left today: both open, left +
-  right + 425; one open, its width + 300. At the automatic widths these
+  right + 425; one open, its width + 300, and never less than 600. At the automatic widths these
   are exactly today's numbers.
-- **Double-click** clears that drawer's saved width.
+- **Double-click** clears that drawer's saved width. Where the automatic
+  width would make the drawers overlay the board, the widest that doesn't is
+  saved instead, so a reset never hides them.
 - **The board** already re-fits itself when its space changes; it holds
   still while the space keeps changing and settles after the drag pauses.
 - **Embeds** (`src/layouts/Embed.vue`) are untouched.

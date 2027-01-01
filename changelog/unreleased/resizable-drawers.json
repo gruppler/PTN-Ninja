@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Drag the inner edge of a side panel to resize it. Double-click the edge to reset."
+    }
+  ]
+}

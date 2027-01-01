@@ -5,17 +5,26 @@
  */
 
 const MIN_WIDTH = 280;
-// A window no wider than this is a phone's: a drawer always lies over the
-// board, at its automatic width (Quasar's `sm`)
+// A window no wider than this is a phone's, and a drawer always lies over
+// the board (Quasar's `sm`)
 const PHONE_WIDTH = 600;
 // The room the board is left beside one drawer, and between two
 const ROOM_BESIDE_ONE = 300;
 const ROOM_BETWEEN_TWO = 425;
 
 const clamp = (width, most) =>
-  Math.round(Math.min(Math.max(width, Math.min(MIN_WIDTH, most)), most));
+  Math.round(Math.min(Math.max(width, MIN_WIDTH), most));
 
+// The most of the window a resized drawer takes
 const aThird = (windowWidth) => Math.floor(windowWidth / 3);
+
+/**
+ * Whether the drawers can be resized in a window of `windowWidth`. In a
+ * narrower one the limits would leave nothing to choose, and the drawers
+ * have their automatic width.
+ */
+export const canResizeDrawers = (windowWidth) =>
+  aThird(windowWidth) >= MIN_WIDTH;
 
 /** A chosen width, kept to what suits a window of `windowWidth` */
 export const fitDrawerWidth = (width, windowWidth) =>
@@ -23,7 +32,7 @@ export const fitDrawerWidth = (width, windowWidth) =>
 
 /** The width a drawer has: the one chosen, if any, or the automatic one */
 export const drawerWidth = (chosen, automatic, windowWidth) =>
-  chosen === null || windowWidth <= PHONE_WIDTH
+  chosen === null || !canResizeDrawers(windowWidth)
     ? automatic
     : fitDrawerWidth(chosen, windowWidth);
 
@@ -52,3 +61,21 @@ export const fitDraggedWidth = (width, windowWidth, other) =>
           windowWidth - drawerBreakpoint(0, other) - 1
         )
   );
+
+/**
+ * The width to save for a drawer beside the board to go back to its automatic
+ * one: null, or where that would have the drawers lie over the board, the
+ * nearest to it that doesn't.
+ */
+export const resetWidth = (automatic, windowWidth, other) =>
+  windowWidth > drawerBreakpoint(automatic, other)
+    ? null
+    : fitDraggedWidth(automatic, windowWidth, other);
+
+/**
+ * Whether an event of `side`'s edge belongs to the drag in progress (`dragged`,
+ * null if none), or begins one. With two fingers both edges can be dragged at
+ * once: the second is ignored, to its end.
+ */
+export const followsDrag = (dragged, side, isFirst) =>
+  dragged === null ? isFirst : dragged.side === side;

@@ -256,3 +256,92 @@ test("the board ends a drag at the size its space allows", async ({ page }) => {
   await setUI(page, "showPTN", true);
   expect(await settled(667)).toBe(after);
 });
+
+test("the page's cursor is the edge's during a drag, and its own after", async ({
+  page,
+}) => {
+  const cursor = () =>
+    page.evaluate(() => document.documentElement.style.cursor);
+  expect(await cursor()).toBe("");
+  for (const side of SIDES) {
+    await drag(page, side, 20, true);
+    expect(await cursor()).toBe("col-resize");
+    await page.mouse.up();
+    await expect.poll(cursor).toBe("");
+  }
+});
+
+test("no edge to drag where a third of the window is under 280 px", async ({
+  page,
+}) => {
+  for (const side of SIDES) {
+    await setUI(page, KEY[side], 450);
+    await open(page, [side], { width: 840, height: 800 });
+    await expectWidth(page, side, 280);
+    await expect(handle(page, side)).toHaveCount(1);
+    // Still beside the board, at the automatic width
+    await page.setViewportSize({ width: 839, height: 800 });
+    await expectWidth(page, side, 300);
+    await expect(handle(page, side)).toHaveCount(0);
+    expect(await overlays(page, side)).toBe(false);
+    expect(await saved(page, side)).toBe(450);
+  }
+});
+
+for (const side of SIDES) {
+  const other = side === "left" ? "right" : "left";
+  test(`resetting the ${side} drawer never turns the drawers into overlays`, async ({
+    page,
+  }) => {
+    await setUI(page, KEY[side], 280);
+    await setUI(page, KEY[other], 350);
+    // Room for 280 + 350 + 425, not for 300 + 350 + 425
+    await open(page, SIDES, { width: 1060, height: 800 });
+    await expectWidth(page, other, 350);
+    await handle(page, side).dblclick();
+    await expectWidth(page, side, 284);
+    expect(await saved(page, side)).toBe(284);
+    for (const s of SIDES) {
+      expect(await overlays(page, s)).toBe(false);
+      await expect(handle(page, s)).toHaveCount(1);
+    }
+  });
+}
+
+test("a second edge dragged during a drag is left alone", async ({ page }) => {
+  // As two fingers would: the layout's handler, given both drags' events
+  await page.evaluate(() => {
+    const walk = (vm) =>
+      vm.$options.name === "MainLayout"
+        ? vm
+        : vm.$children.map(walk).find(Boolean);
+    const layout = walk(window.app);
+    const pan = (side, x, when = {}) =>
+      layout.resizeDrawer(side, {
+        isFirst: false,
+        isFinal: false,
+        offset: { x },
+        ...when,
+      });
+    pan("left", 10, { isFirst: true });
+    pan("right", -5, { isFirst: true });
+    pan("right", -90);
+    pan("left", 60);
+    pan("left", 60, { isFinal: true });
+    pan("right", -95);
+    pan("right", -95, { isFinal: true });
+  });
+  await expectWidth(page, "left", 360);
+  await expectWidth(page, "right", 300);
+  expect(await saved(page, "left")).toBe(360);
+  expect(await saved(page, "right")).toBe(null);
+});
+
+test("the left edge leaves most of the PTN's scrollbar uncovered", async ({
+  page,
+}) => {
+  await expect(handle(page, "left")).toHaveCSS("width", "4px");
+  await expect(
+    page.locator("#ptn-scroll-area > .q-scrollarea__thumb--v")
+  ).toHaveCSS("width", "10px");
+});
