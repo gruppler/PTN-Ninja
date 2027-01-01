@@ -163,7 +163,7 @@ const MY_LISTENER = "myGames/discord";
 
 // Whether these games are what the list holds. Offline, it's empty unless it was
 // read before, which says nothing of what the server has
-const hasArrived = (games, { fromCache } = {}) =>
+export const hasArrived = (games, { fromCache } = {}) =>
   !fromCache || Object.keys(games).length > 0;
 
 export default {

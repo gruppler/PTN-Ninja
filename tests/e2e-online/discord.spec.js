@@ -330,8 +330,8 @@ test("the Online tab lists Discord games, mine first when I'm connected", async 
   };
 
   await openOnline();
-  await expect(tabs(page)).toHaveText(["Ongoing", "Recent"]);
-  await expect(tabs(page).first()).toHaveClass(/bg-primary/);
+  await expect(tabs(page)).toHaveText(["Open", "Ongoing", "Recent"]);
+  await expect(tabs(page).nth(1)).toHaveClass(/bg-primary/);
   await expect
     .poll(async () => (await rows(page)).map(({ id }) => id), {
       timeout: TIMEOUT,
@@ -344,7 +344,7 @@ test("the Online tab lists Discord games, mine first when I'm connected", async 
   await setDiscord(uid, { id: me, name: "Me" });
   await refreshUser(page);
   await openOnline();
-  await expect(tabs(page)).toHaveText(["Mine", "Ongoing", "Recent"]);
+  await expect(tabs(page)).toHaveText(["Mine", "Open", "Ongoing", "Recent"]);
   await expect(tabs(page).first()).toHaveClass(/bg-primary/, {
     timeout: TIMEOUT,
   });
@@ -361,7 +361,7 @@ for (const [who, enter] of [
     await enter(page);
     const id = await seedGameOf([discordAccount().id, "1"]);
     await openList(page);
-    await expect(tabs(page)).toHaveCount(2);
+    await expect(tabs(page)).toHaveCount(3);
     await expect(tabs(page).filter({ hasText: "Mine" })).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => window.app.$route.params.filter), {
@@ -380,7 +380,7 @@ for (const [who, enter] of [
     });
     await expect(page.locator(".game-table")).toBeHidden();
     await openList(page, "mine");
-    await expect(tabs(page)).toHaveCount(2);
+    await expect(tabs(page)).toHaveCount(3);
     await expect
       .poll(async () => (await rows(page)).map((row) => row.id), {
         timeout: TIMEOUT,
@@ -522,7 +522,7 @@ test("connecting Discord lists its games, and disconnecting removes them", async
       Object.keys(window.app.$store.state.online.gamesMineDiscord)
     );
   await openList(page);
-  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page)).toHaveCount(3);
 
   await setDiscord(uid, { id: me, name: "Me" });
   await refreshUser(page);
@@ -532,9 +532,9 @@ test("connecting Discord lists its games, and disconnecting removes them", async
   // Mine goes, and the list with it is Ongoing
   await clearDiscord(uid);
   await refreshUser(page);
-  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page)).toHaveCount(3);
   await expect(tabs(page).filter({ hasText: "Mine" })).toHaveCount(0);
-  await expect(tabs(page).first()).toHaveClass(/bg-primary/);
+  await expect(tabs(page).nth(1)).toHaveClass(/bg-primary/);
   expect(await listed()).toEqual([]);
   // Nothing is listening any more
   await setTakbotPlies(id, ["a1"]);

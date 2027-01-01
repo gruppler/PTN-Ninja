@@ -9,9 +9,12 @@ const {
   connectDiscord,
   createAccount,
   deleteSeek,
+  deleteTakbotGame,
   openApp,
   seedSeek,
+  seedTakbotGame,
   signIn,
+  takbotGameID,
   takbotSeekID,
 } = require("./helpers");
 
@@ -366,3 +369,413 @@ test("signed out, seeks are listed and joining is refused Not signed in", async 
     error: "Not signed in",
   });
 });
+
+//#region The Open list and the form
+
+const dialog = (page) => page.locator(".add-game");
+const rows = (page) => dialog(page).locator(".seek-row");
+const rowOf = (page, name) => rows(page).filter({ hasText: name });
+const tab = (page, label) =>
+  dialog(page).locator(".game-list-tabs .q-btn", { hasText: label });
+const question = (page) => page.locator(".q-dialog-plugin");
+const answer = (page, label) =>
+  question(page).getByRole("button", { name: label, exact: true }).click();
+const createButton = (page) =>
+  dialog(page).getByRole("button", { name: "Create", exact: true });
+
+async function go(page, path) {
+  await page.evaluate((path) => {
+    window.app.$router.push(path).catch(() => {});
+  }, path);
+  await expect(dialog(page)).toBeVisible();
+}
+
+const openList = async (page) => {
+  await go(page, "/add/online/discord/open");
+  await expect(dialog(page).locator(".seek-list")).toBeVisible();
+};
+
+const isListening = (page) =>
+  page.evaluate(() => "seeks/open" in window.app.$store.state.online.listeners);
+
+test("Anyone is offered first, and Create posts an open game and shows it under Open", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const before = await currentGame(page);
+  await go(page, "/add/online/discord/new");
+  const opponent = dialog(page).locator(".discord-opponent input").first();
+  await expect(opponent).toHaveValue("Anyone");
+  await opponent.click();
+  await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
+  await page.locator(".q-menu .q-item").first().click();
+  await expect(opponent).toHaveValue("Anyone");
+
+  const requests = takbot(me);
+  await createButton(page).click();
+  await expect(tab(page, "Open")).toHaveClass(/bg-primary/, {
+    timeout: TIMEOUT,
+  });
+  expect(new URL(page.url()).pathname).toBe("/add/online/discord/open");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).locator(".seek-cancel")).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ type: "newGame", gameId: null });
+  expect(requests[0].payload).not.toHaveProperty("opponentId");
+  expect(await currentGame(page)).toBe(before);
+});
+
+test("an open game that can't be listed says so, and isn't looked for under Open", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  await go(page, "/add/online/discord/new");
+  stopTakbot = answerRequests((request) =>
+    request.discordId === me
+      ? {
+          status: "done",
+          result: {
+            seekId: takbotSeekID(),
+            channelId: "2",
+            messageId: "3",
+            listed: false,
+          },
+        }
+      : null
+  );
+  await createButton(page).click();
+  const notice = page.locator(".q-notification", {
+    hasText: "posted in Discord, but it can't be listed here",
+  });
+  await expect(notice).toBeVisible({ timeout: TIMEOUT });
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await isListening(page)).toBe(false);
+});
+
+test("a refused open game says why, and keeps the form", async ({ page }) => {
+  const me = await signInDiscord(page);
+  await go(page, "/add/online/discord/new");
+  stopTakbot = answerRequests((request) =>
+    request.discordId === me
+      ? { status: "rejected", reason: "You already have an open game" }
+      : null
+  );
+  await createButton(page).click();
+  await expect(
+    page.locator(".q-notification", {
+      hasText: "You already have an open game.",
+    })
+  ).toBeVisible({ timeout: TIMEOUT });
+  await expect(createButton(page)).toBeEnabled();
+});
+
+test("Open lists who is looking and what for", async ({ page }) => {
+  await openApp(page);
+  await openList(page);
+  const empty = dialog(page).getByText(
+    "Nobody is looking for a game. Start one with New Game."
+  );
+  await expect(empty).toBeVisible({ timeout: TIMEOUT });
+  await expect(dialog(page).locator(".game-list-tabs .q-btn")).toHaveText([
+    "Open",
+    "Ongoing",
+    "Recent",
+  ]);
+
+  await seedSeek(takbotSeekID(), { name: "Plain", createdAt: ago(36e5) });
+  await seedSeek(takbotSeekID(), {
+    name: "Fussy",
+    params: {
+      size: 5,
+      komi: 2,
+      color: "white",
+      opening: "no-swap",
+      flats: 25,
+      caps1: 2,
+      inactiveInterval: -1,
+      scratchboard: false,
+    },
+  });
+  await seedSeek(takbotSeekID(), {
+    name: "Placed",
+    params: { color: "black", tps: "x4/x4/x4/1,x3 2 1" },
+  });
+  for (const view of ["cards", "table"]) {
+    await expect(rows(page)).toHaveCount(3, { timeout: TIMEOUT });
+    await expect(empty).toHaveCount(0);
+    const plain = rowOf(page, "Plain");
+    await expect(plain).toContainText("6x6");
+    await expect(plain).toContainText("about 1 hour ago");
+    await expect(plain).not.toContainText("Reminder");
+    await expect(plain).not.toContainText("Flats");
+    await expect(plain.locator(".mdi-dice-3")).toBeVisible();
+    await expect(plain.locator(".mdi-checkerboard-plus")).toBeVisible();
+
+    const fussy = rowOf(page, "Fussy");
+    for (const text of [
+      "5x5",
+      "2",
+      "No Swap",
+      "Flats: 25",
+      "Caps 1: 2",
+      "Caps 2: 1",
+      "Reminder: Never",
+    ]) {
+      await expect(fussy).toContainText(text);
+    }
+    await expect(fussy.locator(".mdi-account")).toBeVisible();
+    await expect(fussy.locator(".mdi-checkerboard-plus")).toHaveCount(0);
+
+    const placed = rowOf(page, "Placed");
+    await expect(placed).toContainText("4x4");
+    await expect(placed.locator(".mdi-account-outline")).toBeVisible();
+    await expect(placed.locator(".game-thumbnail")).toBeVisible();
+    if (view === "cards") {
+      await dialog(page).locator(".game-list-view").click();
+    }
+  }
+});
+
+test("Join asks to confirm, then opens the game", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const [id, other] = [takbotSeekID(), takbotSeekID()];
+  await seedSeek(id, { name: "Ann" });
+  await seedSeek(other, { name: "Bea" });
+  await openList(page);
+
+  await rowOf(page, "Ann").locator(".seek-join").click();
+  await expect(question(page)).toContainText("Start a game with Ann?");
+  await answer(page, "OK");
+  const join = (name) => rowOf(page, name).locator(".seek-join");
+  await expect(join("Ann").locator(".q-spinner")).toBeVisible();
+  await expect(join("Bea")).toBeDisabled();
+
+  // Closed and opened again meanwhile, it's still under way
+  await dialog(page).getByRole("button", { name: "Cancel" }).last().click();
+  await expect(dialog(page)).toHaveCount(0);
+  await openList(page);
+  await expect(join("Ann").locator(".q-spinner")).toBeVisible();
+
+  const requests = takbot(me);
+  await expect
+    .poll(
+      () => page.evaluate(() => window.app.$store.state.game.config.discordIds),
+      { timeout: TIMEOUT }
+    )
+    .toEqual(["1", me]);
+  await expect(dialog(page)).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].payload).toEqual({ seekId: id });
+});
+
+test("a refused join says why, and the list stays", async ({ page }) => {
+  const me = await signInDiscord(page);
+  await seedSeek(takbotSeekID());
+  await openList(page);
+  stopTakbot = answerRequests((request) =>
+    request.discordId === me
+      ? { status: "rejected", reason: "Seek unavailable" }
+      : null
+  );
+  await rows(page).locator(".seek-join").click();
+  await answer(page, "OK");
+  const notice = page.locator(".q-notification", {
+    hasText: "That game was already taken or is gone.",
+  });
+  await expect(notice).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(rows(page).locator(".seek-join")).toBeEnabled();
+});
+
+test("cancelling the question joins nothing", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const before = await currentGame(page);
+  const id = takbotSeekID();
+  await seedSeek(id);
+  await openList(page);
+  const requests = takbot(me);
+  // Nor does a click on the row open anything or ask
+  await rows(page).click({ position: { x: 5, y: 5 } });
+  await expect(question(page)).toHaveCount(0);
+
+  await rows(page).locator(".seek-join").click();
+  await answer(page, "Cancel");
+  await expect(question(page)).toHaveCount(0);
+
+  // Taken while it's asked, it isn't asked for
+  await rows(page).locator(".seek-join").click();
+  await deleteSeek(id);
+  await expect(rows(page)).toHaveCount(0);
+  await answer(page, "OK");
+  await expect(
+    page.locator(".q-notification", { hasText: "already taken or is gone" })
+  ).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(requests).toEqual([]);
+  expect(await currentGame(page)).toBe(before);
+  await expect(dialog(page)).toBeVisible();
+});
+
+test("my own seek offers Cancel, and it leaves the list", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const mine = takbotSeekID();
+  await seedSeek(takbotSeekID(), { name: "Newer" });
+  await seedSeek(mine, { name: "Myself", discordId: me, createdAt: ago(6e5) });
+  await openList(page);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).first()).toContainText("Myself");
+  await expect(rows(page).first().locator(".seek-join")).toHaveCount(0);
+
+  await rows(page).first().locator(".seek-cancel").click();
+  await expect(question(page)).toContainText("Take down your open game?");
+  await answer(page, "OK");
+  await expect(rows(page).first().locator(".seek-cancel")).toBeDisabled();
+  const requests = takbot(me);
+  await expect(rows(page)).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(rows(page)).toContainText("Newer");
+  expect(requests).toHaveLength(1);
+  await expect(page.locator(".q-notification.bg-negative")).toHaveCount(0);
+});
+
+test("signed out, a seek offers Sign in with Discord", async ({ page }) => {
+  await page.route("https://discord.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "Discord" })
+  );
+  await openApp(page);
+  await seedSeek(takbotSeekID());
+  await openList(page);
+  await expect(rows(page).locator(".seek-join, .seek-cancel")).toHaveCount(0);
+  await expect(
+    rows(page).getByRole("button", { name: "Sign in with Discord" })
+  ).toBeVisible();
+});
+
+test("Open has no select toggle", async ({ page }) => {
+  await openApp(page);
+  await seedSeek(takbotSeekID());
+  const game = takbotGameID();
+  await seedTakbotGame(game);
+  try {
+    await go(page, "/add/online/discord/ongoing");
+    const select = dialog(page).locator(".online-select");
+    const openTicked = dialog(page).locator(".online-open");
+    await select.click();
+    await dialog(page).locator(".game-table tbody tr").first().click();
+    await expect(openTicked).toBeVisible();
+
+    await tab(page, "Open").click();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(select).toHaveCount(0);
+    await expect(openTicked).toHaveCount(0);
+    await rows(page).click({ modifiers: ["Shift"], position: { x: 5, y: 5 } });
+    await expect(rows(page).locator(".q-checkbox")).toHaveCount(0);
+    await expect(openTicked).toHaveCount(0);
+
+    await tab(page, "Ongoing").click();
+    await expect(select).toBeVisible();
+    await expect(openTicked).toBeVisible();
+  } finally {
+    await deleteTakbotGame(game);
+  }
+});
+
+test("the seeks are listened to only while they're shown", async ({ page }) => {
+  await openApp(page);
+  await seedSeek(takbotSeekID());
+  const top = (name) => dialog(page).getByRole("tab", { name });
+  const list = dialog(page).locator(".seek-list");
+  await openList(page);
+  await expect(rows(page)).toHaveCount(1);
+  expect(await isListening(page)).toBe(true);
+
+  for (const [hide, show] of [
+    [() => tab(page, "Recent").click(), () => tab(page, "Open").click()],
+    [() => top("Local").click(), () => top("Online").click()],
+  ]) {
+    await hide();
+    await expect(list).toHaveCount(0);
+    expect(await isListening(page)).toBe(false);
+    await show();
+    await expect(rows(page)).toHaveCount(1);
+    expect(await isListening(page)).toBe(true);
+  }
+  await dialog(page).getByRole("button", { name: "Cancel" }).last().click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await isListening(page)).toBe(false);
+});
+
+test("Open isn't said to be empty before it has loaded", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => window.db.disableNetwork());
+  await openList(page);
+  const empty = dialog(page).getByText("Nobody is looking for a game");
+  const progress = dialog(page).locator(".game-list-progress");
+  await page.waitForTimeout(1500);
+  await expect(empty).toHaveCount(0);
+  await expect(progress).toBeVisible();
+  await page.evaluate(() => window.db.enableNetwork());
+  await expect(empty).toBeVisible({ timeout: 30000 });
+  await expect(progress).toBeHidden();
+});
+
+for (const width of [320, 375]) {
+  test(`Open fits a phone, its buttons large enough to tap at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openApp(page);
+    const long = "A_player_with_quite_a_long_name_";
+    await seedSeek(takbotSeekID(), {
+      name: long,
+      params: {
+        size: 5,
+        komi: 2.5,
+        opening: "double black stack",
+        flats1: 30,
+        caps2: 2,
+        inactiveInterval: 1728e5,
+      },
+    });
+    await openList(page);
+    const expectFits = async (selector) => {
+      // Past the opening transition
+      await page.waitForTimeout(600);
+      const button = rows(page).locator(selector);
+      for (const view of ["cards", "table"]) {
+        await expect(button).toBeVisible({ timeout: TIMEOUT });
+        const box = await button.boundingBox();
+        const message = `${view} ${JSON.stringify(box)}`;
+        expect(box.width, message).toBeGreaterThanOrEqual(44);
+        expect(box.height, message).toBeGreaterThanOrEqual(44);
+        expect(box.x, message).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, message).toBeLessThanOrEqual(width);
+        if (view === "cards") {
+          expect(
+            await dialog(page)
+              .locator(".q-table__middle")
+              .evaluate((el) => el.scrollWidth - el.clientWidth)
+          ).toBeLessThanOrEqual(0);
+        }
+        await dialog(page).locator(".game-list-view").click();
+      }
+    };
+    await expectFits(".seek-sign-in");
+    await signInDiscord(page);
+    await openList(page);
+    await expectFits(".seek-join");
+
+    // So does the form, with Anyone chosen
+    await go(page, "/add/online/discord/new");
+    const form = dialog(page).locator(".discord-game");
+    await expect(form.locator(".discord-opponent")).toBeVisible();
+    await page.waitForTimeout(600);
+    const right = async (selector) => {
+      const box = await form.locator(selector).first().boundingBox();
+      return box.x + box.width;
+    };
+    expect(await right(".discord-opponent")).toBeLessThanOrEqual(
+      (await right(".q-btn-toggle")) + 1
+    );
+  });
+}
+
+//#endregion

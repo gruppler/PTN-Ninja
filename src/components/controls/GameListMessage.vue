@@ -1,6 +1,6 @@
 <template>
   <div v-if="error" class="text-negative">{{ error }}</div>
-  <div v-else-if="isEmpty" class="text-grey">{{ $t("No Games") }}</div>
+  <div v-else-if="isEmpty" class="text-grey">{{ text || $t("No Games") }}</div>
 </template>
 
 <script>
@@ -15,6 +15,8 @@ export default {
     // The list has loaded, and there are no games in it
     isEmpty: Boolean,
     error: String,
+    // What to say of there being none, if not the usual
+    text: String,
   },
 };
 </script>

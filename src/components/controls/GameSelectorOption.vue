@@ -41,6 +41,7 @@
             :class="{ 'is-offline': isPlaytakOption && !isPlaytakConnected }"
           />
           <div class="game-selector-title">
+            <slot name="title" />
             <q-item-label v-if="option.label">{{ option.label }}</q-item-label>
             <template v-if="option.tags">
               <q-item-label

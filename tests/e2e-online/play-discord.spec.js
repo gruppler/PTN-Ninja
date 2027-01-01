@@ -1429,13 +1429,14 @@ for (const [who, signInAs] of [
   });
 }
 
-test("opponents are filtered by name as it's typed, myself first", async ({
+test("opponents are filtered by name as it's typed, myself after Anyone", async ({
   page,
 }) => {
   const { me, them, name } = await openForm(page);
   await opponentInput(page).click();
   await expect(option(page, name)).toBeVisible();
-  await expect(page.locator(".q-menu .q-item").first()).toContainText(
+  await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
+  await expect(page.locator(".q-menu .q-item").nth(1)).toContainText(
     `Me ${me}`
   );
   // Its avatar, loaded from Discord

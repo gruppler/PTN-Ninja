@@ -235,7 +235,7 @@
           v-else-if="hasForm"
           :label="$t('Create')"
           @click="create"
-          :disable="isOnline && (!opponentId || isStarting)"
+          :disable="isOnline && isStarting"
           :loading="isOnline && isStarting"
           :flat="!isOnline || !canStart"
           color="primary"
@@ -306,6 +306,7 @@ export default {
     return {
       config: cloneDeep(this.$store.state.ui.discordConfig),
       uiOptions,
+      // Null is anyone
       opponentId: null,
       discordValues,
       isDiscordInfoValid: false,
@@ -410,6 +411,10 @@ export default {
     isStarting() {
       return this.$store.state.online.isStartingDiscordGame;
     },
+    // The open Discord game being joined, by this dialog or one closed since
+    joiningSeek() {
+      return this.$store.state.online.joiningSeek;
+    },
     isConnected() {
       return Boolean(this.user && this.user.discordId);
     },
@@ -433,9 +438,7 @@ export default {
       return this.uiOptions.filter((option) => this.config[option.key]);
     },
     canStart() {
-      return Boolean(
-        this.isConnected && this.opponentId && this.isDiscordInfoValid
-      );
+      return this.isConnected && this.isDiscordInfoValid;
     },
     showPTN: {
       get() {
@@ -649,7 +652,10 @@ export default {
       if (!this.canStart || this.isStarting) {
         return;
       }
-      const payload = { opponentId: this.opponentId, ...this.config };
+      const payload = { ...this.config };
+      if (this.opponentId) {
+        payload.opponentId = this.opponentId;
+      }
       Object.entries(DISCORD_TAGS).forEach(([key, isNumber]) => {
         const value = String(tags[key] ?? "").trim();
         if (value) {
@@ -660,38 +666,62 @@ export default {
       this.komi = tags.komi;
 
       try {
-        await this.followDiscordStart(
-          pick(payload, [
-            "opponentId",
-            "color",
-            "inactiveInterval",
-            "scratchboard",
-            "showRoads",
-            "flatCounts",
-            "stackCounts",
-            ...Object.keys(DISCORD_TAGS),
-          ])
+        const seek = await this.followDiscordStart(
+          this.$store.dispatch(
+            "online/START_DISCORD_GAME",
+            pick(payload, [
+              "opponentId",
+              "color",
+              "inactiveInterval",
+              "scratchboard",
+              "showRoads",
+              "flatCounts",
+              "stackCounts",
+              ...Object.keys(DISCORD_TAGS),
+            ])
+          )
         );
+        if (seek && seek.listed === false) {
+          this.notifyHint("seekNotListed");
+        }
       } catch (error) {
         this.notifyError(error);
       }
     },
-    // Wait for the Discord game being started, and close once takBot has, or
-    // very likely has, made it: asking again would make a second thread
-    async followDiscordStart(payload) {
+    // Wait for the Discord game being started (`start`), and close once takBot
+    // has, or very likely has, made it: asking again would make a second
+    // thread. One put up for anyone to take is shown in the list instead
+    async followDiscordStart(start) {
       const close = () => {
         if (!this._isDestroyed) {
           this.close();
         }
       };
       try {
-        await this.$store.dispatch("online/START_DISCORD_GAME", payload);
-        close();
+        const seek = await start;
+        if (seek && seek.listed !== false) {
+          this.showSeeks();
+        } else {
+          close();
+        }
+        return seek;
       } catch (error) {
         if (["takBot delayed", "Game not arrived"].includes(error.message)) {
           close();
         }
         throw error;
+      }
+    },
+    // The list of open games, now or for when Discord's games are next shown
+    showSeeks() {
+      if (this.isLeaving || this._isDestroyed) {
+        return;
+      }
+      this.wasDiscordForm = false;
+      if (this.isOnline && this.place === "discord") {
+        this.showOnline("discord", "open");
+      } else {
+        this.filters.discord = "open";
       }
     },
     create() {
@@ -752,7 +782,21 @@ export default {
     isDiscordForm: {
       handler(isDiscordForm) {
         if (isDiscordForm && this.isStarting) {
-          this.followDiscordStart().catch(() => {});
+          this.followDiscordStart(
+            this.$store.dispatch("online/START_DISCORD_GAME")
+          ).catch(() => {});
+        }
+      },
+      immediate: true,
+    },
+    // End as the form does once it has started. (It's the same request: the
+    // list that asked shows its error)
+    joiningSeek: {
+      handler(id) {
+        if (id) {
+          this.followDiscordStart(
+            this.$store.dispatch("online/JOIN_SEEK", id)
+          ).catch(() => {});
         }
       },
       immediate: true,

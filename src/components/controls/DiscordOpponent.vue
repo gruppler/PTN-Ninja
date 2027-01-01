@@ -28,7 +28,7 @@
         size="sm"
         style="font-size: 24px"
       />
-      <q-icon v-else name="account" class="q-mx-xs" />
+      <q-icon v-else name="players" class="q-mx-xs" />
     </template>
 
     <template v-slot:no-option>
@@ -40,7 +40,9 @@
     <template v-slot:option="scope">
       <q-item v-bind="scope.itemProps" v-on="scope.itemEvents">
         <q-item-section avatar>
+          <q-icon v-if="!scope.opt.id" name="players" size="md" />
           <PlayerAvatar
+            v-else
             :value="scope.opt.name"
             :discord-id="scope.opt.id"
             size="md"
@@ -59,7 +61,7 @@
 import PlayerAvatar from "../general/PlayerAvatar";
 
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
-// that have a profile
+// that have a profile. Null is anyone: the game is put up for someone to take
 export default {
   name: "DiscordOpponent",
   components: { PlayerAvatar },
@@ -74,11 +76,13 @@ export default {
     };
   },
   computed: {
-    // Everyone, the user first: takBot lets a player play against themselves
+    // Anyone, then everyone, the user first: takBot lets a player play against
+    // themselves
     opponents() {
       const { user } = this.$store.state.online;
       const isMe = ({ id }) => id === (user && user.discordId);
       return [
+        { id: null, name: this.$t("Anyone") },
         ...this.profiles.filter(isMe),
         ...this.profiles.filter((profile) => !isMe(profile)),
       ];
@@ -90,7 +94,7 @@ export default {
       );
     },
     selected() {
-      return this.opponents.find(({ id }) => id === this.value) || null;
+      return this.profiles.find(({ id }) => id === this.value) || null;
     },
   },
   methods: {
@@ -112,3 +116,10 @@ export default {
   },
 };
 </script>
+
+<style lang="scss">
+.discord-opponent {
+  // Its input would make it wider than the form on a narrow screen
+  max-width: 100%;
+}
+</style>

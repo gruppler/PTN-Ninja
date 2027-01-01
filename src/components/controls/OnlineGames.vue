@@ -39,6 +39,7 @@
         </q-btn>
 
         <q-btn
+          v-if="!isSeeks"
           @click="toggleSelecting"
           class="online-select"
           :padding="buttonPadding"
@@ -89,8 +90,13 @@
       />
     </div>
 
+    <SeekList
+      v-if="isSeeks"
+      :table-view="tableView"
+      @update:loading="isLoading = $event"
+    />
     <GameTable
-      v-if="isDiscord"
+      v-else-if="isDiscord"
       :filter="currentFilter"
       :pick-default="!validFilter"
       :table-view="tableView"
@@ -120,6 +126,7 @@
 <script>
 import GameTable from "./GameTable";
 import PlayTakGames from "./PlayTakGames";
+import SeekList from "./SeekList";
 import resting from "../../utils/restingHeight";
 
 /**
@@ -132,10 +139,12 @@ import resting from "../../utils/restingHeight";
  * `open` gives the games to open: Discord's by their ids, PlayTak's as
  * PlayTakGames gives them. A click on a row opens one; while selecting, it
  * ticks rows, which `openSelected` opens together.
+ *
+ * Discord's Open filter lists seeks instead: no games, so none to open or tick.
  */
 export default {
   name: "OnlineGames",
-  components: { GameTable, PlayTakGames },
+  components: { GameTable, PlayTakGames, SeekList },
   props: {
     // .sync: "discord" or "playtak"
     place: String,
@@ -195,6 +204,9 @@ export default {
         ...(this.hasMine
           ? [{ value: "mine", icon: "account", label: this.$t("Mine") }]
           : []),
+        ...(this.isDiscord
+          ? [{ value: "open", icon: "players", label: this.$t("Open") }]
+          : []),
         { value: "ongoing", icon: "ongoing", label: this.$t("Ongoing") },
         { value: "recent", icon: "recent", label: this.$t("Recent") },
       ];
@@ -211,6 +223,14 @@ export default {
     },
     currentFilter() {
       return this.validFilter || "ongoing";
+    },
+    // Games put up for anyone to take are listed, not games being played
+    isSeeks() {
+      return this.isDiscord && this.currentFilter === "open";
+    },
+    // (those ticked in the other filters stay so, for when they're shown again)
+    openableCount() {
+      return this.isSeeks ? 0 : this.selected.length;
     },
     // Tall enough to say what the place is, and to stack the tabs' icons on
     // their labels
@@ -229,9 +249,9 @@ export default {
         this.endSelecting();
       }
     },
-    selected: {
-      handler(selected) {
-        this.$emit("update:selectedCount", selected.length);
+    openableCount: {
+      handler(count) {
+        this.$emit("update:selectedCount", count);
       },
       immediate: true,
     },
