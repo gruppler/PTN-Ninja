@@ -234,6 +234,47 @@ test("my seeks followed anew after an error drop one cancelled meanwhile", async
   await expectMine(page, null);
 });
 
+test("my seeks are followed anew once by themselves after an error", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const mine = takbotSeekID();
+  await seedSeek(mine, { discordId: me });
+  await expectMine(page, mine);
+
+  // The wait for it is cut short
+  const lose = () =>
+    page.evaluate((me) => {
+      const { setTimeout } = window;
+      const waits = [];
+      window.setTimeout = (handler, wait, ...args) => {
+        waits.push(wait);
+        return setTimeout(handler, wait === 30000 ? 1000 : wait, ...args);
+      };
+      try {
+        const { listeners } = window.app.$store.state.online;
+        listeners[`mySeeks:${me}`].error(new Error("Lost"));
+      } finally {
+        window.setTimeout = setTimeout;
+      }
+      return waits.includes(30000);
+    }, me);
+  const isFollowed = () =>
+    page.evaluate(
+      (me) => `mySeeks:${me}` in window.app.$store.state.online.listeners,
+      me
+    );
+  expect(await lose()).toBe(true);
+  expect(await isFollowed()).toBe(false);
+  await deleteSeek(mine);
+  await expect.poll(isFollowed, { timeout: TIMEOUT }).toBe(true);
+  await expectMine(page, null);
+
+  expect(await lose()).toBe(false);
+  await page.waitForTimeout(2000);
+  expect(await isFollowed()).toBe(false);
+});
+
 test("joining asks takBot and opens the game it answers with", async ({
   page,
 }) => {

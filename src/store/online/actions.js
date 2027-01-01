@@ -616,10 +616,17 @@ const announceJoinedSeeks = (store, { dispatch, rootState, state }, cached) => {
   });
 };
 
+// What follows the user's seeks anew after an error, per store (`this` in an
+// action is the store), and how long after
+const mySeeksRetries = new WeakMap();
+const MY_SEEKS_RETRY = 30000;
+
 // Follow the seeks the user's Discord account put up, if it has one and they
-// aren't followed already, and no other account's
-export const LISTEN_MY_SEEKS = function (context) {
+// aren't followed already, and no other account's. After an error it's tried
+// again once (`isRetry`), and then not until the account is next read
+export const LISTEN_MY_SEEKS = function (context, { isRetry = false } = {}) {
   const { commit, dispatch, state } = context;
+  clearTimeout(mySeeksRetries.get(this));
   const discordId = state.user?.discordId;
   const listenerPath = discordId && MY_SEEKS_LISTENER + discordId;
   Object.keys(state.listeners)
@@ -642,10 +649,19 @@ export const LISTEN_MY_SEEKS = function (context) {
       announceJoinedSeeks(this, context, metadata?.fromCache);
       dispatch("DROP_EXPIRED_SEEKS");
     },
-    // Dropped, so that it's followed again the next time the account is read
+    // Dropped, so that it can be followed again
     error: (error) => {
       console.error(error);
       dispatch("UNLISTEN", listenerPath);
+      if (!isRetry) {
+        mySeeksRetries.set(
+          this,
+          setTimeout(
+            () => dispatch("LISTEN_MY_SEEKS", { isRetry: true }),
+            MY_SEEKS_RETRY
+          )
+        );
+      }
     },
   });
 };
