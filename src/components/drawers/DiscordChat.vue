@@ -378,7 +378,9 @@ export default {
         return;
       }
       this.sendingIDs.push(gameID);
+      // To the end at once, even for one who had scrolled up to read
       this.isAtEnd = true;
+      this.stayAtEnd();
       try {
         await this.$store.dispatch("online/SEND_CHAT", text);
         // The input stays open to typing: a disabled one would lose focus, and

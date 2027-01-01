@@ -1218,4 +1218,51 @@ test("the list stays at its end, unless the reader scrolled up", async ({
   expect(await fromEnd()).toBeGreaterThan(100);
 });
 
+test("sending goes to the end of the list, and others' messages don't", async ({
+  page,
+}) => {
+  const { id, discordId } = await openOwnChat(page);
+  const now = Date.now();
+  const seed = (n, data) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      text: `Message ${n}`,
+      createdAt: new Date(now - 100000 + n * 1000),
+      ...data,
+    });
+  await Promise.all(Array.from({ length: 20 }, (_, i) => seed(10 + i)));
+  await expect(message(page, "Message 29")).toBeInViewport({
+    timeout: TIMEOUT,
+  });
+  const list = chat(page).locator(".scroll");
+  const fromEnd = () =>
+    list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const scrollUp = async () => {
+    await list.evaluate((el) => (el.scrollTop = 0));
+    await page.waitForTimeout(200);
+  };
+
+  await scrollUp();
+  await page.evaluate(() => (window.takbotTimeout = 60000));
+  await input(page).fill("Hello there");
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  await input(page).press("Enter");
+  // At once: takBot hasn't answered
+  await expect.poll(fromEnd, { timeout: 5000 }).toBeLessThanOrEqual(8);
+  await seed(30, { discordId, text: "Hello there" });
+  await expect(message(page, "Hello there")).toBeInViewport({
+    timeout: TIMEOUT,
+  });
+
+  // Reading back while it's still being sent, another's message doesn't move
+  await scrollUp();
+  await seed(31);
+  await expect(message(page, "Message 31")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  await page.waitForTimeout(500);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 //#endregion
