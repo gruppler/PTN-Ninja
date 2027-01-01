@@ -72,7 +72,7 @@ import PlayerAvatar from "../general/PlayerAvatar";
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
 // that have a profile. Null is anyone: the game is put up for someone to take.
 // With text typed, that takes picking it, or its name in full: Tab and Enter pick
-// the first member that matches instead.
+// the member of that name instead, or else the first that matches.
 // When `readonly`, it's only shown, by the `name` given. It emits `validate` with
 // whether its text is who's chosen: a name typed and not picked isn't
 export default {
@@ -142,10 +142,19 @@ export default {
       if (!select || !select.menu || !this.search) {
         return;
       }
-      const isMeant = this.isAnyone(this.search)
-        ? ({ id }) => !id
-        : ({ id }) => id;
-      select.setOptionIndex(this.options.findIndex(isMeant));
+      const name = this.search.toLowerCase();
+      const indexOf = (isMeant) => this.options.findIndex(isMeant);
+      let index;
+      if (this.isAnyone(name)) {
+        index = indexOf(({ id }) => !id);
+      } else {
+        // Whoever has just that name, before those with a longer one
+        index = indexOf((option) => option.name.trim().toLowerCase() === name);
+        if (index < 0) {
+          index = indexOf(({ id }) => id);
+        }
+      }
+      select.setOptionIndex(index);
     },
     // The pointer highlights an option, but not Anyone with text typed: the list
     // opens under it

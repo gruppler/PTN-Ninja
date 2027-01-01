@@ -1619,6 +1619,42 @@ for (const [how, leave] of [
   });
 }
 
+test("a member's name typed in full is picked over a longer one", async ({
+  page,
+}) => {
+  const [bob, bobby] = [unique(), unique()];
+  const name = `Bob ${bob}`;
+  // (the latest is listed first)
+  await seedProfile(bob, { name });
+  await seedProfile(bobby, { name: `${name}by` });
+  try {
+    await openForm(page);
+    const input = opponentInput(page);
+    // The second time, already chosen
+    for (const text of [name, ` ${name.toUpperCase()} `]) {
+      await input.click();
+      await input.fill(text);
+      await expect(page.locator(".q-menu .q-item")).toHaveText([
+        `${name}by`,
+        name,
+      ]);
+      await input.press("Tab");
+      await expect(input).toHaveValue(name);
+      await expect(createButton(page)).toBeEnabled();
+    }
+
+    // Part of it is either's, so the first's
+    await input.click();
+    await input.fill(name.slice(0, -1));
+    await expect(page.locator(".q-menu .q-item")).toHaveCount(2);
+    await input.press("Tab");
+    await expect(input).toHaveValue(`${name}by`);
+  } finally {
+    await deleteProfile(bob);
+    await deleteProfile(bobby);
+  }
+});
+
 test("members whose names match are listed before Anyone", async ({ page }) => {
   const id = unique();
   const name = `Canyon ${id}`;
