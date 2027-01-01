@@ -582,9 +582,32 @@ export const UNLISTEN_SEEKS = ({ commit, dispatch }) => {
   commit("CLEAR_LIST", "seeks");
 };
 
+// The user's seeks seen open since the app started and not yet seen joined, by
+// id and per store (`this` in an action is the store)
+const openSeeksSeen = new WeakMap();
+
+// Say who joined the user's seek, once, if it was open while the app was
+const announceJoinedSeeks = (store, { dispatch, rootState, state }, cached) => {
+  if (!openSeeksSeen.has(store)) {
+    openSeeksSeen.set(store, new Set());
+  }
+  const seen = openSeeksSeen.get(store);
+  Object.values(state.mySeeks).forEach(({ id, status, gameId, joinedName }) => {
+    if (status === "open") {
+      // What the device remembers may have been joined before the app opened
+      if (!cached) {
+        seen.add(id);
+      }
+    } else if (seen.delete(id) && rootState.game.config?.id !== gameId) {
+      offerJoinedGame(dispatch, gameId, joinedName);
+    }
+  });
+};
+
 // Follow the seeks the user's Discord account put up, if it has one and they
 // aren't followed already, and no other account's
-export const LISTEN_MY_SEEKS = function ({ commit, dispatch, state }) {
+export const LISTEN_MY_SEEKS = function (context) {
+  const { commit, dispatch, state } = context;
   const discordId = state.user?.discordId;
   const listenerPath = discordId && MY_SEEKS_LISTENER + discordId;
   Object.keys(state.listeners)
@@ -603,7 +626,10 @@ export const LISTEN_MY_SEEKS = function ({ commit, dispatch, state }) {
     // Equality alone needs no index of its own. Ordering it would
     where: ["discordId", "==", discordId],
     limit: MAX_SEEKS,
-    next: () => dispatch("DROP_EXPIRED_SEEKS"),
+    next: (seeks, metadata) => {
+      announceJoinedSeeks(this, context, metadata?.fromCache);
+      dispatch("DROP_EXPIRED_SEEKS");
+    },
     // Dropped, so that it's followed again the next time the account is read
     error: (error) => {
       console.error(error);
@@ -1008,6 +1034,23 @@ const offerNextGame = (dispatch, nextGameId) =>
         label: i18n.t("Open"),
         handler: () =>
           dispatch("OPEN_DISCORD_GAME", nextGameId).catch(notifyError),
+      },
+      { icon: "close" },
+    ],
+  });
+
+// Tell the user that their open game has been joined, and offer to open it.
+// The name is Discord's, so it's kept out of the translation key
+const offerJoinedGame = (dispatch, gameId, name) =>
+  notifyHint("seekJoined", {
+    message: i18n.t("hint.seekJoined", { name }),
+    icon: "discord",
+    timeout: 1e4,
+    group: false,
+    actions: [
+      {
+        label: i18n.t("Open"),
+        handler: () => dispatch("OPEN_DISCORD_GAME", gameId).catch(notifyError),
       },
       { icon: "close" },
     ],

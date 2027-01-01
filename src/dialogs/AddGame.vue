@@ -415,6 +415,9 @@ export default {
     joiningSeek() {
       return this.$store.state.online.joiningSeek;
     },
+    currentGameId() {
+      return this.$store.state.game.config?.id;
+    },
     isConnected() {
       return Boolean(this.user && this.user.discordId);
     },
@@ -800,6 +803,13 @@ export default {
         }
       },
       immediate: true,
+    },
+    // Opened from a notice while Discord's games are listed: show it. (Games
+    // opened from the list close the dialog once they all have)
+    currentGameId() {
+      if (this.isListing && this.place === "discord" && !this.isOpening) {
+        this.close();
+      }
     },
     config: {
       handler(config) {

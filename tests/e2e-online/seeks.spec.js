@@ -779,3 +779,148 @@ for (const width of [320, 375]) {
 }
 
 //#endregion
+
+//#region The notice that my seek was joined
+
+const notice = (page) =>
+  page.locator(".q-notification", { hasText: "joined your game." });
+
+const join = (id, gameId, joinedName = "Joiner") =>
+  seedSeek(id, {
+    status: "joined",
+    gameId,
+    joinedName,
+    joinedAt: new Date(),
+  });
+
+const seedJoinedGame = async (me) => {
+  const gameId = takbotGameID();
+  await seedTakbotGame(gameId, { config: { discordIds: [me, "1"] } });
+  return gameId;
+};
+
+const isJoined = (page, id) =>
+  expect
+    .poll(() => mySeeks(page), { timeout: TIMEOUT })
+    .toEqual([[id, "joined"]]);
+
+test("when my seek is joined, a notice says who and opens the game", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  // Where posting it leaves me
+  await openList(page);
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  await expect(notice(page)).toHaveCount(0);
+
+  const gameId = await seedJoinedGame(me);
+  const name = '<b>Al</b> "the" {name}';
+  await join(id, gameId, name);
+  await expect(notice(page)).toContainText(`${name} joined your game.`, {
+    timeout: TIMEOUT,
+  });
+  await expect(notice(page).locator("b")).toHaveCount(0);
+
+  // Written again, it isn't said again
+  await join(id, gameId, "Renamed");
+  await page.waitForTimeout(1000);
+  await expect(notice(page)).toHaveCount(1);
+
+  await notice(page).getByRole("button", { name: "Open" }).click();
+  await expect.poll(() => currentGame(page), { timeout: TIMEOUT }).toBe(gameId);
+  // Nothing is left over the game
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("a joined seek is announced once, however it's followed again", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  await join(id, await seedJoinedGame(me));
+  await expect(notice(page)).toBeVisible({ timeout: TIMEOUT });
+  // (its close button, after Open)
+  await notice(page).locator(".q-btn").last().click();
+  await expect(notice(page)).toHaveCount(0);
+
+  // As after a lost connection
+  await page.evaluate((me) => {
+    const { listeners } = window.app.$store.state.online;
+    listeners[`mySeeks:${me}`].error(new Error("Lost"));
+  }, me);
+  await dispatch(page, "LISTEN_MY_SEEKS");
+  await isJoined(page, id);
+  await page.waitForTimeout(1000);
+  await expect(notice(page)).toHaveCount(0);
+
+  // As takBot deletes it later
+  await deleteSeek(id);
+  await expect.poll(() => mySeeks(page), { timeout: TIMEOUT }).toEqual([]);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test("a seek that was joined before the app opened gives no notice", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+
+  // Closed while still open
+  const url = page.url();
+  await page.goto("about:blank");
+  await join(id, await seedJoinedGame(me));
+  await page.goto(url);
+  await page.waitForFunction(() => window.app);
+  await isJoined(page, id);
+  await page.waitForTimeout(1500);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+// (The deployed app keeps what it has read on the device; the dev server
+// doesn't, so the snapshot from there is played here)
+test("a seek only remembered as open gives no notice", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await page.evaluate(
+    ([id, me]) => {
+      const { commit, state } = window.app.$store;
+      const snapshot = (fields) => {
+        commit("online/SET", {
+          stateKey: "mySeeks",
+          doc: { id, discordId: me, expiresAt: new Date(2e12), ...fields },
+        });
+        state.online.listeners[`mySeeks:${me}`].next(state.online.mySeeks, {
+          fromCache: fields.status === "open",
+        });
+      };
+      snapshot({ status: "open" });
+      snapshot({ status: "joined", gameId: "1", joinedName: "Joiner" });
+    },
+    [id, me]
+  );
+  await page.waitForTimeout(1000);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test("no notice once the game is already open", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  const gameId = await seedJoinedGame(me);
+  await dispatch(page, "OPEN_DISCORD_GAME", gameId);
+  expect(await currentGame(page)).toBe(gameId);
+
+  await join(id, gameId);
+  await isJoined(page, id);
+  await page.waitForTimeout(1000);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+//#endregion

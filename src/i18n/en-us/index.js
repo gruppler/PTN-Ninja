@@ -908,6 +908,7 @@ export default {
     seamlessUniqueness: "One Piece is one pattern",
     sectionHarmony:
       "Overrides the theme's harmony for this section's automatic colors",
+    seekJoined: "{name} joined your game.",
     seekNotListed:
       "Your open game was posted in Discord, but it can't be listed here.",
     themeNameChanged: "Save makes a new theme. Rename changes this one's name.",
