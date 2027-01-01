@@ -1879,6 +1879,78 @@ test("Create asks takBot for a new game naming the finished one, with what was c
   await expect(page.locator(".q-notification")).toHaveCount(0);
 });
 
+test("counts that were the same for both players are shown as one, and can be changed", async ({
+  page,
+}) => {
+  const { id } = await openFinished(page, {
+    tags: { caps1: 2, caps2: 2, flats1: 25, flats2: 25 },
+  });
+  await openFollowForm(page);
+  await newGameDialog(page).locator(".q-card__actions .q-btn").first().click();
+  for (const [name, count] of [
+    ["caps", "2"],
+    ["flats", "25"],
+  ]) {
+    await expect(field(page, name)).toBeVisible();
+    await expect(field(page, name)).toHaveValue(count);
+  }
+  await field(page, "caps").fill("1");
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+  const [{ payload }] = await requestsFor(id);
+  expect(payload).toMatchObject({ caps: 1, flats: 25 });
+  for (const key of ["caps1", "caps2", "flats1", "flats2"]) {
+    expect(payload).not.toHaveProperty(key);
+  }
+});
+
+for (const [what, leave] of [
+  ["", false],
+  [", once another is on the board", true],
+]) {
+  test(`the notice that a game has ended offers New Game${what}`, async ({
+    page,
+  }) => {
+    const { id } = await openAsPlayer(page);
+    await endGame(page, id);
+    await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+    if (leave) {
+      const other = takbotGameID();
+      await seedTakbotGame(other);
+      await openOther(page, other);
+    }
+    await rematchNotice(page)
+      .getByRole("button", { name: "Create Game" })
+      .click();
+    await expect(discordForm(page).locator(".same-thread")).toBeVisible({
+      timeout: TIMEOUT,
+    });
+    await expect(opponentInput(page)).not.toBeEditable();
+    expect(new URL(page.url()).searchParams.get("after")).toBe(id);
+    expect(await currentId(page)).toBe(id);
+    await createButton(page).click();
+    await expectRequestCount(id, 1);
+    expect((await requestsFor(id))[0].type).toBe("newGame");
+  });
+}
+
+test("the notice that a game has ended fits a phone", async ({ page }) => {
+  const { id } = await openAsPlayer(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await endGame(page, id);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: test.info().outputPath("notice.png") });
+  for (const button of await rematchNotice(page).locator(".q-btn").all()) {
+    const box = await button.boundingBox();
+    const message = JSON.stringify(box);
+    expect(box.height, message).toBeGreaterThanOrEqual(44);
+    expect(box.width, message).toBeGreaterThanOrEqual(44);
+    expect(box.x, message).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, message).toBeLessThanOrEqual(320);
+  }
+});
+
 test("a game I played against myself is followed by another", async ({
   page,
 }) => {

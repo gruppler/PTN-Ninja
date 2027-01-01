@@ -463,6 +463,15 @@ export default {
     // (as text, so that no capstones isn't taken for no answer)
     followedValues() {
       const { komi, ...tags } = this.followed.tags;
+      // The same for both players is one number, as the form shows it
+      ["caps", "flats"].forEach((key) => {
+        const [count, other] = [tags[key + 1], tags[key + 2]].map(String);
+        if (key + 1 in tags && count === other) {
+          tags[key] = count;
+          delete tags[key + 1];
+          delete tags[key + 2];
+        }
+      });
       return {
         ...NO_DISCORD_VALUES,
         ...mapValues(tags, String),

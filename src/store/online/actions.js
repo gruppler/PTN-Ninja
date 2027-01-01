@@ -1,5 +1,6 @@
 import { firebase, auth, db } from "../../boot/firebase.js";
 import { i18n } from "../../boot/i18n";
+import router from "../../router";
 import { generateName, isDefaultName } from "../../Game/base";
 import { isMirrored, plyWithNotes, seatFor, turnOf } from "../../Game/online";
 import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
@@ -1046,11 +1047,26 @@ export const REMATCH = function (
   return pending.get(gameId);
 };
 
-// Tell a player that their game has ended, and offer to play it again. Returns
-// what dismisses the notice
-const offerRematch = (dispatch, id) =>
+// Show the form for another game in a finished game's thread, with that game on
+// the board: the form follows no other
+const openFollowForm = async ({ dispatch, rootState }, id) => {
+  if (rootState.game.config?.id !== id) {
+    await dispatch("OPEN_GAME", { id });
+  }
+  const method = router.currentRoute.name === "add" ? "replace" : "push";
+  router[method]({
+    name: "add",
+    params: { tab: "online", type: "discord", filter: "new" },
+    query: { after: id },
+  }).catch(() => {});
+};
+
+// Tell a player that their game has ended, and offer to play it again, or
+// another with other settings. Returns what dismisses the notice
+const offerRematch = (context, id) =>
   notifyHint("gameEndedRematch", {
     icon: "discord",
+    classes: "large-actions",
     timeout: 1e4,
     // Each is about its own game
     group: false,
@@ -1058,7 +1074,11 @@ const offerRematch = (dispatch, id) =>
       {
         label: i18n.t("Rematch"),
         // (REMATCH shows why it failed)
-        handler: () => dispatch("REMATCH", id).catch(() => {}),
+        handler: () => context.dispatch("REMATCH", id).catch(() => {}),
+      },
+      {
+        label: i18n.t("New Game"),
+        handler: () => openFollowForm(context, id).catch(notifyError),
       },
       { icon: "close" },
     ],
@@ -1631,7 +1651,9 @@ export const APPLY_REMOTE = function (
         if (!rematchNotices.has(this)) {
           rematchNotices.set(this, new Map());
         }
-        rematchNotices.get(this).set(id, offerRematch(dispatch, id));
+        rematchNotices
+          .get(this)
+          .set(id, offerRematch({ dispatch, rootState }, id));
       }
     }
 
