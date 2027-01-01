@@ -1509,6 +1509,23 @@ test("a name typed but not picked is never posted to everyone", async ({
   expect(await myRequests(page)).toEqual([]);
 });
 
+test("a name typed but not picked says why it's marked", async ({ page }) => {
+  const { them, name } = await openForm(page);
+  const message = discordForm(page).locator(".discord-opponent [role=alert]");
+  await expect(message).toHaveCount(0);
+
+  await opponentInput(page).click();
+  await opponentInput(page).fill(name.slice(0, -1));
+  await field(page, "komi").click();
+  await expect(message).toHaveText("Choose a name from the list.");
+  await expect(createButton(page)).toBeDisabled();
+
+  await chooseOpponent(page, { them, name });
+  await field(page, "komi").click();
+  await expect(message).toHaveCount(0);
+  await expect(createButton(page)).toBeEnabled();
+});
+
 test("a new game is asked of takBot with what was chosen, and opens", async ({
   page,
 }) => {

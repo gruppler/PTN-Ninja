@@ -8,6 +8,7 @@
     @focus="isFocused = true"
     @blur="isFocused = false"
     :error="Boolean(unpicked) && !isFocused"
+    :error-message="$t('error[\'Choose a name from the list\']')"
     :options="options"
     :label="$t('Opponent')"
     :loading="loading"

@@ -689,6 +689,7 @@ export default {
     "Bot unavailable": "The selected bot is currently unavailable",
     "Branch already exists": "That branch already exists.",
     "Chat unavailable": "TakBot couldn't post that in the thread.",
+    "Choose a name from the list": "Choose a name from the list.",
     "Database not supported": "This browser doesn't support IndexedDB.",
     "Database outdated":
       "The local database is outdated. Please reload the page.",
