@@ -765,6 +765,43 @@ test("a refused resignation shows takBot's reason", async ({ page }) => {
   await expect(control(page, "resign")).toBeEnabled();
 });
 
+for (const [button, question] of [
+  ["draw", "Offer a draw?"],
+  ["resign", "resign"],
+]) {
+  test(`a ${button} confirmed after switching games asks nothing`, async ({
+    page,
+  }) => {
+    const { id, discordId } = await openAsPlayer(page);
+    const other = takbotGameID();
+    await seedTakbotGame(other, {
+      plies: PLIES,
+      tps: BLACK_TO_MOVE,
+      config: { discordIds: ["1", discordId], scratchboard: false },
+    });
+    await control(page, button).click();
+    await expect(dialog(page)).toContainText(new RegExp(question, "i"));
+
+    await page.evaluate(
+      (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+      other
+    );
+    await page.waitForFunction(
+      (id) =>
+        window.app.$store.state.game.config.id === id &&
+        window.app.$store.state.online.currentGame?.id === id &&
+        window.app.$store.getters["online/canAct"],
+      other,
+      { timeout: 30000 }
+    );
+    await answerDialog(page, "OK");
+    await expect(dialog(page)).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    expect(await requestsFor(id)).toEqual([]);
+    expect(await requestsFor(other)).toEqual([]);
+  });
+}
+
 /** Open a game whose two seats the signed-in account's Discord account holds */
 async function openAgainstMyself(page) {
   const discordId = unique();

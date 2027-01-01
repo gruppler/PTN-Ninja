@@ -370,7 +370,9 @@ export default {
         this.settle();
       }
     },
+    // `onOk` acts only on the game on screen as the question was asked
     confirm(title, message, onOk) {
+      const id = this.$store.state.game.config.id;
       this.$q
         .dialog({
           title: this.$t(title),
@@ -379,7 +381,11 @@ export default {
           cancel: true,
           persistent: true,
         })
-        .onOk(onOk);
+        .onOk(() => {
+          if (this.$store.state.game.config.id === id) {
+            onOk();
+          }
+        });
     },
     resign() {
       if (this.canResign) {
