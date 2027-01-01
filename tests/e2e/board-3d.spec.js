@@ -645,6 +645,9 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
     };
     // How far past a band's inner edge the edge's own colour is probed
     const gap = 0.006;
+    // How far in from its inner edge a band fades: RIM_SOFT (materials.js),
+    // 1.5 px at 600 px a square. The probes that reach toward it stay clear.
+    const fade = 1.5 / 600;
     // The wall's broad faces face along x = -z, so across its thickness
     const across = [-Math.SQRT1_2, 0, Math.SQRT1_2];
     const wallTop = [-0.5, 0.5, 2.5];
@@ -660,7 +663,7 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
       const top = 0.1875 - 0.05;
       const wallIn = (d) => wallTop.map((v, i) => v + across[i] * d);
       return [
-        ["flat side's top", [0, 1], [-2.5, top - e / 2, 2.75], true],
+        ["flat side's top", [0, 1], [-2.5, top - (e - fade) / 2, 2.75], true],
         ["flat side under its top", [0, 1], [-2.5, top - e - gap, 2.75], false],
         ["flat side's bottom", [0, 1], [-2.5, 0.05 + e / 2, 2.75], true],
         [
@@ -684,7 +687,7 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
           false,
         ],
         ["flat side's middle", [0, 1], [-2.5, side, 2.75], false],
-        ["wall top's edge", null, wallIn(side - 0.05 - e / 2), true],
+        ["wall top's edge", null, wallIn(side - 0.05 - (e - fade) / 2), true],
         [
           "wall top in from its edge",
           null,
@@ -840,7 +843,11 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
     // 0.35, and between the default's and 0.2 (and on the capstone's side,
     // where there is none)
     await theme(2);
-    const between = (a, b) => (band(2, a).e + band(2, b).e) / 2;
+    // Halfway between the narrower band (drawn no thinner than its fade) and
+    // where the wider one starts to fade, less the half pixel below a point
+    // that its pixel is read at
+    const between = (a, b) =>
+      (Math.max(band(2, a).e, fade) + band(2, b).e - fade) / 2 - 0.5 / 600;
     const scaled = (d) => [
       ["flat side", [0, 1], [-2.5, 0.1375 - d, 2.75]],
       ["capstone side", [0, 1], [1.5, 0.45 - d, 2.75]],

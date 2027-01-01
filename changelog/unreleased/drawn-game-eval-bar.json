@@ -1,9 +1,0 @@
-{
-  "bump": "patch",
-  "changes": [
-    {
-      "type": "fixed",
-      "description": "A drawn game's last evaluation bar shows a draw."
-    }
-  ]
-}

@@ -516,7 +516,7 @@ The pieces can be glass, but not the board or the frame. A part is glass when it
 
 **Same Materials for Both Players**, in the list of parts under Pieces and on by default, gives both players' pieces the same materials.
 
-- Turn it off to give each player their own.
+- Turn it off to set each player's separately.
 - **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
 
 #### Your Materials and the Theme's
@@ -1029,7 +1029,7 @@ Once a Tinuë is proven, the engine can trace it back to where the win first bec
 
 - **Click** "Find origin" above the engine's results. The search runs without moving the board from the current position.
 - The origin appears as a move chip in its place; **click** it to go there.
-- The origin is named by the move that matters: the attacker's move when they took the win, or the defender's blunder that handed it over.
+- The origin is named by the move that matters: the attacker's move that took the win, or the defender's blunder that handed it over.
 - **"Origin (at least)"** means a position along the way went past the node limit, so the true origin may be earlier than the one shown.
 
 :::

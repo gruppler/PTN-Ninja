@@ -1,6 +1,742 @@
 {
   "releases": [
     {
+      "version": "3.9.1",
+      "date": "2027-01-01",
+      "changes": [
+        {
+          "type": "fixed",
+          "description": "Opening a live PlayTak game by its ID follows it again, instead of adding an empty game."
+        },
+        {
+          "type": "fixed",
+          "description": "A slow reconnection to a live PlayTak game no longer empties the board."
+        }
+      ]
+    },
+    {
+      "version": "3.9.0",
+      "date": "2027-01-01",
+      "changes": [
+        {
+          "type": "added",
+          "description": "A new Settings dialog replaces UI Preferences: every setting in one place, grouped into categories and sections, with search by name, hint or keyword."
+        },
+        {
+          "type": "added",
+          "description": "Right-click any settings button to open its section in the Settings dialog."
+        },
+        {
+          "type": "added",
+          "description": "Reorder, show, and hide engines by dragging them in the Settings dialog."
+        },
+        {
+          "type": "added",
+          "description": "Import a custom theme from the clipboard in Settings, or in the Embed dialog for an embedded board, without opening the theme editor. If the clipboard can't be read, a box opens to paste the theme code into. A button beside Import copies the current theme's code when it's a custom one."
+        },
+        {
+          "type": "added",
+          "description": "The last move's pieces are outlined as well as its squares highlighted. Turn either off in Board Preferences."
+        },
+        {
+          "type": "added",
+          "description": "Pieces make a sound when they land, depending on their material and what they land on."
+        },
+        {
+          "type": "added",
+          "description": "Turn on Navigation Sounds to hear them as you step or jump through a game, too."
+        },
+        {
+          "type": "added",
+          "description": "A 3D board view, with solid pieces, light and shadow, in your theme's colors."
+        },
+        {
+          "type": "added",
+          "description": "Drag the 2.5D or 3D board to turn it; a drag on its far side turns it the other way, unless Grab Far Side is off."
+        },
+        {
+          "type": "added",
+          "description": "Export your settings and custom themes to a file, and import them on another device, from the bottom of the Settings dialog."
+        },
+        {
+          "type": "added",
+          "description": "Dialogs can now be moved around the screen by dragging the header."
+        },
+        {
+          "type": "added",
+          "description": "Most dialogs can be maximized using a new button in the header."
+        },
+        {
+          "type": "added",
+          "description": "Hold Backward or Forward, or its hotkey, to keep stepping at the Navigation Speed. On a touchscreen this replaces the long press for a half-step."
+        },
+        {
+          "type": "added",
+          "description": "The embed API has a new SELECTION message, sent when the pieces in hand change."
+        },
+        {
+          "type": "added",
+          "description": "The embed API has a new READY message, sent once an embed has loaded, with the app's version and the board's settings, and an ERROR message when the game in its URL can't be loaded."
+        },
+        {
+          "type": "added",
+          "description": "New embed option `showToolbarAnalysisBtn`: turn it off to hide the suggestion bar's show/hide button."
+        },
+        {
+          "type": "added",
+          "description": "The Tinuë Solver has a new Find Non-Tak Tinuës setting. Turned on, any search that finds no tak-chain tinuë goes on to search every move."
+        },
+        {
+          "type": "added",
+          "description": "With Find Non-Tak Tinuës on, a winning line is shown as soon as a tinuë is proven to exist, before its shortest line is found."
+        },
+        {
+          "type": "added",
+          "description": "The Tinuë Solver's Analyze Position and interactive mode now list every winning first move, adding each one as it is found."
+        },
+        {
+          "type": "added",
+          "description": "The Tinuë Solver's Analyze Position and interactive mode now check whether the side to move is lost on any position, not only after a tinuë."
+        },
+        {
+          "type": "added",
+          "description": "The Tinuë Solver now finds tak-chain tinuës deeper than the Depth limit, shown with a bound such as R≤8."
+        },
+        {
+          "type": "added",
+          "description": "With Find Non-Tak Tinuës on, the Tinuë Solver now checks a tak-chain tinuë for a shorter win over every move."
+        },
+        {
+          "type": "added",
+          "description": "Auto-Mark Tak now works on 3x3 and 8x8 boards."
+        },
+        {
+          "type": "added",
+          "description": "The Opening Explorer covers Double Black Stack games on 5x5 and 6x6, with its own statistics separate from standard games."
+        },
+        {
+          "type": "added",
+          "description": "Search the Usage page of Help, like Hotkeys: it shows only the matching sections, with the matches highlighted. Opening Usage or Hotkeys with its hotkey puts you straight in the search field."
+        },
+        {
+          "type": "added",
+          "description": "On the Usage page of Help, a Contents button beside the search field opens the table of contents in a drawer, marking the section you're reading."
+        },
+        {
+          "type": "added",
+          "description": "Analysis results show centipieces as well as percentages when the engine reports them, with your Evaluation Type first."
+        },
+        {
+          "type": "added",
+          "description": "A button over the board switches it between 2D and 3D. Right-click or long-press it to switch between 3D and 2.5D."
+        },
+        {
+          "type": "added",
+          "description": "Embeds can open in 3D and show the 3D button, with the `board3D` and `showBoard3DBtn` options."
+        },
+        {
+          "type": "added",
+          "description": "Themes have PTN colors, picked automatically to read well on each theme's pieces and panel."
+        },
+        {
+          "type": "added",
+          "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors. It's based on the primary color unless you choose another of the theme's main colors, and each section can have a harmony of its own."
+        },
+        {
+          "type": "added",
+          "description": "Themes have a Text Shadow setting for the glow behind the squares of unplayed plies in the PTN."
+        },
+        {
+          "type": "added",
+          "description": "Rename a theme of your own in the theme editor."
+        },
+        {
+          "type": "added",
+          "description": "The No-Edge Swap opening: a swap opening where the first player can't place the opponent's first flat on an edge of the board."
+        },
+        {
+          "type": "added",
+          "description": "Engines with a NoEdge option are told automatically whether the game uses the No-Edge Swap opening."
+        },
+        {
+          "type": "added",
+          "description": "Right-click the Annotate button to switch modes."
+        },
+        {
+          "type": "added",
+          "description": "Annotations can be saved to the PTN as notes, which then stay up to date."
+        },
+        {
+          "type": "added",
+          "description": "Annotated plies show the notes indicator, and their previews show the annotations."
+        },
+        {
+          "type": "added",
+          "description": "Images and GIFs include annotations while Annotate is on."
+        },
+        {
+          "type": "added",
+          "description": "The PTN editor shows PTN in color, like the PTN panel, and underlines anything that isn't valid PTN."
+        },
+        {
+          "type": "added",
+          "description": "Analysis notes are hidden in the PTN editor until you tap one; `Show Analysis Notes` in its menu shows them all."
+        },
+        {
+          "type": "added",
+          "description": "The PTN editor has undo, redo and text size buttons."
+        },
+        {
+          "type": "added",
+          "description": "New engine: syntaks (cloud), which analyzes a whole 6x6 game in seconds. Thanks to chef for hosting it!"
+        },
+        {
+          "type": "added",
+          "description": "Embed hosts can add their own board hotkeys, with the new HOVER_SQUARE message and hostKeys option."
+        },
+        {
+          "type": "added",
+          "description": "Embeds can work offline, for host apps that do too, with the new `offlineCache` option."
+        },
+        {
+          "type": "added",
+          "description": "The Opening Explorer leaves out first moves on an edge in No-Edge Swap games."
+        },
+        {
+          "type": "added",
+          "description": "Player 2's moves line up in a column in the PTN panel by default."
+        },
+        {
+          "type": "added",
+          "description": "Make the 3D board and pieces out of wood, stone, metal, glass and more in the new materials editor (Shift+M). Themes can have their own materials."
+        },
+        {
+          "type": "added",
+          "description": "The 3D view has Spotlight, Disorder and Quality settings."
+        },
+        {
+          "type": "added",
+          "description": "Themes can color walls and capstone borders separately."
+        },
+        {
+          "type": "added",
+          "description": "Animation Speed makes every animation slower or faster."
+        },
+        {
+          "type": "added",
+          "description": "Vertical Layout Style can lay out the 2D board like the 3D one."
+        },
+        {
+          "type": "changed",
+          "description": "The board settings menu is grouped into collapsible sections."
+        },
+        {
+          "type": "changed",
+          "description": "Settings with two or three choices, like Piece Sounds, show them as a row of buttons instead of a dropdown."
+        },
+        {
+          "type": "changed",
+          "description": "Settings that depend on another one are shown disabled, with a hint saying why, instead of disappearing."
+        },
+        {
+          "type": "changed",
+          "description": "The analysis panel under the board is now called the Suggestion Bar."
+        },
+        {
+          "type": "changed",
+          "description": "The image, GIF and embed dialogs show their options as the Settings dialog does, in collapsible groups that start closed and remember which you open."
+        },
+        {
+          "type": "changed",
+          "description": "The Normalize Evaluation setting is hidden for the Tinuë Solver, since it reports a verdict rather than an evaluation."
+        },
+        {
+          "type": "changed",
+          "description": "If you set the scroll tick in Firefox, set it again in Settings."
+        },
+        {
+          "type": "changed",
+          "description": "Node counts and speeds scale with their size instead of always showing thousands."
+        },
+        {
+          "type": "changed",
+          "description": "In a live game, Parent Main Branch takes you from your own moves back to the latest move played, and the button lights up whenever you're off the main line."
+        },
+        {
+          "type": "changed",
+          "description": "The 3D board is now called 2.5D, and is chosen with a new Board View setting."
+        },
+        {
+          "type": "changed",
+          "description": "Partial Roads are off by default."
+        },
+        {
+          "type": "changed",
+          "description": "Ply previews always highlight their move's squares, whatever the Highlight Squares setting."
+        },
+        {
+          "type": "changed",
+          "description": "The Parent Main Branch button has a clearer icon: a branch with an arrow back to the main line."
+        },
+        {
+          "type": "changed",
+          "description": "Scrolling navigation animates every move, but scrolling again immediately finishes a move animation, then animates the next. Only dragging the Scrub Bar moves through positions without animating."
+        },
+        {
+          "type": "changed",
+          "description": "Perspective goes down to 0, which draws the 3D board orthographic. If you had Orthographic on, Perspective starts at 0."
+        },
+        {
+          "type": "changed",
+          "description": "Clicking the Scrub Bar away from its handle no longer jumps to that point in the game, which was too easy to do by accident. Drag the handle to move through the game."
+        },
+        {
+          "type": "changed",
+          "description": "A game can have at most 99 flats and 99 capstones per player."
+        },
+        {
+          "type": "changed",
+          "description": "Play Speed is now Navigation Speed, in steps per second from 0.5 to 5. The default is 2, twice as fast as before."
+        },
+        {
+          "type": "changed",
+          "description": "Breaking change for embed hosts: an embed no longer sends its host's own commands and URL settings back. Set the new echoHostCommands option to get them again."
+        },
+        {
+          "type": "changed",
+          "description": "Stack moves that take one piece from a taller stack now show the 1 (1a1>)."
+        },
+        {
+          "type": "changed",
+          "description": "The Tinuë Solver's interactive mode no longer searches for non-tak tinuës unless Find Non-Tak Tinuës is on, and ignores the Depth and Nodes limits."
+        },
+        {
+          "type": "changed",
+          "description": "A lost position in the Tinuë Solver lists the three defenses that hold out longest, each with the line that beats it."
+        },
+        {
+          "type": "changed",
+          "description": "The Tinuë Solver's \"No strict tinuë\" verdict now reads \"No tak-chain tinuë\"."
+        },
+        {
+          "type": "changed",
+          "description": "A forced win or loss now replaces other analysis of the same move regardless of nodes or depth, and only a shorter one replaces it."
+        },
+        {
+          "type": "changed",
+          "description": "The Tinuë Solver's proof search is up to four times faster."
+        },
+        {
+          "type": "changed",
+          "description": "Auto-save is now a single setting that covers both interactive analysis and completed searches."
+        },
+        {
+          "type": "changed",
+          "description": "Help has a title bar with Maximize and Close like the other dialogs, and shorter tabs. Maximized on a wide screen, it is wider than other dialogs and shows the contents beside the text, where the Contents button hides them."
+        },
+        {
+          "type": "changed",
+          "description": "Suggestions on the board fade out while you are moving pieces."
+        },
+        {
+          "type": "changed",
+          "description": "Drop counts on suggested moves are colored by the piece dropped."
+        },
+        {
+          "type": "changed",
+          "description": "Suggestions on the board fade in and out as they change."
+        },
+        {
+          "type": "changed",
+          "description": "Suggested placements are outlined in the primary color."
+        },
+        {
+          "type": "changed",
+          "description": "Clicking the background closes any dialog, unless it has unsaved changes."
+        },
+        {
+          "type": "changed",
+          "description": "Interactive analysis locked to a live game's latest move unlocks once a move ends the game."
+        },
+        {
+          "type": "changed",
+          "description": "The theme editor's Manual Mode is replaced by an Automatic or Custom choice for each section: Interface, Pieces, Board, Rings and PTN."
+        },
+        {
+          "type": "changed",
+          "description": "The theme editor is a larger dialog with sections and a Contents button, like Settings, and shows sample PTN in the theme's colors."
+        },
+        {
+          "type": "changed",
+          "description": "Colors are picked by lightness, chroma and hue (OKLCH), and the color picker includes harmonic suggestions."
+        },
+        {
+          "type": "changed",
+          "description": "You can play on the board while the theme editor is open, and it asks before discarding unsaved changes."
+        },
+        {
+          "type": "changed",
+          "description": "The theme editor's Name and Import are always in reach, in its footer."
+        },
+        {
+          "type": "changed",
+          "description": "The built-in Syntaks engine is updated and supports the No-Edge Swap opening; its download is now about 28 MB uncompressed."
+        },
+        {
+          "type": "changed",
+          "description": "The highlighter is now Annotate, with two modes: Highlighter (H) paints squares, Arrows (A) draws arrows."
+        },
+        {
+          "type": "changed",
+          "description": "Annotate's six color swatches can each be edited, with hotkeys 1–6."
+        },
+        {
+          "type": "changed",
+          "description": "Annotations belong to the position they're drawn on, with their own undo and redo buttons while Annotate is on."
+        },
+        {
+          "type": "changed",
+          "description": "The Suggestion Bar hotkey is now Shift+A."
+        },
+        {
+          "type": "changed",
+          "description": "What's New shows formatting such as code and bold text."
+        },
+        {
+          "type": "changed",
+          "description": "Ongoing PlayTak games open more quickly."
+        },
+        {
+          "type": "changed",
+          "description": "The list of ongoing PlayTak games appears without waiting for players' ratings, which fill in as they arrive."
+        },
+        {
+          "type": "changed",
+          "description": "A PlayTak game's default name ends with its PlayTak ID."
+        },
+        {
+          "type": "changed",
+          "description": "Update notifications appear in the top-right corner, in the theme's colors, and no longer have a Changelog button."
+        },
+        {
+          "type": "changed",
+          "description": "The Suggestion Bar below the board is hidden by default. Press Shift+A to show it."
+        },
+        {
+          "type": "changed",
+          "description": "The Play button is shown by default."
+        },
+        {
+          "type": "changed",
+          "description": "Axis labels are large by default."
+        },
+        {
+          "type": "changed",
+          "description": "Completed roads light up outward from the winning move."
+        },
+        {
+          "type": "changed",
+          "description": "Flat wins light up in a ripple from the last move."
+        },
+        {
+          "type": "changed",
+          "description": "Embedded boards show whether a forced win sent by the host is by road or on flats."
+        },
+        {
+          "type": "changed",
+          "description": "`Show Full Suggestion` is now called `Show Full Continuation`."
+        },
+        {
+          "type": "changed",
+          "description": "The Haptic Navigation Controls setting is hidden on devices that don't support it."
+        },
+        {
+          "type": "changed",
+          "description": "Trim Branches in a live PlayTak game now also removes moves you added after the last move played."
+        },
+        {
+          "type": "fixed",
+          "description": "The embed API's GET_THEMES action now answers with the list of themes, and GET_THEME reports the theme on the board, including one set with SET_UI or the theme URL parameter."
+        },
+        {
+          "type": "fixed",
+          "description": "In the image and GIF export dialogs, the Player Names and Flat Counts toggles can be switched while Turn Indicator is on, as their rows suggest, instead of only while it's off."
+        },
+        {
+          "type": "fixed",
+          "description": "In Firefox, piece outlines no longer thin out at the corners, and on the 2D board moving the mouse over the board no longer leaves thin lines through nearby pieces. The 3D board can still show those lines."
+        },
+        {
+          "type": "fixed",
+          "description": "In Firefox, roads on the 3D board no longer flicker or lose a segment while the view rotates."
+        },
+        {
+          "type": "fixed",
+          "description": "On a live PlayTak game, the Tinuë Solver's sweeps now start at the beginning and lock on the newest move, like other engines."
+        },
+        {
+          "type": "fixed",
+          "description": "On a touchscreen, a scroll that starts on a disabled item no longer gets cancelled."
+        },
+        {
+          "type": "fixed",
+          "description": "In Firefox, scrolling over a suggestion in the Analysis panel steps through it from the first wheel notch."
+        },
+        {
+          "type": "fixed",
+          "description": "Images and image links highlight the last move correctly when it hasn't been played yet."
+        },
+        {
+          "type": "fixed",
+          "description": "The engine node limit accepts any number of nodes. Values under 1,000 are no longer marked as invalid."
+        },
+        {
+          "type": "fixed",
+          "description": "Deleting the first digit of a node, depth or time limit no longer wipes out the rest of the number."
+        },
+        {
+          "type": "fixed",
+          "description": "The image dialog follows the board's rotation, as the quick image download does."
+        },
+        {
+          "type": "fixed",
+          "description": "The quick image download honors Flat Win Highlights and the evaluation bar, as the image dialog does."
+        },
+        {
+          "type": "fixed",
+          "description": "The blank page after an update is properly fixed this time. Earlier releases only helped the app recover from it."
+        },
+        {
+          "type": "fixed",
+          "description": "In a live game, your own moves are faded in every branch, not only on the main line."
+        },
+        {
+          "type": "fixed",
+          "description": "Text and controls in menus, dialog headers and panels are now readable in themes like Backlit."
+        },
+        {
+          "type": "fixed",
+          "description": "Save All saves analysis from every branch, and auto-save keeps results from branches that aren't shown, even with Show All Branches turned off."
+        },
+        {
+          "type": "fixed",
+          "description": "On the 2D board, a moving piece no longer slides underneath the stack it leaves, and a piece played from the reserve passes over the stacks in its way."
+        },
+        {
+          "type": "fixed",
+          "description": "Bubbletron's player 1 pieces have a solid border instead of a translucent one."
+        },
+        {
+          "type": "fixed",
+          "description": "The list of ongoing PlayTak games shows every game at once, instead of one at first and the rest a few seconds later."
+        },
+        {
+          "type": "fixed",
+          "description": "The board fits its space in one step when the window or a panel resizes, instead of jumping through several sizes."
+        },
+        {
+          "type": "fixed",
+          "description": "Embedded boards download less and stay up to date: they no longer load the Tinuë Solver or tak annotator, or keep their own copy of the app, which could stay a version behind."
+        },
+        {
+          "type": "fixed",
+          "description": "When moves come quickly in a live game, engines with a soft node limit, like Syntaks, finish the depth they're on for each move before going on to the next."
+        },
+        {
+          "type": "fixed",
+          "description": "Saving an engine's results for a position it already has saved results for puts the better result first, instead of leaving it behind an older, weaker one."
+        },
+        {
+          "type": "fixed",
+          "description": "Edit Game dialog no longer requires scrolling unless the screen is too short."
+        },
+        {
+          "type": "fixed",
+          "description": "Game thumbnails highlight the last move the way the board does."
+        },
+        {
+          "type": "fixed",
+          "description": "When the opening database can't be reached, the Opening Explorer says so in its panel, with a Retry button, instead of a bare “Failed to fetch” notification."
+        },
+        {
+          "type": "fixed",
+          "description": "Engine errors name the engine and say what went wrong. They stay in its section, with a button to copy the original error, until it works again or you dismiss them."
+        },
+        {
+          "type": "fixed",
+          "description": "Large axis labels' column letters are no longer slightly off-center."
+        },
+        {
+          "type": "fixed",
+          "description": "Pressing Esc while a reserve piece is selected as a wall puts it back as a flat, instead of leaving it standing in the reserve."
+        },
+        {
+          "type": "fixed",
+          "description": "Embedded boards no longer log an error each time a move is played."
+        },
+        {
+          "type": "fixed",
+          "description": "The embed API's SET_ANALYSIS action can now clear a position's analysis, when sent null or {}."
+        },
+        {
+          "type": "fixed",
+          "description": "The embed API's UNHANDLED_KEY message now includes Esc and Enter when they have nothing to do on the board."
+        },
+        {
+          "type": "fixed",
+          "description": "When spectating a live game, changing the stone just played makes a branch of your own instead of rewriting the played move."
+        },
+        {
+          "type": "fixed",
+          "description": "An embedded board that reloads itself after an update keeps the game and settings from its address."
+        },
+        {
+          "type": "fixed",
+          "description": "In a Tinuë Solver sweep, a winning move that was played keeps its tinuë mark even when the position is too hard to list every winning move."
+        },
+        {
+          "type": "fixed",
+          "description": "The Tinuë Solver's Find Origin no longer goes back past a move that threw the win away."
+        },
+        {
+          "type": "fixed",
+          "description": "Auto-Mark Tak no longer marks a placement threat for a player with no pieces left to place, in games with custom piece counts."
+        },
+        {
+          "type": "fixed",
+          "description": "The Opening Explorer includes recent games again. Its 5x5 and 6x6 databases had stopped updating."
+        },
+        {
+          "type": "fixed",
+          "description": "The Opening Explorer leaves out games against newer bots when bot games are turned off."
+        },
+        {
+          "type": "fixed",
+          "description": "The start of a short suggested arrow no longer pokes through its arrowhead."
+        },
+        {
+          "type": "fixed",
+          "description": "Closing the Embed dialog before its preview has loaded no longer causes an error."
+        },
+        {
+          "type": "fixed",
+          "description": "A small dialog that fills the screen keeps its buttons at the bottom."
+        },
+        {
+          "type": "fixed",
+          "description": "A forced win that ends in a road only because the flat win was unavoidable is now shown as a flat win, and isn't marked as Tinuë."
+        },
+        {
+          "type": "fixed",
+          "description": "On a live game, Analyze Branch and Analyze Game offer Analyze Anyway when every position already has results, instead of doing nothing."
+        },
+        {
+          "type": "fixed",
+          "description": "The analysis toolbar's save and clear buttons act on the engine whose results are shown."
+        },
+        {
+          "type": "fixed",
+          "description": "In a live game, the clocks run once the players reach the move you're on, and the board keeps following from there, even with your own moves after it."
+        },
+        {
+          "type": "fixed",
+          "description": "On Android, dialogs now fit the space above the on-screen keyboard, with the browser's bars showing or in fullscreen."
+        },
+        {
+          "type": "fixed",
+          "description": "Sliders in dialogs now take the arrow keys instead of stepping through the game."
+        },
+        {
+          "type": "fixed",
+          "description": "In the image, GIF and embed dialogs, the preview stays in place while you scroll only when the dialog has room for it, so it no longer covers the options."
+        },
+        {
+          "type": "fixed",
+          "description": "Saving highlights could remove a game from the game list."
+        },
+        {
+          "type": "fixed",
+          "description": "A PlayTak game that ended just before you opened it loads its final moves at once, instead of after a timeout."
+        },
+        {
+          "type": "fixed",
+          "description": "Opening the list of PlayTak games no longer disconnects the game you're watching."
+        },
+        {
+          "type": "fixed",
+          "description": "Players' ratings no longer go missing from the PlayTak games list when PlayTak is busy."
+        },
+        {
+          "type": "fixed",
+          "description": "Opening the app for the first time no longer sometimes shows a `Game not found` error."
+        },
+        {
+          "type": "fixed",
+          "description": "With inline branches, a branch from the game's first move can be expanded and closed again."
+        },
+        {
+          "type": "fixed",
+          "description": "Every wall smash in an engine's line is now marked with *, not only the first move on the board."
+        },
+        {
+          "type": "fixed",
+          "description": "Switching from 2.5D to 2D transitions smoothly."
+        },
+        {
+          "type": "fixed",
+          "description": "Unsaved engine lines show which moves match the previous position's line, as saved ones do."
+        },
+        {
+          "type": "fixed",
+          "description": "Pasting a PTN Ninja link opens its game."
+        },
+        {
+          "type": "fixed",
+          "description": "A drawn game's last evaluation bar shows a draw."
+        },
+        {
+          "type": "fixed",
+          "description": "Moving through a game stutters much less, especially in Firefox."
+        },
+        {
+          "type": "fixed",
+          "description": "The suggestion bar's analysis buttons still work at the end of a finished game."
+        },
+        {
+          "type": "fixed",
+          "description": "Unplayed pieces no longer float on the 2.5D board in Double Black Stack games."
+        },
+        {
+          "type": "fixed",
+          "description": "Buttons that open your device's share menu say Share instead of Copy."
+        },
+        {
+          "type": "fixed",
+          "description": "Notifications at the bottom of the screen no longer cover the toolbar."
+        },
+        {
+          "type": "removed",
+          "description": "Hotkeys for options you set once and rarely-used dialogs: Turn Indicator, Flat Counts, Move Number, Unplayed Pieces, Highlight Squares, Nav Controls, Scrub Bar, UI Hints and QR Code. QR Code is still in the Share menu, and the rest in Settings."
+        },
+        {
+          "type": "removed",
+          "description": "The Animate While Scrubbing option, now that scrolling through moves always animates."
+        },
+        {
+          "type": "removed",
+          "description": "The Orthographic switch, now part of the Perspective slider."
+        },
+        {
+          "type": "removed",
+          "description": "The Tinuë Solver no longer has an Edit Engine dialog, which held only evaluation mark thresholds it never used."
+        },
+        {
+          "type": "removed",
+          "description": "Help's Close button at the bottom, the table of contents at the top of the Usage page, and Usage's own fullscreen and scroll-to-top buttons."
+        }
+      ]
+    },
+    {
       "version": "3.8.3",
       "date": "2026-11-09",
       "changes": [

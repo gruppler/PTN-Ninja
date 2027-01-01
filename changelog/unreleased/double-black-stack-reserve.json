@@ -1,9 +1,0 @@
-{
-  "bump": "patch",
-  "changes": [
-    {
-      "type": "fixed",
-      "description": "Unplayed pieces no longer float on the 2.5D board in Double Black Stack games."
-    }
-  ]
-}

@@ -33,7 +33,9 @@ test.describe.configure({ timeout: 180000 });
 // eight cases were recorded anew then. 3D with the coordinates on the frame
 // ("frame") was recorded anew once the frame's label bands were evened out
 // and trimmed (layout.js boardLayout, rankWidth): the frame is narrower
-// there, so the camera fits the board larger.
+// there, so the camera fits the board larger. The vertical layout's cases
+// that moved were recorded anew once its reserves and its 2.5D board were
+// laid out as the 3D scene's are.
 const FIXTURE = path.join(__dirname, "fixtures", "board-resize.json");
 // What is compared of each case
 const PARTS = ["board", "container", "square", "stone", "unplayed", "view"];

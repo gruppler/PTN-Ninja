@@ -1,9 +1,0 @@
-{
-  "bump": "minor",
-  "changes": [
-    {
-      "type": "added",
-      "description": "Player 2's moves line up in a column in the PTN panel by default."
-    }
-  ]
-}

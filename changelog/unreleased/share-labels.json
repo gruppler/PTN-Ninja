@@ -1,9 +1,0 @@
-{
-  "bump": "patch",
-  "changes": [
-    {
-      "type": "fixed",
-      "description": "Buttons that open your device's share menu say Share instead of Copy."
-    }
-  ]
-}
