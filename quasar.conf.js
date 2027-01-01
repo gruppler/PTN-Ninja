@@ -54,6 +54,8 @@ module.exports = function (ctx) {
         "[\\\\/]node_modules[\\\\/]three[\\\\/]",
         // CodeMirror is for the PTN editor alone
         inNodeModules(CODEMIRROR_PACKAGES),
+        // Only the chat needs its parser
+        inNodeModules(["discord-markdown-parser"]),
       ],
     },
 
