@@ -686,10 +686,36 @@ export default {
         );
         if (seek && seek.listed === false) {
           this.notifyHint("seekNotListed");
+        } else if (seek && (this.isLeaving || this._isDestroyed)) {
+          // Closed meanwhile, so nothing else says it was posted
+          this.confirmSeekPosted();
         }
       } catch (error) {
         this.notifyError(error);
       }
+    },
+    // (the dialog that shows this is gone by the time it's answered)
+    confirmSeekPosted() {
+      const router = this.$router;
+      this.notifySuccess("seekPosted", {
+        timeout: 1e4,
+        actions: [
+          {
+            label: this.$t("Open Games"),
+            color: "textLight",
+            handler: () => {
+              const location = {
+                name: "add",
+                params: { tab: "online", type: "discord", filter: "open" },
+              };
+              const method =
+                router.currentRoute.name === "add" ? "replace" : "push";
+              router[method](location).catch(() => {});
+            },
+          },
+          { icon: "close", color: "textLight" },
+        ],
+      });
     },
     // Wait for the Discord game being started (`start`), and close once takBot
     // has, or very likely has, made it: asking again would make a second
@@ -711,6 +737,9 @@ export default {
       } catch (error) {
         if (["takBot delayed", "Game not arrived"].includes(error.message)) {
           close();
+        } else if (error.message === "takBot delayed post") {
+          // No game to look for: the list says whether it was posted
+          this.showSeeks();
         }
         throw error;
       }

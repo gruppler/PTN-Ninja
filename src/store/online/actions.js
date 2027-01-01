@@ -494,6 +494,12 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
           return pick(result, ["seekId", "listed"]);
         }
         await dispatch("OPEN_DISCORD_GAME", result.gameId);
+      } catch (error) {
+        // Put up for anyone, there's no game to check before asking again
+        if (error.message === TAKBOT_DELAYED && !payload?.opponentId) {
+          throw new Error(TAKBOT_DELAYED_POST);
+        }
+        throw error;
       } finally {
         discordStarts.delete(this);
         commit("SET_STARTING_DISCORD_GAME", false);
@@ -714,6 +720,8 @@ const isRefusal = (error) =>
 const TAKBOT_UNAVAILABLE = "takBot unavailable";
 // takBot has the request, and may still carry it out
 const TAKBOT_DELAYED = "takBot delayed";
+// The same, of a game put up for anyone to take
+const TAKBOT_DELAYED_POST = "takBot delayed post";
 
 // How long takBot has to take a request up. In development it can be set on the
 // window, for tests.

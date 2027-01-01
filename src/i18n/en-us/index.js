@@ -279,6 +279,7 @@ export default {
   "Online Game": "Online Game | Online Games",
   Opacity: "Opacity",
   Open: "Open",
+  "Open Games": "Open Games",
   "Open in Discord": "Open in Discord",
   "Open n": "Open {n}",
   Opening: "Opening",
@@ -765,6 +766,8 @@ export default {
     "takBot busy": "TakBot is still answering your last request.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
+    "takBot delayed post":
+      "TakBot is taking a while. Check Open before posting again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",
     "That's your own game": "That's your own game.",
     "Unable to download": "Unable to download files",
@@ -821,6 +824,7 @@ export default {
     resetPasswordSent: "Reset password email sent",
     resultsCleared: "Results cleared",
     resultsDeleted: "Results deleted",
+    seekPosted: "Your open game was posted in Discord.",
     evalMarksRemoved: "Eval marks removed",
     themeRemoved: 'Removed theme "{name}"',
     thresholdsReset: "Thresholds reset to defaults",
@@ -891,7 +895,7 @@ export default {
     materialsThemeShown: "The theme's materials show when this closes",
     nextGameStarted: "A new game has started in this thread.",
     noChat: "Nothing has been said yet.",
-    noOpenGames: "Nobody is looking for a game. Start one with New Game.",
+    noOpenGames: "Nobody is looking for a game. Start one with Create Game.",
     notAtLowQuality: "Not drawn at Low quality",
     pasteCode: "Paste the code here",
     pasteMaterialsCode: "Paste materials code here",
