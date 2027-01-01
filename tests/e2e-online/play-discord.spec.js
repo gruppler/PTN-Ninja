@@ -1768,7 +1768,9 @@ test("a finished game offers New Game beside Rematch", async ({ page }) => {
   await openShareMenu(page);
   await expect(rematchItem(page)).toBeVisible();
   await expect(newGameItem(page)).toBeVisible();
-  await page.keyboard.press("Escape");
+  // (Escape doesn't close it)
+  await page.locator("#left-drawer .q-btn:has(.mdi-export)").first().click();
+  await expect(page.locator(".q-menu")).toHaveCount(0);
 
   // Not for someone who only watched
   const other = takbotGameID();
@@ -1975,7 +1977,41 @@ test("after a reload the form still follows the game", async ({ page }) => {
   await expectRequestCount(id, 1);
 });
 
+test("after a reload nothing can be asked until the game has arrived", async ({
+  page,
+}) => {
+  const { id } = await openFinished(page);
+  await openFollowForm(page);
+  // What's read from the database is held back
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  await page.route(
+    "**/google.firestore.v1.Firestore/Listen/**",
+    async (route) => {
+      await released;
+      await route.continue().catch(() => {});
+    }
+  );
+  await page.reload();
+  await expect(discordForm(page).locator(".discord-opponent")).toBeVisible({
+    timeout: 30000,
+  });
+  const create = newGameDialog(page).locator(".q-card__actions .q-btn").last();
+  await expect(create).toBeDisabled();
+  await create.click({ force: true });
+  await page.waitForTimeout(1500);
+  await expect(create).toBeDisabled();
+  expect(await myRequests(page)).toEqual([]);
+
+  release();
+  await expect(opponentInput(page)).toHaveValue("Rival", { timeout: 30000 });
+  await expect(createButton(page)).toBeEnabled();
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+});
+
 for (const [what, options] of [
+  ["that isn't takBot's", { source: "ptn.ninja" }],
   ["I didn't play", { ids: () => ["1", "2"] }],
   ["that isn't finished", { hasEnded: false, result: "" }],
   ["whose thread is gone", { discord: { ...THREAD, exists: false } }],
