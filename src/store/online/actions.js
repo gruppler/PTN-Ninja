@@ -479,10 +479,11 @@ const discordStarts = new WeakMap();
 // with the seek's id, and whether takBot lists it (`listed`), and opens nothing.
 // With a `gameId`, it's started in that finished game's thread, against its other
 // player. Only one is started at a time: asked while that's under way, it's the
-// same one, whatever was asked for (state.isStartingDiscordGame)
+// same one, whatever was asked for (state.isStartingDiscordGame). It needs a
+// payload, so that nothing is put up for anyone by a call that leaves it out
 export const START_DISCORD_GAME = function (
   { commit, dispatch },
-  { gameId = null, ...payload } = {}
+  { gameId = null, ...payload }
 ) {
   if (!discordStarts.has(this)) {
     // It has been taken up, so there's no rematch left to offer
@@ -515,6 +516,11 @@ export const START_DISCORD_GAME = function (
     discordStarts.set(this, { gameId, started: start() });
   }
   return discordStarts.get(this).started;
+};
+
+// Follow the start under way, as START_DISCORD_GAME resolves, or null if none is
+export const FOLLOW_DISCORD_START = function () {
+  return discordStarts.has(this) ? discordStarts.get(this).started : null;
 };
 
 // SEEKS: games put up in Discord for anyone to take. takBot mirrors them

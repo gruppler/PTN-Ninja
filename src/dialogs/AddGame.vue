@@ -857,6 +857,10 @@ export default {
       };
       try {
         const seek = await start;
+        if (seek === null) {
+          // None was under way
+          return seek;
+        }
         if (seek && seek.listed !== false) {
           this.showSeeks();
         } else {
@@ -975,7 +979,7 @@ export default {
       handler(isDiscordForm) {
         if (isDiscordForm && this.isStarting) {
           this.followDiscordStart(
-            this.$store.dispatch("online/START_DISCORD_GAME")
+            this.$store.dispatch("online/FOLLOW_DISCORD_START")
           ).catch(() => {});
         }
       },
