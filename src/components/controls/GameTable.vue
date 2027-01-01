@@ -189,11 +189,12 @@ export default {
   data() {
     return {
       error: "",
-      loading: false,
       isListening: false,
       pickFilter: false,
       // Which lists have arrived since they were last listened to
       loaded: { mine: false, ongoing: false, recent: false },
+      // Which lists' listeners have failed since then
+      failed: { mine: false, ongoing: false, recent: false },
       // Rows are ordered by the "games" computed property
       pagination: {
         rowsPerPage: 0,
@@ -349,6 +350,14 @@ export default {
       }
       return sortBy(games, (game) => -time(game, "updatedAt"));
     },
+    // Whether the chosen list is still waited for
+    loading() {
+      return (
+        this.isListening &&
+        !this.loaded[this.filter] &&
+        !this.failed[this.filter]
+      );
+    },
     // The ids of the games in the list, once it has arrived
     listedIDs() {
       return this.loaded[this.filter]
@@ -374,10 +383,11 @@ export default {
         return;
       }
       this.isListening = true;
-      this.loading = true;
       this.pickFilter = this.pickDefault;
       this.loaded.ongoing = false;
       this.loaded.recent = false;
+      this.failed.ongoing = false;
+      this.failed.recent = false;
       this.listenPublic("recent", "gamesRecent", true);
       this.listenPublic("ongoing", "gamesOngoing", false);
       this.listenMine();
@@ -397,11 +407,11 @@ export default {
         limit: LIMIT,
         next: (games, metadata) => {
           if (hasArrived(games, metadata)) {
-            this.loading = false;
             this.loaded[name] = true;
           }
         },
         error: (error) => {
+          this.failed[name] = true;
           this.$store.dispatch("ui/NOTIFY_ERROR", error);
         },
       });
@@ -410,6 +420,7 @@ export default {
     async listenMine() {
       this.$store.dispatch("online/UNLISTEN", MY_LISTENER);
       this.loaded.mine = false;
+      this.failed.mine = false;
       if (!this.isListening || !this.isKnown) {
         return;
       }
@@ -435,6 +446,7 @@ export default {
           }
         },
         error: (error) => {
+          this.failed.mine = true;
           loaded = true;
           settle();
           this.$store.dispatch("ui/NOTIFY_ERROR", error);

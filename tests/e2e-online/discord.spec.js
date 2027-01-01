@@ -672,6 +672,42 @@ test("a Discord list that can't be loaded isn't said to be empty, until it's kno
   await expect(message).toBeVisible({ timeout: 30000 });
 });
 
+test("a list with nothing cached shows the progress bar offline, whatever another has", async ({
+  page,
+}) => {
+  const id = takbotGameID();
+  await seedTakbotGame(id);
+  try {
+    await signInWithDiscord(page, discordAccount());
+    const progress = page.locator(".game-list-progress");
+    // The game on screen is all that's cached
+    await page.goto(`/g/${id}`);
+    await page.waitForFunction(
+      (id) => window.app?.$store.state.online.currentGame?.game && id,
+      id,
+      { timeout: TIMEOUT }
+    );
+    // Offline, Firestore answers from its cache at once
+    await page.evaluate(() => window.db.disableNetwork());
+    await openList(page, "mine");
+    // Ongoing has the cached game to show, and Mine is still waited for
+    await page.waitForTimeout(1500);
+    await expect(progress).toBeVisible();
+    await selectTab(page, "Ongoing");
+    await expect(
+      page.locator(".game-table tbody tr", { hasText: takbotPlayers(id)[0] })
+    ).toBeVisible();
+    await expect(progress).toBeHidden();
+    await selectTab(page, "Mine");
+    await expect(progress).toBeVisible();
+
+    await page.evaluate(() => window.db.enableNetwork());
+    await expect(progress).toBeHidden({ timeout: 30000 });
+  } finally {
+    await deleteTakbotGame(id);
+  }
+});
+
 /* The trip to Discord and back. Discord and the callables are stood in for. */
 
 const EXPIRED = "Discord sign-in expired. Please try again.";
