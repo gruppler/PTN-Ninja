@@ -2,7 +2,7 @@
   <q-select
     ref="select"
     class="discord-opponent"
-    :value="value"
+    :value="unpicked ? undefined : value"
     @input="pick"
     @input-value="onText"
     @focus="isFocused = true"
@@ -47,7 +47,7 @@
     </template>
 
     <template v-slot:option="scope">
-      <q-item v-bind="scope.itemProps" v-on="scope.itemEvents">
+      <q-item v-bind="scope.itemProps" v-on="optionEvents(scope)">
         <q-item-section avatar>
           <q-icon v-if="!scope.opt.id" name="players" size="md" />
           <PlayerAvatar
@@ -68,9 +68,12 @@
 
 <script>
 import PlayerAvatar from "../general/PlayerAvatar";
+import { pick } from "lodash";
 
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
 // that have a profile. Null is anyone: the game is put up for someone to take.
+// With text typed, that takes picking it: the field has no value meanwhile, so
+// that no option is highlighted, for Tab or Enter to pick, until it's stepped to.
 // When `readonly`, it's only shown, by the `name` given. It emits `validate` with
 // whether its text is who's chosen: a name typed and not picked isn't
 export default {
@@ -84,6 +87,7 @@ export default {
   data() {
     return {
       profiles: [],
+      // The text typed, until an option is picked
       search: "",
       // The text, if it isn't the name of who's chosen
       unpicked: "",
@@ -92,22 +96,23 @@ export default {
     };
   },
   computed: {
-    // Anyone, then everyone, the user first: takBot lets a player play against
-    // themselves
+    // Anyone, unless someone is being searched for, then everyone, the user
+    // first: takBot lets a player play against themselves
     opponents() {
       if (this.readonly) {
         return [this.selected];
       }
       const { user } = this.$store.state.online;
       const isMe = ({ id }) => id === (user && user.discordId);
-      return [
-        { id: null, name: this.$t("Anyone") },
+      const anyone = { id: null, name: this.$t("Anyone") };
+      const members = [
         ...this.profiles.filter(isMe),
         ...this.profiles.filter((profile) => !isMe(profile)),
       ];
+      return this.search ? [...members, anyone] : [anyone, ...members];
     },
     options() {
-      const search = this.search.trim().toLowerCase();
+      const search = this.search.toLowerCase();
       return this.opponents.filter(({ name }) =>
         name.toLowerCase().includes(search)
       );
@@ -126,20 +131,33 @@ export default {
   methods: {
     filter(search, update) {
       update(() => {
-        this.search = search;
+        this.search = search.trim();
+        // (its name typed in full, at once)
+        if (this.search && !this.value && !this.unpicked) {
+          this.unpicked = search;
+        }
       });
+    },
+    // The pointer highlights an option, but not Anyone with text typed: the list
+    // opens under it
+    optionEvents({ opt, itemEvents }) {
+      return opt.id || !this.search ? itemEvents : pick(itemEvents, "click");
     },
     pick(id) {
       this.unpicked = "";
+      this.search = "";
       this.$emit("input", id);
     },
     // The text was typed, or set by the field: to the option picked or stepped
     // to, and back to who's chosen once it's left. Left with a name that wasn't
     // picked, it keeps that instead, so that nobody is taken to be meant who
-    // wasn't
+    // wasn't. Nor is anyone, by their text alone, once some was typed
     onText(text) {
       const name = text.trim().toLowerCase();
-      if (name && name !== this.selectedName.toLowerCase()) {
+      const isChosen =
+        name === this.selectedName.toLowerCase() &&
+        Boolean(this.value || !this.search);
+      if (name && !isChosen) {
         this.unpicked = text;
       } else if (this.unpicked && !this.isFocused) {
         const { unpicked } = this;
@@ -148,6 +166,9 @@ export default {
         });
       } else {
         this.unpicked = "";
+        if (!name) {
+          this.search = "";
+        }
       }
     },
   },

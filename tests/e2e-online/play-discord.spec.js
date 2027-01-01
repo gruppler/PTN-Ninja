@@ -1509,6 +1509,87 @@ test("a name typed but not picked is never posted to everyone", async ({
   expect(await myRequests(page)).toEqual([]);
 });
 
+for (const key of ["Tab", "Enter"]) {
+  test(`${key} doesn't pick Anyone for a name being typed`, async ({
+    page,
+  }) => {
+    await openForm(page);
+    const input = opponentInput(page);
+    const invalid = discordForm(page).locator(
+      ".discord-opponent.q-field--error"
+    );
+    for (const text of ["an", "Anyone"]) {
+      await input.click();
+      await input.fill(text);
+      await expect(option(page, "Anyone")).toBeVisible();
+      await input.press(key);
+      await expect(createButton(page)).toBeDisabled();
+      await field(page, "komi").click();
+      await expect(invalid).toHaveCount(1);
+      await expect(input).toHaveValue(text);
+      await expect(createButton(page)).toBeDisabled();
+    }
+
+    // Left empty, it's anyone
+    await input.click();
+    await input.fill("");
+    await input.press(key);
+    await field(page, "komi").click();
+    await expect(input).toHaveValue("Anyone");
+    await expect(invalid).toHaveCount(0);
+    await expect(createButton(page)).toBeEnabled();
+  });
+
+  test(`Anyone is picked by stepping to it and pressing ${key}`, async ({
+    page,
+  }) => {
+    await openForm(page);
+    const input = opponentInput(page);
+    const invalid = discordForm(page).locator(
+      ".discord-opponent.q-field--error"
+    );
+    // The last of those listed
+    const step = async () => {
+      await input.click();
+      await input.fill("anyon");
+      await expect(option(page, "Anyone")).toBeVisible();
+      await input.press("ArrowUp");
+      await expect(input).toHaveValue("Anyone");
+    };
+    // Only stepped to, it isn't picked
+    await step();
+    await field(page, "komi").click();
+    await expect(invalid).toHaveCount(1);
+    await expect(createButton(page)).toBeDisabled();
+
+    await step();
+    await input.press(key);
+    await field(page, "komi").click();
+    await expect(input).toHaveValue("Anyone");
+    await expect(invalid).toHaveCount(0);
+    await expect(createButton(page)).toBeEnabled();
+  });
+}
+
+test("members whose names match are listed before Anyone", async ({ page }) => {
+  const id = unique();
+  const name = `Canyon ${id}`;
+  await seedProfile(id, { name });
+  await openForm(page);
+  const input = opponentInput(page);
+  await input.click();
+  await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
+  await input.fill("anyon");
+  const items = page.locator(".q-menu .q-item");
+  await expect(items.last()).toHaveText("Anyone");
+  await expect(option(page, name)).toBeVisible();
+
+  // Escape gives up on what was typed
+  await input.press("Escape");
+  await expect(input).toHaveValue("Anyone");
+  await expect(createButton(page)).toBeEnabled();
+});
+
 test("a name typed but not picked says why it's marked", async ({ page }) => {
   const { them, name } = await openForm(page);
   const message = discordForm(page).locator(".discord-opponent [role=alert]");
