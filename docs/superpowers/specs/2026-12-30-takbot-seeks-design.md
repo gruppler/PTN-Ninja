@@ -58,7 +58,8 @@ take it from either.
   expired, or after takBot restarted and forgot it.
 - PTN Ninja creating a game or a seek by writing to Firestore itself. takBot
   stays the only thing that does either.
-- A seek that pings anyone, or lets its text carry a mention.
+- A seek that pings a person, or lets its text carry a mention. (It may ping
+  one role the server's owner names: see below.)
 - Changing what `/tak` with an opponent does.
 
 ## What exists today
@@ -99,7 +100,12 @@ take it from either.
 - **One open seek per person per server (my call).** Posting a second is
   refused, with a link to the first.
 - **It expires after 7 days (my call).**
-- It is posted without pinging anyone. Names in it are plain text.
+- It is posted without pinging any person. Names in it are plain text.
+- **It may ping one role (the owner's, 2027-01-01).** With `seekPingRole` set
+  to a role's id, the post that announces a seek ends with that role's
+  mention, at most once per poster per hour per server, and never for the
+  server's everyone role. Nothing said later about the seek pings it. Left
+  unset, nobody is pinged.
 - The poster can't join their own; a game against yourself is still made by
   naming yourself as the opponent. A bot can't join.
 
