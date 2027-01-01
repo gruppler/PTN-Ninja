@@ -754,10 +754,13 @@ export default {
       "Your opponent isn't in that game's Discord server.",
     "Out of sync": "Out of sync with the game. Please try again.",
     "Player exists": "That name is already taken",
+    "Post it in a regular channel": "takBot couldn't post that here.",
+    "Seek unavailable": "That game was already taken or is gone.",
     "Slow down": "You're sending messages too quickly.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",
+    "That's your own game": "That's your own game.",
     "Unable to download": "Unable to download files",
     "Unable to load editor":
       "Unable to load the editor. Check your connection and try again.",
@@ -766,6 +769,7 @@ export default {
     "Unrecognized tag": "Unrecognized tag",
     UnvalidatedEmail: "Please validate your email address.",
     "URL alias not found": "This link does not exist",
+    "You already have an open game": "You already have an open game.",
     "auth/invalid-email": "Invalid email address",
     "auth/user-not-found": "That email address is not registered to a user.",
     "auth/wrong-password": "Incorrect password",

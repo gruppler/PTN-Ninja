@@ -13,6 +13,12 @@ export default function () {
     // The open games followed while they aren't the current one
     gamesBackground: {},
     gamesPublic_branches: {},
+    // Games put up in Discord for anyone to take, by id: the open ones of the
+    // app's server, while they're listened to
+    seeks: {},
+    // And those the user's Discord account put up, on any server: open, or
+    // joined in the last hour or two (`status`)
+    mySeeks: {},
     analyses: {},
     analyses_branches: {},
     puzzles: {},

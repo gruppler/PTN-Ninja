@@ -55,6 +55,7 @@ export const SET_USER = (state, user) => {
   // These belong to the Discord account, which the same user can change
   if (state.user?.discordId !== previousDiscordId) {
     state.gamesMineDiscord = {};
+    state.mySeeks = {};
     // Read their avatars again: connecting is what writes a profile
     [previousDiscordId, state.user?.discordId].forEach(
       (id) => id && Vue.delete(state.avatars, id)

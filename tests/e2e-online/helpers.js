@@ -534,22 +534,140 @@ function answerRequests(handler) {
   };
 }
 
+/** A seek id as takBot makes them: 13 digits of Date.now(), and 4 hex ones */
+const takbotSeekID = () =>
+  `${Date.now()}${(0x1000 + (counter++ % 0xf000)).toString(16)}`;
+
+const SEEK_TTL = 6048e5;
+
+// What each seeded seek holds
+const takbotSeeks = {};
+
+/**
+ * Write a game put up for anyone to take, as takBot does: an open one, unless
+ * `fields` say it's joined. `params` holds only the options that were given.
+ * Seeded again, it keeps the fields it had.
+ */
+async function seedSeek(id, fields = {}) {
+  const createdAt = fields.createdAt || new Date();
+  takbotSeeks[id] = {
+    discordId: "1",
+    name: "Someone",
+    avatar: null,
+    guildId: "1",
+    channelId: "2",
+    messageId: "3",
+    params: {},
+    status: "open",
+    createdAt,
+    expiresAt: new Date(createdAt.getTime() + SEEK_TTL),
+    ...takbotSeeks[id],
+    ...fields,
+  };
+  await setDocument(`seeks/${id}`, takbotSeeks[id]);
+}
+
+/** Delete a seeded seek, as takBot does when it's cancelled or expires */
+async function deleteSeek(id) {
+  delete takbotSeeks[id];
+  const response = await fetch(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/seeks/${id}`,
+    { method: "DELETE", headers: { Authorization: "Bearer owner" } }
+  );
+  if (!response.ok) {
+    throw new Error(`seeks/${id} delete failed: ${await response.text()}`);
+  }
+}
+
+/**
+ * Stand in for takBot for one Discord account's requests about seeks: post one
+ * in `guildId` (a newGame without an opponent), join one or cancel one. Returns
+ * the requests taken up, and a function that stops it.
+ */
+function answerSeekRequests(discordId, guildId = "1") {
+  const requests = [];
+  const unavailable = { status: "rejected", reason: "Seek unavailable" };
+  const answers = {
+    newGame: ({ payload }) => {
+      const { color, opponentId, ...params } = payload;
+      if (opponentId) {
+        return null;
+      }
+      const seekId = takbotSeekID();
+      return {
+        status: "done",
+        result: { seekId, channelId: "2", messageId: "3", listed: true },
+        apply: () =>
+          seedSeek(seekId, {
+            discordId,
+            guildId,
+            params: color && color !== "random" ? { color, ...params } : params,
+          }),
+      };
+    },
+    joinSeek: ({ payload: { seekId } }) => {
+      const seek = takbotSeeks[seekId];
+      if (!seek || seek.status !== "open") {
+        return unavailable;
+      }
+      if (seek.discordId === discordId) {
+        return { status: "rejected", reason: "That's your own game" };
+      }
+      const gameId = takbotGameID();
+      return {
+        status: "done",
+        result: { gameId, channelId: "4" },
+        apply: async () => {
+          await seedTakbotGame(gameId, {
+            config: { discordIds: [seek.discordId, discordId] },
+          });
+          await seedSeek(seekId, {
+            status: "joined",
+            gameId,
+            joinedName: `Discord ${discordId}`,
+            joinedAt: new Date(),
+          });
+        },
+      };
+    },
+    cancelSeek: ({ payload: { seekId } }) =>
+      takbotSeeks[seekId]?.discordId === discordId
+        ? { status: "done", apply: () => deleteSeek(seekId) }
+        : unavailable,
+  };
+  const stop = answerRequests((request) => {
+    if (request.discordId !== discordId || !answers[request.type]) {
+      return null;
+    }
+    const answer = answers[request.type](request);
+    if (answer) {
+      requests.push(request);
+    }
+    return answer;
+  });
+  return { requests, stop };
+}
+
 module.exports = {
   answerRequests,
+  answerSeekRequests,
   clickSquare,
   connectDiscord,
   createAccount,
   createDiscordAccount,
   customToken,
   deleteChat,
+  deleteSeek,
   deleteTakbotGame,
   seedChat,
   seedProfile,
+  seedSeek,
   seedTakbotGame,
   setDiscord,
   setTakbotPlies,
   takbotGameID,
   takbotPlayers,
+  takbotSeekID,
   openApp,
   pendingRequests,
   signIn,

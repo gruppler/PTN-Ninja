@@ -11,6 +11,7 @@ import {
   notifyHint,
   gameConverter,
   branchConverter,
+  seekConverter,
 } from "../../utilities";
 export { LISTEN_DOC, LISTEN_COLLECTION } from "../../utilities";
 
@@ -22,6 +23,7 @@ const GAMES_PUBLIC = `${process.env.GAMES_PREFIX || ""}gamesPublic`;
 const REQUESTS = `${process.env.GAMES_PREFIX || ""}requests`;
 const PROFILES = `${process.env.GAMES_PREFIX || ""}profiles`;
 const CHAT = `${process.env.GAMES_PREFIX || ""}chat`;
+const SEEKS = `${process.env.GAMES_PREFIX || ""}seeks`;
 if (process.env.GAMES_PREFIX) {
   console.info(`Public online games: ${GAMES_PUBLIC}`);
 }
@@ -49,18 +51,20 @@ const storedClaims = (user) => {
   }
 };
 
-// Commit that nobody is signed in: a spectator of every online game
-const commitNobody = (commit) => {
-  commit("SET_USER", null);
-  commit("game/UPDATE_ONLINE_PLAYERS", null, { root: true });
+// Commit an account, or null for nobody: a spectator of every online game
+const commitAccount = ({ commit, dispatch }, account) => {
+  commit("SET_USER", account);
+  // Their seats in the open games, which a new Discord account changes
+  commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
+  dispatch("LISTEN_MY_SEEKS");
 };
 
 // Commit the signed-in account, with its Discord account as its token says, or
 // that there's none. Returns whether an account was committed
-const commitUser = async (commit) => {
+const commitUser = async (context) => {
   const user = auth.currentUser;
   if (!user) {
-    commitNobody(commit);
+    commitAccount(context, null);
     return false;
   }
   let claims;
@@ -82,9 +86,7 @@ const commitUser = async (commit) => {
       ({ providerId }) => providerId === "password"
     ),
   };
-  commit("SET_USER", account);
-  // Their seats in the open games, which a new Discord account changes
-  commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
+  commitAccount(context, account);
   return true;
 };
 
@@ -97,7 +99,8 @@ const requireUser = () => {
 };
 
 // Learn who is signed in, if anyone, and follow the current game from then on
-export const INIT = function ({ commit, dispatch, rootState }) {
+export const INIT = function (context) {
+  const { commit, dispatch, rootState } = context;
   if (initPromises.has(this)) {
     return initPromises.get(this);
   }
@@ -115,8 +118,8 @@ export const INIT = function ({ commit, dispatch, rootState }) {
           return;
         }
         if (!user) {
-          commitNobody(commit);
-        } else if (!(await commitUser(commit))) {
+          commitAccount(context, null);
+        } else if (!(await commitUser(context))) {
           return;
         }
         const config = rootState.game && rootState.game.config;
@@ -142,11 +145,11 @@ export const INIT = function ({ commit, dispatch, rootState }) {
 
 // Read the account again with a new token, after anything that changes its
 // claims, name or providers. A new token alone doesn't bring the name.
-export const REFRESH_USER = async ({ commit }) => {
+export const REFRESH_USER = async (context) => {
   const user = requireUser();
   await user.reload();
   await user.getIdToken(true);
-  await commitUser(commit);
+  await commitUser(context);
 };
 
 // The sign-ins under way at Discord: [{ state, returnTo, at }], in localStorage,
@@ -230,9 +233,10 @@ export const DISCORD_START = async (
 // Finish what DISCORD_START began, with what Discord sent back. Errors carry
 // the request's `returnTo`, if there was one.
 export const DISCORD_FINISH = async (
-  { commit, dispatch, state: online },
+  context,
   { code, state, error: discordError } = {}
 ) => {
+  const { dispatch, state: online } = context;
   const request = takeDiscordRequest(state);
   const returnTo = request && request.returnTo;
   try {
@@ -264,16 +268,14 @@ export const DISCORD_FINISH = async (
       // Signed in or connected all the same
       console.error("Failed to refresh the user:", error.code);
       if (result === "signedIn") {
-        await commitUser(commit);
+        await commitUser(context);
       } else if (online.user) {
         // The token doesn't say yet, but the server did
-        const account = {
+        commitAccount(context, {
           ...online.user,
           discordId: discordId || online.user.discordId,
           discordName,
-        };
-        commit("SET_USER", account);
-        commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
+        });
       }
     }
     return { result, name, returnTo };
@@ -304,19 +306,16 @@ export const CLAIM_NAME = async ({ commit, dispatch, state }, name) => {
 };
 
 // Give an account that signs in only with Discord an email and password too
-export const ADD_PASSWORD = async (
-  { commit, dispatch },
-  { email, password }
-) => {
+export const ADD_PASSWORD = async (context, { email, password }) => {
   await requireUser().linkWithCredential(
     firebase.auth.EmailAuthProvider.credential(email, password)
   );
   try {
-    await dispatch("REFRESH_USER");
+    await context.dispatch("REFRESH_USER");
   } catch (error) {
     // The password is added all the same
     console.error("Failed to refresh the user:", error.code);
-    await commitUser(commit);
+    await commitUser(context);
   }
 };
 
@@ -331,7 +330,7 @@ export const USER_EXISTS = async (context, name) => {
 // Create an account with a name. One name per account: the names doc must
 // match the display name in the user's ID token, so the profile is set and
 // the token refreshed before the name is claimed.
-export const REGISTER = async ({ commit }, { email, password, name }) => {
+export const REGISTER = async (context, { email, password, name }) => {
   name = name.trim();
   // Check name uniqueness
   const nameDoc = db.collection("names").doc(name.toLowerCase());
@@ -348,23 +347,23 @@ export const REGISTER = async ({ commit }, { email, password, name }) => {
     await user.getIdToken(true);
     // Claim the name
     await nameDoc.set({ uid: user.uid });
-    await commitUser(commit);
+    await commitUser(context);
   }
 };
 
-export const LOG_IN = async ({ commit }, { email, password }) => {
+export const LOG_IN = async (context, { email, password }) => {
   let { user } = await auth.signInWithEmailAndPassword(email, password);
   // The account is in the store by the time this resolves
-  await commitUser(commit);
+  await commitUser(context);
   return user;
 };
 
-export const LOG_OUT = async ({ commit }) => {
+export const LOG_OUT = async (context) => {
   await auth.signOut();
-  commitNobody(commit);
+  commitAccount(context, null);
 };
 
-export const UPDATE_ACCOUNT = async ({ commit }, { email, password }) => {
+export const UPDATE_ACCOUNT = async (context, { email, password }) => {
   const user = requireUser();
   try {
     if (email) {
@@ -375,7 +374,7 @@ export const UPDATE_ACCOUNT = async ({ commit }, { email, password }) => {
     }
   } finally {
     // The email may have changed even if the password was refused
-    await commitUser(commit);
+    await commitUser(context);
   }
 };
 
@@ -475,9 +474,11 @@ export const LOAD_PROFILES = async ({ commit, dispatch }) => {
 // store)
 const discordStarts = new WeakMap();
 
-// Have takBot start a game against another Discord member, and open it. Only
-// one is started at a time: asked while that's under way, it's the same one,
-// whatever was asked for (state.isStartingDiscordGame)
+// Have takBot start a game against another Discord member, and open it. Without
+// an `opponentId`, takBot puts it up for anyone to take instead: it resolves
+// with the seek's id, and whether takBot lists it (`listed`), and opens nothing.
+// Only one is started at a time: asked while that's under way, it's the same
+// one, whatever was asked for (state.isStartingDiscordGame)
 export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
   if (!discordStarts.has(this)) {
     const start = async () => {
@@ -489,6 +490,9 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
           // It makes a thread and posts a board first
           timeout: takbotTimeout(30000),
         });
+        if (result.seekId) {
+          return pick(result, ["seekId", "listed"]);
+        }
         await dispatch("OPEN_DISCORD_GAME", result.gameId);
       } finally {
         discordStarts.delete(this);
@@ -499,6 +503,148 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
     discordStarts.set(this, start());
   }
   return discordStarts.get(this);
+};
+
+// SEEKS: games put up in Discord for anyone to take. takBot mirrors them
+
+const SEEKS_LISTENER = "seeks/open";
+const MY_SEEKS_LISTENER = "mySeeks:";
+
+// The most seeks to list
+const MAX_SEEKS = 50;
+
+// What next drops the expired seeks, per store (`this` in an action is the
+// store), and how long it may wait: timers stand still while a device sleeps
+const seekTimers = new WeakMap();
+const MAX_SEEK_WAIT = 60000;
+
+// Drop the open seeks whose time has passed, now and as it passes: takBot can
+// take an hour to delete them, and a query's results don't change with the time
+export const DROP_EXPIRED_SEEKS = function ({ commit, dispatch, state }) {
+  clearTimeout(seekTimers.get(this));
+  const now = Date.now();
+  let next = Infinity;
+  ["seeks", "mySeeks"].forEach((stateKey) => {
+    Object.values(state[stateKey]).forEach(({ id, status, expiresAt }) => {
+      if (status !== "open") {
+        return;
+      }
+      if (expiresAt <= now) {
+        commit("REMOVE", { stateKey, stateID: id });
+      } else {
+        next = Math.min(next, expiresAt);
+      }
+    });
+  });
+  if (next < Infinity) {
+    seekTimers.set(
+      this,
+      setTimeout(
+        () => dispatch("DROP_EXPIRED_SEEKS"),
+        Math.min(next - now, MAX_SEEK_WAIT)
+      )
+    );
+  }
+};
+
+// Follow the open seeks of the app's Discord server, until UNLISTEN_SEEKS.
+// `next` is called as they change, with them and the snapshot's metadata. The
+// query is the one the (guildId, status, expiresAt DESC) index serves: the
+// emulator answers any other, and the deployed database doesn't
+export const LISTEN_SEEKS = function (
+  { commit, dispatch, getters },
+  { next, error = console.error } = {}
+) {
+  dispatch("UNLISTEN_SEEKS");
+  const guildId = getters.discordGuildID;
+  if (!guildId) {
+    error(new Error("Discord unavailable"));
+    return;
+  }
+  return dispatch("LISTEN_COLLECTION", {
+    converter: seekConverter,
+    path: SEEKS,
+    stateKey: "seeks",
+    listenerPath: SEEKS_LISTENER,
+    where: [
+      ["guildId", "==", guildId],
+      ["status", "==", "open"],
+      ["expiresAt", ">", new Date()],
+    ],
+    pagination: { sortBy: "expiresAt", descending: true },
+    limit: MAX_SEEKS,
+    next: (seeks, metadata) => {
+      dispatch("DROP_EXPIRED_SEEKS");
+      if (next) {
+        next(seeks, metadata);
+      }
+    },
+    error,
+  });
+};
+
+export const UNLISTEN_SEEKS = ({ commit, dispatch }) => {
+  dispatch("UNLISTEN", SEEKS_LISTENER);
+  commit("CLEAR_LIST", "seeks");
+};
+
+// Follow the seeks the user's Discord account put up, if it has one and they
+// aren't followed already, and no other account's
+export const LISTEN_MY_SEEKS = function ({ dispatch, state }) {
+  const discordId = state.user?.discordId;
+  const listenerPath = discordId && MY_SEEKS_LISTENER + discordId;
+  Object.keys(state.listeners)
+    .filter((key) => key.startsWith(MY_SEEKS_LISTENER) && key !== listenerPath)
+    .forEach((key) => dispatch("UNLISTEN", key));
+  if (!discordId || state.listeners[listenerPath]) {
+    return;
+  }
+  return dispatch("LISTEN_COLLECTION", {
+    converter: seekConverter,
+    path: SEEKS,
+    stateKey: "mySeeks",
+    listenerPath,
+    // Equality alone needs no index of its own. Ordering it would
+    where: ["discordId", "==", discordId],
+    limit: MAX_SEEKS,
+    next: () => dispatch("DROP_EXPIRED_SEEKS"),
+    // Dropped, so that it's followed again the next time the account is read
+    error: (error) => {
+      console.error(error);
+      dispatch("UNLISTEN", listenerPath);
+    },
+  });
+};
+
+// The seek being joined, per store (`this` in an action is the store)
+const seekJoins = new WeakMap();
+
+// Have takBot start the game of someone's seek, and open it. Only one is joined
+// at a time: asked while that's under way, it's the same one, whichever was
+// asked for
+export const JOIN_SEEK = function ({ dispatch }, id) {
+  if (!seekJoins.has(this)) {
+    const join = async () => {
+      try {
+        const result = await dispatch("REQUEST", {
+          type: "joinSeek",
+          payload: { seekId: id },
+          // It makes a thread and posts a board first
+          timeout: takbotTimeout(30000),
+        });
+        await dispatch("OPEN_DISCORD_GAME", result.gameId);
+      } finally {
+        seekJoins.delete(this);
+      }
+    };
+    seekJoins.set(this, join());
+  }
+  return seekJoins.get(this);
+};
+
+// Have takBot take the user's own seek down. It leaves through the listeners
+export const CANCEL_SEEK = async ({ dispatch }, id) => {
+  await dispatch("REQUEST", { type: "cancelSeek", payload: { seekId: id } });
 };
 
 // GAMES

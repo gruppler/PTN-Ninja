@@ -603,6 +603,20 @@ export const commentConverter = {
   },
 };
 
+// Reads a game put up in Discord for anyone to take, which only takBot writes
+export const seekConverter = {
+  fromFirestore(snapshot, options) {
+    const data = snapshot.data(options);
+    ["createdAt", "expiresAt", "joinedAt"].forEach((key) => {
+      if (data[key]) {
+        data[key] = timestampToDate(data[key]);
+      }
+    });
+    data.id = snapshot.id;
+    return data;
+  },
+};
+
 export const timestampToDate = (date) => {
   if (date && date.constructor !== Date) {
     if (date.toDate) {
