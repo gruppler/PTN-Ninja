@@ -1216,7 +1216,21 @@ test("a joined seek is announced once, however it's followed again", async ({
   await expect(notice(page)).toHaveCount(0);
 });
 
-test("a seek that was joined before the app opened gives no notice", async ({
+/** Close the app, and open it again once `meanwhile` has happened */
+const reopen = async (page, meanwhile = async () => {}) => {
+  const url = page.url();
+  await page.goto("about:blank");
+  await meanwhile();
+  await openApp(page, url);
+};
+
+/** The user's open games the device remembers, of every account */
+const remembered = (page) =>
+  page.evaluate(() =>
+    Object.values(window.app.$q.localStorage.getItem("openSeeks") || {}).flat()
+  );
+
+test("a seek joined while the app was closed is announced once", async ({
   page,
 }) => {
   const me = await signInDiscord(page);
@@ -1224,12 +1238,119 @@ test("a seek that was joined before the app opened gives no notice", async ({
   await seedSeek(id, { discordId: me });
   await expectMine(page, id);
 
-  // Closed while still open
-  const url = page.url();
-  await page.goto("about:blank");
+  const gameId = await seedJoinedGame(me);
+  await reopen(page, () => join(id, gameId, "Visitor"));
+  await expect(notice(page)).toContainText("Visitor joined your game.", {
+    timeout: TIMEOUT,
+  });
+  await expect(notice(page)).toHaveCount(1);
+
+  // A second reload says nothing more
+  await reopen(page);
+  await isJoined(page, id);
+  await page.waitForTimeout(1500);
+  await expect(notice(page)).toHaveCount(0);
+  expect(await remembered(page)).toEqual([]);
+});
+
+test("the notice of a seek joined while the app was closed opens the game", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+
+  const gameId = await seedJoinedGame(me);
+  await reopen(page, () => join(id, gameId));
+  await notice(page).getByRole("button", { name: "Open" }).click();
+  await expect.poll(() => currentGame(page), { timeout: TIMEOUT }).toBe(gameId);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+for (const [what, meanwhile] of [
+  ["was cancelled", (id) => deleteSeek(id)],
+  ["expired", (id) => seedSeek(id, { expiresAt: ago(1000) })],
+]) {
+  test(`a seek that ${what} while the app was closed gives no notice`, async ({
+    page,
+  }) => {
+    const me = await signInDiscord(page);
+    const id = takbotSeekID();
+    await seedSeek(id, { discordId: me });
+    await expectMine(page, id);
+    expect(await remembered(page)).toEqual([id]);
+
+    await reopen(page, () => meanwhile(id));
+    await expect.poll(() => remembered(page), { timeout: TIMEOUT }).toEqual([]);
+    await page.waitForTimeout(1000);
+    await expect(notice(page)).toHaveCount(0);
+  });
+}
+
+test("a seek still open when the app is opened again is announced once joined", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  await reopen(page);
+  await expectMine(page, id);
+  await expect(notice(page)).toHaveCount(0);
+
   await join(id, await seedJoinedGame(me));
-  await page.goto(url);
-  await page.waitForFunction(() => window.app);
+  await expect(notice(page)).toHaveCount(1, { timeout: TIMEOUT });
+});
+
+test("a seek whose game is already over gives no notice", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+
+  const gameId = takbotGameID();
+  await seedTakbotGame(gameId, {
+    config: { discordIds: [me, "1"] },
+    hasEnded: true,
+    result: "R-0",
+  });
+  await reopen(page, () => join(id, gameId));
+  await isJoined(page, id);
+  await expect.poll(() => remembered(page), { timeout: TIMEOUT }).toEqual([]);
+  await page.waitForTimeout(1500);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test("a seek joined while I was signed out is announced to me alone", async ({
+  page,
+}) => {
+  const account = await createAccount(`Seeker${Date.now().toString(36)}`);
+  await signIn(page, account);
+  const me = unique();
+  await connectDiscord(page, me);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  await dispatch(page, "LOG_OUT");
+  await join(id, await seedJoinedGame(me));
+
+  // Someone else on the same device
+  await signInDiscord(page);
+  await page.waitForTimeout(2000);
+  await expect(notice(page)).toHaveCount(0);
+  expect(await remembered(page)).toEqual([id]);
+
+  await dispatch(page, "LOG_OUT");
+  await signIn(page, account);
+  await expect(notice(page)).toHaveCount(1, { timeout: TIMEOUT });
+});
+
+test("a seek this device never saw open gives no notice", async ({ page }) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me, status: "joined", joinedName: "Joiner" });
+  await join(id, await seedJoinedGame(me));
   await isJoined(page, id);
   await page.waitForTimeout(1500);
   await expect(notice(page)).toHaveCount(0);

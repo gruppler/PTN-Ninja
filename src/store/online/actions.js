@@ -6,6 +6,7 @@ import { isMirrored, plyWithNotes, seatFor, turnOf } from "../../Game/online";
 import { USER_NOTE_PREFIX } from "../../Game/PTN/Comment";
 import Tag from "../../Game/PTN/Tag";
 import { cloneDeep, isEqual, omit, pick } from "lodash";
+import { forgetSeek, rememberSeek, rememberedSeeks } from "./openSeeks";
 import {
   call,
   notifyError,
@@ -613,27 +614,70 @@ export const UNLISTEN_SEEKS = ({ commit, dispatch }) => {
   commit("CLEAR_LIST", "seeks");
 };
 
-// The user's seeks seen open since the app started and not yet seen joined, by
-// id and per store (`this` in an action is the store)
-const openSeeksSeen = new WeakMap();
-
-// Say who joined the user's seek, once, if it was open while the app was
-const announceJoinedSeeks = (store, context, cached) => {
+// Say who joined the user's seek, once, if this device saw it open and its game
+// is neither on the board nor over
+const announceJoinedSeek = async (
+  store,
+  context,
+  discordId,
+  { id, gameId, joinedName }
+) => {
   const { rootState, state } = context;
-  if (!openSeeksSeen.has(store)) {
-    openSeeksSeen.set(store, new Set());
+  const isShown = () => rootState.game.config?.id === gameId;
+  if (!forgetSeek(discordId, id) || !gameId || isShown()) {
+    return;
   }
-  const seen = openSeeksSeen.get(store);
-  Object.values(state.mySeeks).forEach(({ id, status, gameId, joinedName }) => {
-    if (status === "open") {
-      // What the device remembers may have been joined before the app opened
-      if (!cached) {
-        seen.add(id);
-      }
-    } else if (seen.delete(id) && rootState.game.config?.id !== gameId) {
-      offerJoinedGame(store, context, gameId, joinedName);
+  // (without it, whether the game is over isn't known)
+  const game = await loadDoc(gamePath(gameId), gameConverter).catch(
+    console.error
+  );
+  if (
+    !game?.state?.hasEnded &&
+    !isShown() &&
+    state.user?.discordId === discordId
+  ) {
+    offerJoinedGame(store, context, gameId, joinedName);
+  }
+};
+
+// Learn what became of the seeks this device saw the user have open, and
+// remember those that are open now
+const followOpenSeeks = (store, context, cached) => {
+  const { state } = context;
+  const { discordId } = state.user;
+  const settle = (seek) => {
+    if (seek.status === "joined") {
+      announceJoinedSeek(store, context, discordId, seek);
+    } else if (seek.expiresAt <= Date.now()) {
+      forgetSeek(discordId, seek.id);
+    } else {
+      rememberSeek(discordId, seek.id);
+    }
+  };
+  Object.values(state.mySeeks).forEach((seek) => {
+    // What the device has as open may have been joined since
+    if (!cached || seek.status === "joined") {
+      settle(seek);
     }
   });
+  if (cached) {
+    return;
+  }
+  rememberedSeeks(discordId)
+    .filter((id) => !state.mySeeks[id])
+    .forEach(async (id) => {
+      try {
+        const seek = await loadDoc(`${SEEKS}/${id}`, seekConverter);
+        if (seek) {
+          settle(seek);
+        } else {
+          forgetSeek(discordId, id);
+        }
+      } catch (error) {
+        // It's looked for again next time
+        console.error(error);
+      }
+    });
 };
 
 // What follows the user's seeks anew after an error, per store (`this` in an
@@ -666,7 +710,7 @@ export const LISTEN_MY_SEEKS = function (context, { isRetry = false } = {}) {
     where: ["discordId", "==", discordId],
     limit: MAX_SEEKS,
     next: (seeks, metadata) => {
-      announceJoinedSeeks(this, context, metadata?.fromCache);
+      followOpenSeeks(this, context, metadata?.fromCache);
       dispatch("DROP_EXPIRED_SEEKS");
     },
     // Dropped, so that it can be followed again
