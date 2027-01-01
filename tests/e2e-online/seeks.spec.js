@@ -495,6 +495,27 @@ test("a post whose dialog was closed is confirmed, with a way to it", async ({
   });
 });
 
+test("a post that lands while the list isn't shown is confirmed", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  await go(page, "/add/online/discord/new");
+  await createButton(page).click();
+  await dialog(page).getByRole("tab", { name: "Local" }).click();
+  await expect(dialog(page).locator(".discord-game")).toHaveCount(0);
+
+  takbot(me);
+  const notice = page.locator(".q-notification", {
+    hasText: "Your open game was posted in Discord.",
+  });
+  await expect(notice).toBeVisible({ timeout: TIMEOUT });
+  expect(new URL(page.url()).pathname).toMatch(/^\/add\/local/);
+  await notice.getByRole("button", { name: "Open Games" }).click();
+  await expect(rows(page).locator(".seek-cancel")).toBeVisible({
+    timeout: TIMEOUT,
+  });
+});
+
 test("a post takBot is slow with goes to Open, to check there", async ({
   page,
 }) => {
@@ -629,9 +650,11 @@ test("a refused join says why, and the list stays", async ({ page }) => {
   });
   await expect(notice).toHaveCount(1, { timeout: TIMEOUT });
   await expect(rows(page).locator(".seek-join")).toBeEnabled();
-  // Nor said again once takBot is done with
+  // Nor said again once takBot is done with. (Said twice, it's still one notice,
+  // with a badge that counts them)
   await page.waitForTimeout(500);
   await expect(notice).toHaveCount(1);
+  await expect(notice.locator(".q-notification__badge")).toHaveCount(0);
 });
 
 test("cancelling the question joins nothing", async ({ page }) => {
@@ -723,6 +746,34 @@ test("Open has no select toggle", async ({ page }) => {
     await expect(openTicked).toBeVisible();
   } finally {
     await deleteTakbotGame(game);
+  }
+});
+
+test("the list stays, and what's ticked, when the game on the board is ended in Discord", async ({
+  page,
+}) => {
+  await openApp(page);
+  const [ended, other] = [takbotGameID(), takbotGameID()];
+  await seedTakbotGame(ended, { plies: ["a1", "e5"] });
+  await seedTakbotGame(other);
+  try {
+    await dispatch(page, "OPEN_DISCORD_GAME", ended);
+    expect(await currentGame(page)).toBe(ended);
+    await go(page, "/add/online/discord/ongoing");
+    await dialog(page).locator(".online-select").click();
+    await dialog(page)
+      .locator(".game-table tbody tr", { hasText: `White${other}` })
+      .click();
+    const openTicked = dialog(page).locator(".online-open");
+    await expect(openTicked).toBeVisible();
+
+    await deleteTakbotGame(ended);
+    await expect.poll(() => currentGame(page), { timeout: TIMEOUT }).toBe(null);
+    await page.waitForTimeout(1000);
+    await expect(dialog(page)).toBeVisible();
+    await expect(openTicked).toBeVisible();
+  } finally {
+    await deleteTakbotGame(other);
   }
 });
 
@@ -953,30 +1004,42 @@ test("a seek that was joined before the app opened gives no notice", async ({
 });
 
 // (The deployed app keeps what it has read on the device; the dev server
-// doesn't, so the snapshot from there is played here)
-test("a seek only remembered as open gives no notice", async ({ page }) => {
-  const me = await signInDiscord(page);
-  const id = takbotSeekID();
-  await page.evaluate(
-    ([id, me]) => {
-      const { commit, state } = window.app.$store;
-      const snapshot = (fields) => {
-        commit("online/SET", {
-          stateKey: "mySeeks",
-          doc: { id, discordId: me, expiresAt: new Date(2e12), ...fields },
-        });
-        state.online.listeners[`mySeeks:${me}`].next(state.online.mySeeks, {
-          fromCache: fields.status === "open",
-        });
-      };
-      snapshot({ status: "open" });
-      snapshot({ status: "joined", gameId: "1", joinedName: "Joiner" });
-    },
-    [id, me]
-  );
-  await page.waitForTimeout(1000);
-  await expect(notice(page)).toHaveCount(0);
-});
+// doesn't, so the snapshots from there are played here)
+for (const [what, snapshots, count] of [
+  ["only remembered as open gives no notice", ["cached"], 0],
+  [
+    "remembered as open, and found to be, gives one notice",
+    ["cached", "confirmed"],
+    1,
+  ],
+]) {
+  test(`a seek ${what}`, async ({ page }) => {
+    const me = await signInDiscord(page);
+    const id = takbotSeekID();
+    await page.evaluate(
+      ([id, me, snapshots]) => {
+        const { commit, state } = window.app.$store;
+        const play = (fields, fromCache) => {
+          commit("online/SET", {
+            stateKey: "mySeeks",
+            doc: { id, discordId: me, expiresAt: new Date(2e12), ...fields },
+          });
+          state.online.listeners[`mySeeks:${me}`].next(state.online.mySeeks, {
+            fromCache,
+          });
+        };
+        snapshots.forEach((from) =>
+          play({ status: "open" }, from === "cached")
+        );
+        play({ status: "joined", gameId: "1", joinedName: "Joiner" }, false);
+      },
+      [id, me, snapshots]
+    );
+    await page.waitForTimeout(1000);
+    await expect(notice(page)).toHaveCount(count);
+    await expect(notice(page).locator(".q-notification__badge")).toHaveCount(0);
+  });
+}
 
 test("no notice once the game is already open", async ({ page }) => {
   const me = await signInDiscord(page);

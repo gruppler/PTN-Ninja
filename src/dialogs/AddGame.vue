@@ -5,6 +5,7 @@
     :content-class="['non-selectable', 'add-game', { 'is-listing': isListing }]"
     :large="isListing"
     :leave="leave"
+    @before-hide="isClosing = true"
     v-bind="$attrs"
   >
     <template v-slot:header>
@@ -355,6 +356,8 @@ export default {
       isOpening: false,
       // Closed, and on the way back to what's before it
       isLeaving: false,
+      // On its way out of sight, before that (isLeaving)
+      isClosing: false,
       // On the way back from the PTN editor to the dialog
       isReturning: false,
     };
@@ -788,8 +791,8 @@ export default {
         );
         if (seek && seek.listed === false) {
           this.notifyHint("seekNotListed");
-        } else if (seek && (this.isLeaving || this._isDestroyed)) {
-          // Closed meanwhile, so nothing else says it was posted
+        } else if (seek && !this.isShowingDiscord()) {
+          // Closed or elsewhere meanwhile, so nothing else says it was posted
           this.confirmSeekPosted();
         }
       } catch (error) {
@@ -846,13 +849,21 @@ export default {
         throw error;
       }
     },
+    isShowingDiscord() {
+      return (
+        !this.isClosing &&
+        !this._isDestroyed &&
+        this.isOnline &&
+        this.place === "discord"
+      );
+    },
     // The list of open games, now or for when Discord's games are next shown
     showSeeks() {
-      if (this.isLeaving || this._isDestroyed) {
+      if (this.isClosing || this._isDestroyed) {
         return;
       }
       this.wasDiscordForm = false;
-      if (this.isOnline && this.place === "discord") {
+      if (this.isShowingDiscord()) {
         this.showOnline("discord", "open");
       } else {
         this.filters.discord = "open";
@@ -945,9 +956,10 @@ export default {
       immediate: true,
     },
     // Opened from a notice while Discord's games are listed: show it. (Games
-    // opened from the list close the dialog once they all have)
-    currentGameId() {
-      if (this.isListing && this.place === "discord" && !this.isOpening) {
+    // opened from the list close the dialog once they all have, and one ended in
+    // Discord stays on the board as a local game, without an id)
+    currentGameId(id) {
+      if (id && this.isListing && this.place === "discord" && !this.isOpening) {
         this.close();
       }
     },
