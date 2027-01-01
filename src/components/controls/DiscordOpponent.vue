@@ -6,6 +6,8 @@
     :options="options"
     :label="$t('Opponent')"
     :loading="loading"
+    :readonly="readonly"
+    :hide-dropdown-icon="readonly"
     @filter="filter"
     option-value="id"
     option-label="name"
@@ -61,12 +63,15 @@
 import PlayerAvatar from "../general/PlayerAvatar";
 
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
-// that have a profile. Null is anyone: the game is put up for someone to take
+// that have a profile. Null is anyone: the game is put up for someone to take.
+// When `readonly`, it's only shown, by the `name` given
 export default {
   name: "DiscordOpponent",
   components: { PlayerAvatar },
   props: {
     value: String,
+    name: String,
+    readonly: Boolean,
   },
   data() {
     return {
@@ -79,6 +84,9 @@ export default {
     // Anyone, then everyone, the user first: takBot lets a player play against
     // themselves
     opponents() {
+      if (this.readonly) {
+        return [this.selected];
+      }
       const { user } = this.$store.state.online;
       const isMe = ({ id }) => id === (user && user.discordId);
       return [
@@ -94,6 +102,9 @@ export default {
       );
     },
     selected() {
+      if (this.readonly) {
+        return { id: this.value, name: this.name || this.value };
+      }
       return this.profiles.find(({ id }) => id === this.value) || null;
     },
   },
@@ -105,6 +116,9 @@ export default {
     },
   },
   async created() {
+    if (this.readonly) {
+      return;
+    }
     this.loading = true;
     try {
       this.profiles = await this.$store.dispatch("online/LOAD_PROFILES");

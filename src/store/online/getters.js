@@ -1,5 +1,5 @@
 import Vue from "vue";
-import { sortBy } from "lodash";
+import { pick, sortBy } from "lodash";
 import {
   getDiscordSeat,
   isLockedFor,
@@ -157,6 +157,47 @@ export const canRematch = (state, getters) =>
       getters.discordUrl &&
       getters.discordSeat
   );
+
+// The tags a new game can take from a finished one
+const SETUP_TAGS = [
+  "komi",
+  "opening",
+  "flats",
+  "caps",
+  "flats1",
+  "caps1",
+  "flats2",
+  "caps2",
+];
+
+// What another game in the current game's Discord thread starts from, or null
+// if the user can't ask for one: the finished game, the user's opponent in it
+// (themselves, if they played both seats), and the options it says it had.
+// takBot doesn't mirror its reminder, and a starting position isn't repeated
+export const followUp = (state, getters) => {
+  if (!getters.canRematch) {
+    return null;
+  }
+  const { id, game } = state.currentGame;
+  const { discordIds, playerNames, size } = game.config;
+  const opponent = 2 - getters.discordSeat;
+  if (!discordIds[opponent]) {
+    return null;
+  }
+  return {
+    id,
+    discordId: state.user.discordId,
+    opponentId: discordIds[opponent],
+    opponentName: playerNames?.[opponent] || "",
+    tags: { size, ...pick(game.tags, SETUP_TAGS) },
+    config: pick(game.config, [
+      "scratchboard",
+      "showRoads",
+      "flatCounts",
+      "stackCounts",
+    ]),
+  };
+};
 
 // Whether the user holds both seats of the mirrored game they're playing
 export const playsBothSeats = (state, getters) => {

@@ -3,6 +3,7 @@
 // takBot, which answers it and moves. The specs play takBot's part.
 const { test, expect } = require("@playwright/test");
 const {
+  answerFollowRequests,
   answerRequests,
   clickSquare,
   connectDiscord,
@@ -1640,6 +1641,352 @@ test("komi beyond takBot's range can't be submitted", async ({ page }) => {
   expect(await myRequests(page)).toEqual([]);
   await expect(newGameDialog(page)).toBeVisible();
 });
+
+//#endregion
+//#region Another game in a finished game's thread
+
+const newGameItem = (page) =>
+  page.locator(".q-menu .q-item", { hasText: "Create Game" });
+
+const field = (page, name) =>
+  discordForm(page).locator(`input[name="${name}"]`);
+
+const select = (page, label) =>
+  discordForm(page).locator(".q-select", { hasText: label });
+
+const currentId = (page) =>
+  page.evaluate(() => window.app.$store.state.game.config?.id);
+
+/** Open a finished game of mine, as its second player unless `ids` says */
+async function openFinished(page, { ids, ...options } = {}) {
+  const me = unique();
+  await signInAccount(page);
+  await connectDiscord(page, me);
+  const id = takbotGameID();
+  await seedTakbotGame(id, {
+    ...ENDED,
+    plies: PLIES,
+    discord: THREAD,
+    players: ["Rival", "Myself"],
+    ...options,
+    config: { discordIds: ids ? ids(me) : ["1", me], ...options.config },
+  });
+  await page.goto(`/g/${id}`);
+  await page.waitForFunction(
+    (id) =>
+      window.app?.$store?.state.game.config?.id === id &&
+      window.app.$store.getters["online/hasEnded"],
+    id,
+    { timeout: 30000 }
+  );
+  return { id, me };
+}
+
+/** Open another seeded game in the app as it is */
+const openOther = async (page, id) => {
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    id
+  );
+  expect(await currentId(page)).toBe(id);
+};
+
+const openFollowForm = async (page) => {
+  await openShareMenu(page);
+  await newGameItem(page).click();
+  await expect(discordForm(page).locator(".same-thread")).toHaveText(
+    "The game will start in the same Discord thread."
+  );
+};
+
+const expectPlainForm = async (page) => {
+  await expect(opponentInput(page)).toHaveValue("Anyone");
+  await expect(opponentInput(page)).toBeEditable();
+  await expect(discordForm(page).locator(".same-thread")).toHaveCount(0);
+};
+
+const OPTIONS = {
+  tags: { komi: 2.5, opening: "no-swap", caps: 0, flats1: 25, flats2: 20 },
+  config: { scratchboard: false, showRoads: true, flatCounts: false },
+};
+
+test("a finished game offers New Game beside Rematch", async ({ page }) => {
+  await openFinished(page);
+  await openShareMenu(page);
+  await expect(rematchItem(page)).toBeVisible();
+  await expect(newGameItem(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Not for someone who only watched
+  const other = takbotGameID();
+  await seedTakbotGame(other, {
+    ...ENDED,
+    plies: PLIES,
+    discord: THREAD,
+    config: { discordIds: ["1", "2"] },
+  });
+  await openOther(page, other);
+  await openShareMenu(page);
+  await expect(
+    page.locator(".q-menu .q-item", { hasText: "Open in Discord" })
+  ).toBeVisible({ timeout: TIMEOUT });
+  await expect(newGameItem(page)).toHaveCount(0);
+});
+
+test("the form opens on that opponent, fixed, with that game's options", async ({
+  page,
+}) => {
+  await openFinished(page, OPTIONS);
+  const saved = () =>
+    page.evaluate(() => {
+      const { discordConfig, size, komi } = window.app.$store.state.ui;
+      return JSON.stringify({ discordConfig, size, komi });
+    });
+  const before = await saved();
+  await openFollowForm(page);
+
+  const expectFilled = async () => {
+    await expect(opponentInput(page)).toHaveValue("Rival");
+    await expect(opponentInput(page)).not.toBeEditable();
+    await expect(select(page, "Size")).toContainText("5x5");
+    await expect(select(page, "Opening")).toContainText("No Swap");
+    await expect(field(page, "flats1")).toHaveValue("25");
+    await expect(field(page, "flats2")).toHaveValue("20");
+  };
+  await expectFilled();
+  await expect(field(page, "komi")).toHaveValue("2.5");
+  // None, rather than not said
+  await expect(field(page, "caps")).toHaveValue("0");
+  await discordForm(page).locator(".discord-opponent").click({ force: true });
+  await expect(option(page, "Anyone")).toHaveCount(0);
+
+  // What was changed is kept over a look at the other tab
+  await field(page, "komi").fill("1");
+  await newGameDialog(page).getByRole("tab", { name: "Local" }).click();
+  await expect(discordForm(page)).toHaveCount(0);
+  await newGameDialog(page).getByRole("tab", { name: "Online" }).click();
+  await expectFilled();
+  await expect(field(page, "komi")).toHaveValue("1");
+
+  // That game's options don't become the usual ones
+  expect(await saved()).toBe(before);
+
+  // The list's own New Game is for anyone again
+  await newGameDialog(page)
+    .getByRole("button", { name: "Back", exact: true })
+    .click();
+  await newGameDialog(page).locator(".online-new").click();
+  await expectPlainForm(page);
+  await expect(field(page, "caps")).toHaveValue("");
+});
+
+test("Create asks takBot for a new game naming the finished one, with what was changed", async ({
+  page,
+}) => {
+  const { id, me } = await openFinished(page, OPTIONS);
+  const { requests, stop } = answerFollowRequests(me);
+  stopTakbot = stop;
+  await openFollowForm(page);
+  await choose(page, select(page, "Size"), "6x6");
+  await discordForm(page).locator(".q-btn", { hasText: "Player 1" }).click();
+  await createButton(page).click();
+
+  await expect.poll(() => currentId(page), { timeout: TIMEOUT }).not.toBe(id);
+  await expect(newGameDialog(page)).toBeHidden();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    type: "newGame",
+    gameId: id,
+    discordId: me,
+  });
+  expect(requests[0].payload).toEqual({
+    opponentId: "1",
+    color: "white",
+    size: 6,
+    komi: 2.5,
+    opening: "no-swap",
+    caps: 0,
+    flats1: 25,
+    flats2: 20,
+    inactiveInterval: 864e5,
+    scratchboard: false,
+    showRoads: true,
+    flatCounts: false,
+    stackCounts: true,
+  });
+  await expect
+    .poll(
+      () => page.evaluate(() => window.app.$store.getters["online/discordUrl"]),
+      { timeout: TIMEOUT }
+    )
+    .toBe("https://discord.com/channels/1/2");
+  expect(new URL(page.url()).search).not.toContain("after");
+  // I'm being taken to it, so nothing else says that it has started
+  await page.waitForTimeout(1000);
+  await expect(page.locator(".q-notification")).toHaveCount(0);
+});
+
+test("a game I played against myself is followed by another", async ({
+  page,
+}) => {
+  const { id, me } = await openFinished(page, {
+    ids: (me) => [me, me],
+    players: ["Myself", "Myself"],
+  });
+  await openFollowForm(page);
+  await expect(opponentInput(page)).toHaveValue("Myself");
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].payload.opponentId).toBe(me);
+});
+
+test("after a reload the form still follows the game", async ({ page }) => {
+  const { id } = await openFinished(page, OPTIONS);
+  await openFollowForm(page);
+  await page.reload();
+  await expect(opponentInput(page)).toHaveValue("Rival", { timeout: 30000 });
+  await expect(field(page, "caps")).toHaveValue("0");
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+});
+
+for (const [what, options] of [
+  ["I didn't play", { ids: () => ["1", "2"] }],
+  ["that isn't finished", { hasEnded: false, result: "" }],
+  ["whose thread is gone", { discord: { ...THREAD, exists: false } }],
+]) {
+  test(`an \`after\` naming a game ${what} is ignored`, async ({ page }) => {
+    const me = unique();
+    await signInAccount(page);
+    await connectDiscord(page, me);
+    const { ids, ...rest } = { ids: () => ["1", me], ...options };
+    const id = takbotGameID();
+    await seedTakbotGame(id, {
+      ...ENDED,
+      plies: PLIES,
+      discord: THREAD,
+      ...rest,
+      config: { discordIds: ids() },
+    });
+    await page.goto(`/g/${id}`);
+    await page.waitForFunction(
+      (id) =>
+        window.app?.$store?.state.online?.currentGame?.game &&
+        window.app.$store.state.game.config.id === id,
+      id,
+      { timeout: 30000 }
+    );
+    await go(page, `/add/online/discord/new?after=${id}`);
+    await expectPlainForm(page);
+    await createButton(page).click();
+    await expect.poll(async () => (await myRequests(page)).length).toBe(1);
+    const [request] = await myRequests(page);
+    expect(request.gameId).toBe(null);
+    expect(request.payload).not.toHaveProperty("opponentId");
+  });
+}
+
+test("an `after` naming nothing that's open is ignored", async ({ page }) => {
+  // Mine and finished, but not the game on the board
+  const { id, me } = await openFinished(page);
+  const other = takbotGameID();
+  await seedTakbotGame(other, { config: { discordIds: ["1", me] } });
+  await openOther(page, other);
+  for (const query of [
+    `after=${id}`,
+    "after=__proto__",
+    "after=",
+    "after",
+    `after=${id}&after=${other}`,
+  ]) {
+    await go(page, `/add/online/discord/new?${query}`);
+    await expectPlainForm(page);
+    await expect(createButton(page)).toBeEnabled();
+  }
+  await createButton(page).click();
+  await expect.poll(async () => (await myRequests(page)).length).toBe(1);
+  expect((await myRequests(page))[0].gameId).toBe(null);
+});
+
+test("the form keeps to its game when another is opened meanwhile", async ({
+  page,
+}) => {
+  const { id } = await openFinished(page);
+  await openFollowForm(page);
+  const other = takbotGameID();
+  await seedTakbotGame(other);
+  await openOther(page, other);
+  await expect(opponentInput(page)).toHaveValue("Rival");
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+});
+
+test("takBot's refusals of a game in the same thread are worded", async ({
+  page,
+}) => {
+  const { id } = await openFinished(page);
+  await openFollowForm(page);
+  let reason;
+  stopTakbot = answerRequests((request) =>
+    request.gameId === id ? { status: "rejected", reason } : null
+  );
+  for (const [given, shown] of [
+    [
+      "There's a game in progress!",
+      "There's already a game under way in that thread.",
+    ],
+    [
+      "I wasn't able to create a new channel.",
+      "TakBot couldn't make a thread for the game. Try again later.",
+    ],
+    ["Something went wrong.", "Something went wrong in TakBot."],
+    ["Invalid komi.", "TakBot can't start a game with that komi."],
+    ["Game unavailable", "That game is unavailable."],
+  ]) {
+    reason = given;
+    await createButton(page).click();
+    await expect(notification(page)).toContainText(shown, {
+      timeout: TIMEOUT,
+    });
+    await notification(page).locator(".q-btn").click();
+    await expect(notification(page)).toHaveCount(0);
+    await expect(opponentInput(page)).toHaveValue("Rival");
+  }
+});
+
+for (const width of [320, 1280]) {
+  test(`New Game and its form fit at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openFinished(page, {
+      ...OPTIONS,
+      players: ["A_player_with_quite_a_long_name_", "Myself"],
+    });
+    if (width < 600) {
+      // (the drawer with Share in it is closed)
+      await page.evaluate(() =>
+        window.app.$store.dispatch("ui/SET_UI", ["showPTN", true])
+      );
+      await page.waitForTimeout(600);
+    }
+    await openShareMenu(page);
+    for (const item of [rematchItem(page), newGameItem(page)]) {
+      const box = await item.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    await page.screenshot({ path: test.info().outputPath("menu.png") });
+    await newGameItem(page).click();
+    await expect(discordForm(page).locator(".same-thread")).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: test.info().outputPath("form.png") });
+    expect(
+      await newGameDialog(page)
+        .locator(".dialog-content")
+        .evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(0);
+  });
+}
 
 //#endregion
 //#region Discord avatars

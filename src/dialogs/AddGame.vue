@@ -97,7 +97,25 @@
                   <q-list class="q-mt-sm">
                     <q-item>
                       <q-item-section>
-                        <DiscordOpponent v-model="opponentId" />
+                        <DiscordOpponent
+                          v-if="followed"
+                          :key="followed.id"
+                          :value="followed.opponentId"
+                          :name="followed.opponentName"
+                          readonly
+                        />
+                        <DiscordOpponent
+                          v-else
+                          key="new"
+                          v-model="opponentId"
+                        />
+                        <q-item-label
+                          v-if="followed"
+                          class="same-thread q-mt-sm"
+                          caption
+                        >
+                          {{ $t("hint.sameThread") }}
+                        </q-item-label>
                       </q-item-section>
                     </q-item>
 
@@ -118,8 +136,9 @@
 
                   <GameInfo
                     ref="discordInfo"
+                    :key="followed ? followed.id : 'new'"
                     class="q-pa-md"
-                    :values="discordValues"
+                    :values="followed ? followedValues : discordValues"
                     :show-all="showAll"
                     :komi-min="-4.5"
                     :komi-max="4.5"
@@ -209,7 +228,7 @@
                   />
                 </div>
 
-                <q-inner-loading :showing="isStarting" />
+                <q-inner-loading :showing="isStarting || isAwaitingFollowed" />
               </div>
             </q-card-section>
           </q-tab-panel>
@@ -235,7 +254,7 @@
           v-else-if="hasForm"
           :label="$t('Create')"
           @click="create"
-          :disable="isOnline && isStarting"
+          :disable="isOnline && (isStarting || isAwaitingFollowed)"
           :loading="isOnline && isStarting"
           :flat="!isOnline || !canStart"
           color="primary"
@@ -263,7 +282,8 @@ import Game from "../Game";
 import account from "../mixins/account";
 import { uiOptions } from "./GameInfo";
 import { openOnlineGame } from "../utilities";
-import { cloneDeep, pick } from "lodash";
+import { getDiscordSeat, isMirrored } from "../Game/online";
+import { cloneDeep, mapValues, pick } from "lodash";
 
 // The setup tags a Discord game can be started with, and which are numbers
 const DISCORD_TAGS = {
@@ -278,6 +298,9 @@ const DISCORD_TAGS = {
   flats2: true,
   caps2: true,
 };
+const NO_DISCORD_VALUES = Object.fromEntries(
+  Object.keys(DISCORD_TAGS).map((key) => [key, ""])
+);
 // takBot's komi range
 const DISCORD_KOMI_MAX = 4.5;
 const DAY = 864e5;
@@ -298,7 +321,7 @@ export default {
   data() {
     const { size, komi } = this.$store.state.ui;
     const discordValues = {
-      ...Object.fromEntries(Object.keys(DISCORD_TAGS).map((key) => [key, ""])),
+      ...NO_DISCORD_VALUES,
       size: String(size),
       komi: Math.abs(komi) <= DISCORD_KOMI_MAX ? Number(komi) : 0,
     };
@@ -323,6 +346,11 @@ export default {
       filters: { discord: undefined, playtak: undefined },
       // The Discord form was shown, not the list, when last on Online
       wasDiscordForm: false,
+      // The game it was to follow, then (see after)
+      wasAfter: null,
+      // The finished game whose thread the new one is for (online/followUp), kept
+      // as it was when the form opened on it
+      followed: null,
       selectedCount: 0,
       isOpening: false,
       // Closed, and on the way back to what's before it
@@ -344,7 +372,8 @@ export default {
         if (tab === "online") {
           this.showOnline(
             this.place,
-            this.isDiscordForm ? "new" : this.listFilter
+            this.isDiscordForm ? "new" : this.listFilter,
+            this.after
           );
         } else {
           this.replaceParams(tab);
@@ -371,6 +400,59 @@ export default {
       return this.isOnline
         ? this.place === "discord" && this.$route.params.filter === "new"
         : this.wasDiscordForm;
+    },
+    // The finished game that the address names for the form to follow. Anyone can
+    // write one there, so it counts for nothing until it's found to be the
+    // user's to use (followTarget)
+    after() {
+      if (!this.isOnline) {
+        return this.wasAfter;
+      }
+      const { after } = this.$route.query;
+      return this.isDiscordForm && after && typeof after === "string"
+        ? after
+        : null;
+    },
+    // That game, if it's the one on the board and the user can follow it. Once
+    // found it stands, whatever is on the board by the time the form is sent
+    followTarget() {
+      const { after, followed } = this;
+      if (!after) {
+        return null;
+      }
+      if (
+        followed &&
+        followed.id === after &&
+        followed.discordId === this.user?.discordId
+      ) {
+        return followed;
+      }
+      const game = this.$store.getters["online/followUp"];
+      return game && game.id === after ? game : null;
+    },
+    // It looks to be the user's to follow, but its document isn't here yet, as
+    // after a reload: until then the form would be for anyone
+    isAwaitingFollowed() {
+      const { config } = this.$store.state.game;
+      const { currentGame } = this.$store.state.online;
+      return Boolean(
+        this.after &&
+          !this.followed &&
+          config?.id === this.after &&
+          isMirrored(config) &&
+          config.hasEnded &&
+          getDiscordSeat(config, this.user?.discordId) &&
+          !(currentGame?.id === this.after && currentGame.game)
+      );
+    },
+    // (as text, so that no capstones isn't taken for no answer)
+    followedValues() {
+      const { komi, ...tags } = this.followed.tags;
+      return {
+        ...NO_DISCORD_VALUES,
+        ...mapValues(tags, String),
+        komi: Number(komi) || 0,
+      };
     },
     isListing() {
       return this.isOnline && !this.isDiscordForm;
@@ -520,14 +602,25 @@ export default {
     pushParams(tab, type, filter) {
       this.$router.push({ params: { tab, type, filter } });
     },
-    replaceParams(tab, type, filter) {
+    replaceParams(tab, type, filter, after) {
       this.$router
-        .replace({ params: { tab, type, filter } })
+        .replace({
+          params: { tab, type, filter },
+          query: after ? { after } : {},
+        })
         // (ListSelect says which tab was picked twice)
         .catch(() => {});
     },
-    showOnline(place, filter) {
-      this.replaceParams("online", place, filter);
+    showOnline(place, filter, after) {
+      this.replaceParams("online", place, filter, after);
+    },
+    // Fill the form in for a game that follows `game`, or for any other
+    follow(game) {
+      this.followed = game;
+      this.config = {
+        ...cloneDeep(this.$store.state.ui.discordConfig),
+        ...(game && game.config),
+      };
     },
     showDiscordForm() {
       this.showOnline("discord", "new");
@@ -652,12 +745,17 @@ export default {
       });
     },
     async startDiscordGame({ tags }) {
-      if (!this.canStart || this.isStarting) {
+      if (!this.canStart || this.isStarting || this.isAwaitingFollowed) {
         return;
       }
+      const { followed } = this;
       const payload = { ...this.config };
-      if (this.opponentId) {
-        payload.opponentId = this.opponentId;
+      const opponentId = followed ? followed.opponentId : this.opponentId;
+      if (opponentId) {
+        payload.opponentId = opponentId;
+      }
+      if (followed) {
+        payload.gameId = followed.id;
       }
       Object.entries(DISCORD_TAGS).forEach(([key, isNumber]) => {
         const value = String(tags[key] ?? "").trim();
@@ -665,14 +763,18 @@ export default {
           payload[key] = isNumber ? Number(value) : value;
         }
       });
-      this.size = tags.size;
-      this.komi = tags.komi;
+      // (one game's settings, changed for the next, aren't what's usual)
+      if (!followed) {
+        this.size = tags.size;
+        this.komi = tags.komi;
+      }
 
       try {
         const seek = await this.followDiscordStart(
           this.$store.dispatch(
             "online/START_DISCORD_GAME",
             pick(payload, [
+              "gameId",
               "opponentId",
               "color",
               "inactiveInterval",
@@ -804,7 +906,16 @@ export default {
         // What the Online tab shows, for when it's shown again
         if (this.isOnline) {
           this.wasDiscordForm = this.isDiscordForm;
+          this.wasAfter = this.after;
           this.filters[this.place] = this.listFilter;
+        }
+      },
+      immediate: true,
+    },
+    followTarget: {
+      handler(game) {
+        if (game !== this.followed) {
+          this.follow(game);
         }
       },
       immediate: true,
@@ -842,7 +953,13 @@ export default {
     },
     config: {
       handler(config) {
-        this.$store.dispatch("ui/SET_UI", ["discordConfig", cloneDeep(config)]);
+        // (another game's settings aren't the user's own)
+        if (!this.followed) {
+          this.$store.dispatch("ui/SET_UI", [
+            "discordConfig",
+            cloneDeep(config),
+          ]);
+        }
       },
       deep: true,
     },

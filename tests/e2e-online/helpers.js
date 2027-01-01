@@ -306,6 +306,8 @@ const takbotPlayers = (id) => [`White${id}`, `Black${id}`];
 
 // What each seeded game was given besides its plies and its ending
 const takbotGames = {};
+// All that each was last written with
+const takbotWritten = {};
 
 /**
  * Write a 5x5 game mirrored from takBot: its document and its root branch.
@@ -315,9 +317,9 @@ const takbotGames = {};
  * seat that has offered a draw, which a later write leaves out, as a move does.
  * `nextGameId` is added to `discord`: the game that took over its thread.
  */
-async function seedTakbotGame(
-  id,
-  {
+async function seedTakbotGame(id, options = {}) {
+  takbotWritten[id] = options;
+  const {
     plies = [],
     hasEnded = false,
     result = "",
@@ -328,8 +330,7 @@ async function seedTakbotGame(
     tps = "x5/x5/x5/x5/x5 1 1",
     drawOffer = null,
     nextGameId = null,
-  } = {}
-) {
+  } = options;
   takbotGames[id] = { discord, players, config, tags, tps, nextGameId };
   const [player1, player2] = players;
   const createdAt = new Date(Number(id.slice(0, 13)));
@@ -662,7 +663,71 @@ function answerSeekRequests(discordId) {
   return { requests, stop };
 }
 
+/**
+ * Stand in for takBot for one Discord account's requests for a new game in a
+ * finished game's thread (a newGame with a gameId). It refuses what takBot
+ * does; otherwise it starts the game in the same channel and marks the finished
+ * one as followed. Returns the requests taken up, and a function that stops it.
+ */
+function answerFollowRequests(discordId) {
+  const requests = [];
+  const refuse = (reason) => ({ status: "rejected", reason });
+  const stop = answerRequests((request) => {
+    const { type, gameId, payload } = request;
+    if (
+      request.discordId !== discordId ||
+      type !== "newGame" ||
+      gameId === null
+    ) {
+      return null;
+    }
+    requests.push(request);
+    const { opponentId, color, size, ...options } = payload;
+    if (!opponentId) {
+      return refuse("Invalid request");
+    }
+    const game = takbotWritten[gameId];
+    const players = game?.config?.discordIds || [];
+    if (
+      !game?.discord?.exists ||
+      [...players].sort().join() !== [discordId, opponentId].sort().join()
+    ) {
+      return refuse("Game unavailable");
+    }
+    if (!game.hasEnded || game.nextGameId) {
+      return refuse("There's a game in progress!");
+    }
+    const newId = takbotGameID();
+    const { channelId } = game.discord;
+    const tags = Object.fromEntries(
+      ["komi", "opening", "flats", "caps", "flats1", "caps1", "flats2", "caps2"]
+        .filter((key) => options[key] !== undefined)
+        .map((key) => [key, options[key]])
+    );
+    return {
+      status: "done",
+      result: { gameId: newId, channelId },
+      apply: async () => {
+        await seedTakbotGame(newId, {
+          config: {
+            discordIds:
+              color === "black"
+                ? [opponentId, discordId]
+                : [discordId, opponentId],
+          },
+          tags: { size, ...tags },
+          tps: `${Array(size).fill(`x${size}`).join("/")} 1 1`,
+          discord: game.discord,
+        });
+        await seedTakbotGame(gameId, { ...game, nextGameId: newId });
+      },
+    };
+  });
+  return { requests, stop };
+}
+
 module.exports = {
+  answerFollowRequests,
   answerRequests,
   answerSeekRequests,
   clearSeeks,

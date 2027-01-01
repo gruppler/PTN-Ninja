@@ -274,6 +274,12 @@ export default {
           // (REMATCH shows why it failed)
           action: () => this.$store.dispatch("online/REMATCH").catch(() => {}),
         });
+        actions.push({
+          id: "new-discord-game",
+          label: this.$t("New Game"),
+          icon: "add",
+          action: this.newDiscordGame,
+        });
       }
 
       return actions;
@@ -388,6 +394,14 @@ export default {
       this.$router.push({
         name: "add",
         params: { tab: "online", type: "discord", filter: "new" },
+      });
+    },
+    // Against the same opponent in the same thread, with other settings
+    newDiscordGame() {
+      this.$router.push({
+        name: "add",
+        params: { tab: "online", type: "discord", filter: "new" },
+        query: { after: this.$store.state.game.config.id },
       });
     },
     qrCode() {

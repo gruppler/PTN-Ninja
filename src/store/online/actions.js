@@ -470,22 +470,28 @@ export const LOAD_PROFILES = async ({ commit, dispatch }) => {
   return profiles;
 };
 
-// The new Discord game being started, per store (`this` in an action is the
-// store)
+// The new Discord game being started, and the game whose thread it's for, if
+// any, per store (`this` in an action is the store)
 const discordStarts = new WeakMap();
 
 // Have takBot start a game against another Discord member, and open it. Without
 // an `opponentId`, takBot puts it up for anyone to take instead: it resolves
 // with the seek's id, and whether takBot lists it (`listed`), and opens nothing.
-// Only one is started at a time: asked while that's under way, it's the same
-// one, whatever was asked for (state.isStartingDiscordGame)
-export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
+// With a `gameId`, it's started in that finished game's thread, against its other
+// player. Only one is started at a time: asked while that's under way, it's the
+// same one, whatever was asked for (state.isStartingDiscordGame)
+export const START_DISCORD_GAME = function (
+  { commit, dispatch },
+  { gameId = null, ...payload } = {}
+) {
   if (!discordStarts.has(this)) {
+    // It has been taken up, so there's no rematch left to offer
+    rematchNotices.get(this)?.get(gameId)?.();
     const start = async () => {
       try {
         const result = await dispatch("REQUEST", {
           type: "newGame",
-          gameId: null,
+          gameId,
           payload,
           // It makes a thread and posts a board first
           timeout: takbotTimeout(30000),
@@ -496,7 +502,7 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
         await dispatch("OPEN_DISCORD_GAME", result.gameId);
       } catch (error) {
         // Put up for anyone, there's no game to check before asking again
-        if (error.message === TAKBOT_DELAYED && !payload?.opponentId) {
+        if (error.message === TAKBOT_DELAYED && !payload.opponentId) {
           throw new Error(TAKBOT_DELAYED_POST);
         }
         throw error;
@@ -506,9 +512,9 @@ export const START_DISCORD_GAME = function ({ commit, dispatch }, payload) {
       }
     };
     commit("SET_STARTING_DISCORD_GAME", true);
-    discordStarts.set(this, start());
+    discordStarts.set(this, { gameId, started: start() });
   }
-  return discordStarts.get(this);
+  return discordStarts.get(this).started;
 };
 
 // SEEKS: games put up in Discord for anyone to take. takBot mirrors them
@@ -1564,13 +1570,14 @@ export const APPLY_REMOTE = function (
   }
 
   // Another game has taken over its thread while it's open. Whoever asked for
-  // that rematch here is being taken to it
+  // that game here is being taken to it
   const nextGameId = game?.discord?.nextGameId;
   const hasMovedOn = Boolean(
     nextGameId &&
       previous?.game &&
       !previous.game.discord?.nextGameId &&
-      !rematches.get(this)?.has(id)
+      !rematches.get(this)?.has(id) &&
+      discordStarts.get(this)?.gameId !== id
   );
 
   // The game on screen, once it's followed and known to be mirrored

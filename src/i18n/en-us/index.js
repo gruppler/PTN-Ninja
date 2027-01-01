@@ -707,13 +707,19 @@ export default {
     "Game not arrived":
       "The game started, but it hasn't arrived yet. Open it from Discord.",
     "Game unavailable": "That game is unavailable.",
+    "I wasn't able to create a new channel.":
+      "TakBot couldn't make a thread for the game. Try again later.",
     Interrupted:
       "TakBot was interrupted. Check the game, and try again if needed.",
+    "Invalid board size.": "TakBot can't start a game with that board size.",
     "Invalid branch": "Invalid branch",
     "Invalid branch name": "Invalid branch name",
     "Invalid caps": "Invalid capstone count",
+    "Invalid caps.": "TakBot can't start a game with that capstone count.",
     "Invalid caps1": "Invalid capstone 1 count",
+    "Invalid caps1.": "TakBot can't start a game with that capstone 1 count.",
     "Invalid caps2": "Invalid capstone 2 count",
+    "Invalid caps2.": "TakBot can't start a game with that capstone 2 count.",
     "Invalid clock": "Invalid clock",
     "Invalid comment": "Invalid comment",
     "Invalid date": "Invalid date",
@@ -723,13 +729,22 @@ export default {
     "Invalid first move": "Invalid first move",
     "Invalid first line number": "Invalid first line number",
     "Invalid flats": "Invalid flat count",
+    "Invalid flats.": "TakBot can't start a game with that flat count.",
     "Invalid flats1": "Invalid player 1 flat count",
+    "Invalid flats1.":
+      "TakBot can't start a game with that player 1 flat count.",
     "Invalid flats2": "Invalid player 2 flat count",
+    "Invalid flats2.":
+      "TakBot can't start a game with that player 2 flat count.",
+    "Invalid inactive-interval.":
+      "TakBot can't start a game with that reminder.",
     "Invalid komi": "Invalid komi",
+    "Invalid komi.": "TakBot can't start a game with that komi.",
     "Invalid line number": "Invalid line number",
     "Invalid materials": "That isn't valid materials code",
     "Invalid move": "Invalid move",
     "Invalid name": "That name can't be used. Try another.",
+    "Invalid opening.": "TakBot can't start a game with that opening.",
     "Invalid player1": "Invalid player 1",
     "Invalid player2": "Invalid player 2",
     "Invalid player name": "Invalid player name",
@@ -748,6 +763,7 @@ export default {
     "Invalid theme": "That isn't valid theme code",
     "Invalid time": "Invalid time",
     "Invalid tps": "Invalid TPS",
+    "Invalid TPS notation": "TakBot can't start a game from that TPS.",
     "Missing board size": "Missing board size",
     "Name already set": "This account already has a player name.",
     "No active game": "No game is open.",
@@ -763,6 +779,11 @@ export default {
     "Post it in a regular channel": "TakBot couldn't post that here.",
     "Seek unavailable": "That game was already taken or is gone.",
     "Slow down": "You're sending messages too quickly.",
+    "Something went wrong when I tried to draw the board.":
+      "TakBot couldn't draw the board for that game.",
+    "Something went wrong.": "Something went wrong in TakBot. Try again later.",
+    "Sorry, I don't know how to play yet. I just facilitate games. Challenge someone else!":
+      "TakBot can't start a game against a bot.",
     "takBot busy": "TakBot is still answering your last request.",
     "takBot delayed":
       "TakBot is taking a while. Check the game before trying again.",
@@ -770,6 +791,10 @@ export default {
       "TakBot is taking a while. Check Open before posting again.",
     "takBot unavailable": "Couldn't reach TakBot. Try again later.",
     "That's your own game": "That's your own game.",
+    "There's a game in progress!":
+      "There's already a game under way in that thread.",
+    "Too many requests at once. Try again in a moment.":
+      "Too many requests at once. Try again in a moment.",
     "Unable to download": "Unable to download files",
     "Unable to load editor":
       "Unable to load the editor. Check your connection and try again.",
@@ -779,6 +804,8 @@ export default {
     UnvalidatedEmail: "Please validate your email address.",
     "URL alias not found": "This link does not exist",
     "You already have an open game": "You already have an open game.",
+    "You're starting games too quickly. Try again in a moment.":
+      "You're starting games too quickly. Try again in a moment.",
     "auth/invalid-email": "Invalid email address",
     "auth/user-not-found": "That email address is not registered to a user.",
     "auth/wrong-password": "Incorrect password",
@@ -908,6 +935,7 @@ export default {
     rightClick: "Right-click: {action}",
     ringHarmony:
       "Tints the automatic rings. The theme's harmony doesn't change them.",
+    sameThread: "The game will start in the same Discord thread.",
     scratchboard: "Explore your options before committing",
     seamlessUniqueness: "One Piece is one pattern",
     sectionHarmony:
