@@ -376,6 +376,13 @@ kbd,
       max-width: 45vw;
     }
   }
+  // Large enough to tap on a phone
+  &.large-actions .q-btn {
+    @media (max-width: $breakpoint-xs-max) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
   &.note {
     white-space: pre-line;
     .q-notification__message {

@@ -1069,6 +1069,7 @@ const offerJoinedGame = (dispatch, gameId, name) =>
   notifyHint("seekJoined", {
     message: i18n.t("hint.seekJoined", { name }),
     icon: "discord",
+    classes: "large-actions",
     // It can come at any time, so it waits to be seen
     timeout: 0,
     group: false,

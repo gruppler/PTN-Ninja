@@ -812,13 +812,21 @@ export default {
           this.confirmSeekPosted();
         }
       } catch (error) {
-        this.notifyError(error);
+        const isSecond =
+          error.message === "You already have an open game" &&
+          this.$store.getters["online/mySeek"];
+        this.notifyError(error, isSecond ? this.openGamesNotice() : undefined);
       }
     },
-    // (the dialog that shows this is gone by the time it's answered)
     confirmSeekPosted() {
+      this.notifySuccess("seekPosted", this.openGamesNotice());
+    },
+    // The options of a notice that offers to show the open games. (The dialog
+    // that shows it may be gone by the time it's answered)
+    openGamesNotice() {
       const router = this.$router;
-      this.notifySuccess("seekPosted", {
+      return {
+        classes: "large-actions",
         timeout: 1e4,
         actions: [
           {
@@ -836,7 +844,7 @@ export default {
           },
           { icon: "close", color: "textLight" },
         ],
-      });
+      };
     },
     // Wait for the Discord game being started (`start`), and close once takBot
     // has, or very likely has, made it: asking again would make a second

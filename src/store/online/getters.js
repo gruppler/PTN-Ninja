@@ -375,10 +375,13 @@ export const heldPly = (state, getters) =>
     ? getters.unsentPly
     : null;
 
-// The open seeks: the user's own first, then the newest first
-export const openSeeks = (state) => {
+// The open seeks: the user's own first, then the newest first. The user's own is
+// among them even when there are too many to list them all
+export const openSeeks = (state, getters) => {
   const discordId = state.user?.discordId;
-  return sortBy(Object.values(state.seeks), [
+  const { mySeek } = getters;
+  const seeks = mySeek ? { [mySeek.id]: mySeek, ...state.seeks } : state.seeks;
+  return sortBy(Object.values(seeks), [
     (seek) => (discordId && seek.discordId === discordId ? 0 : 1),
     (seek) => -seek.createdAt,
   ]);

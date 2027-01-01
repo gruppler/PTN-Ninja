@@ -123,6 +123,29 @@ test("open seeks arrive, mine first, and leave when taken", async ({
   await expectOpen(page, [mine]);
 });
 
+test("my seek is listed though there are too many to list them all", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const mine = takbotSeekID();
+  // (the query takes those that expire last)
+  await seedSeek(mine, { discordId: me, createdAt: ago(36e5) });
+  await Promise.all(Array.from({ length: 50 }, () => seedSeek(takbotSeekID())));
+  await listen(page);
+  await expect
+    .poll(async () => (await openSeeks(page)).length, { timeout: TIMEOUT })
+    .toBe(51);
+  const ids = await openSeeks(page);
+  expect(ids[0]).toBe(mine);
+  expect(new Set(ids).size).toBe(51);
+  expect(
+    await page.evaluate(
+      (id) => id in window.app.$store.state.online.seeks,
+      mine
+    )
+  ).toBe(false);
+});
+
 test("no longer listened to, seeks are forgotten", async ({ page }) => {
   await openApp(page);
   const [first, second] = [takbotSeekID(), takbotSeekID()];
@@ -474,6 +497,31 @@ test("a refused open game says why, and keeps the form", async ({ page }) => {
     })
   ).toBeVisible({ timeout: TIMEOUT });
   await expect(createButton(page)).toBeEnabled();
+});
+
+test("refused a second open game, I'm shown the way to the first", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const mine = takbotSeekID();
+  await seedSeek(mine, { name: "Myself", discordId: me });
+  await expectMine(page, mine);
+  await go(page, "/add/online/discord/new");
+  stopTakbot = answerRequests((request) =>
+    request.discordId === me
+      ? { status: "rejected", reason: "You already have an open game" }
+      : null
+  );
+  await createButton(page).click();
+  const notice = page.locator(".q-notification", {
+    hasText: "You already have an open game.",
+  });
+  await expect(notice).toBeVisible({ timeout: TIMEOUT });
+  await notice.getByRole("button", { name: "Open Games" }).click();
+  await expect(tab(page, "Open")).toHaveClass(/bg-primary/);
+  await expect(rowOf(page, "Myself").locator(".seek-cancel")).toBeVisible({
+    timeout: TIMEOUT,
+  });
 });
 
 test("a post whose dialog was closed is confirmed, with a way to it", async ({
