@@ -873,10 +873,12 @@ const discard = async (page) => {
  */
 const goHome = async (page, { replace = false } = {}) => {
   const home = () =>
-    page.evaluate(() => ["local", "game"].includes(window.app.$route.name));
+    page.evaluate(() =>
+      ["local", "game", "localGame"].includes(window.app.$route.name)
+    );
   await page.evaluate((replace) => {
     const router = window.app.$router;
-    if (!["local", "game"].includes(router.currentRoute.name)) {
+    if (!["local", "game", "localGame"].includes(router.currentRoute.name)) {
       router[replace ? "replace" : "push"]("/").catch(() => {});
     }
   }, replace);
