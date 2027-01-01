@@ -198,6 +198,8 @@ export const prompt = ({
   cancel,
   success,
   failure,
+  // Only an answer closes it, not the Escape key
+  persistent = false,
 }) => {
   let dialog = Dialog.create({
     title,
@@ -205,6 +207,7 @@ export const prompt = ({
     prompt,
     color: "primary",
     "no-backdrop-dismiss": true,
+    persistent,
     ok: {
       label: ok || i18n.t("OK"),
       flat: true,

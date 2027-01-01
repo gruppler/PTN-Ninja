@@ -10,6 +10,7 @@ const {
   createAccount,
   deleteSeek,
   deleteTakbotGame,
+  expectThemedQuestion,
   openApp,
   seedSeek,
   seedTakbotGame,
@@ -876,6 +877,11 @@ test("my own seek offers Cancel, and it leaves the list", async ({ page }) => {
 
   await rows(page).first().locator(".seek-cancel").click();
   await expect(question(page)).toContainText("Take down your open game?");
+  await expectThemedQuestion(page);
+  // Only an answer closes it
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await expect(question(page)).toBeVisible();
   await answer(page, "OK");
   await expect(rows(page).first().locator(".seek-cancel")).toBeDisabled();
   const requests = takbot(me);

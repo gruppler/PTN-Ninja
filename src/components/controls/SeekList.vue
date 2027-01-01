@@ -388,18 +388,14 @@ export default {
     // takBot does these in Discord at once, and a started game can't be taken
     // back. The question goes with the list
     confirm(title, message, onOk) {
-      this.question = this.$q
-        .dialog({
-          title,
-          message,
-          color: "primary",
-          cancel: true,
-          persistent: true,
-        })
-        .onOk(onOk)
-        .onDismiss(() => {
-          this.question = null;
-        });
+      this.question = this.prompt({
+        title,
+        message,
+        persistent: true,
+        success: onOk,
+      }).onDismiss(() => {
+        this.question = null;
+      });
     },
     // (AddGame closes once a joined game has started)
     async ask(action, id) {

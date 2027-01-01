@@ -585,6 +585,37 @@ async function seedSeek(id, fields = {}) {
   await setDocument(`seeks/${id}`, takbotSeeks[id]);
 }
 
+/**
+ * Expect the open question to be the app's own kind (`prompt`), with a dark
+ * theme's background and a light one's rather than Quasar's for a dialog
+ */
+async function expectThemedQuestion(page) {
+  const card = page.locator(".q-dialog-plugin");
+  await expect(card).toHaveClass(/\bbg-ui\b/);
+  const setTheme = (id) =>
+    page.evaluate(
+      (id) => window.app.$store.dispatch("ui/SET_UI", ["themeID", id]),
+      id
+    );
+  const original = await page.evaluate(
+    () => window.app.$store.state.ui.themeID
+  );
+  const QUASAR = ["rgb(255, 255, 255)", "rgb(29, 29, 29)", "rgb(66, 66, 66)"];
+  for (const id of ["classic", "paper"]) {
+    await setTheme(id);
+    const ui = await page.evaluate(() => {
+      const el = document.body.appendChild(document.createElement("i"));
+      el.style.backgroundColor = window.app.$store.state.ui.theme.colors.ui;
+      const { backgroundColor } = getComputedStyle(el);
+      el.remove();
+      return backgroundColor;
+    });
+    expect(QUASAR).not.toContain(ui);
+    await expect(card, id).toHaveCSS("background-color", ui);
+  }
+  await setTheme(original);
+}
+
 /** Delete a seeded seek, as takBot does when it's cancelled or expires */
 async function deleteSeek(id) {
   delete takbotSeeks[id];
@@ -766,6 +797,7 @@ module.exports = {
   takbotGameID,
   takbotPlayers,
   takbotSeekID,
+  expectThemedQuestion,
   openApp,
   pendingRequests,
   signIn,

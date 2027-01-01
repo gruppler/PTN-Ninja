@@ -9,6 +9,7 @@ const {
   connectDiscord,
   createAccount,
   deleteProfile,
+  expectThemedQuestion,
   openApp,
   pendingRequests,
   seedProfile,
@@ -550,6 +551,11 @@ test("my move can be taken back until the opponent replies", async ({
 
   await control(page, "undo").click();
   await expect(dialog(page)).toContainText("Take back your last move?");
+  await expectThemedQuestion(page);
+  // Only an answer closes it
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await expect(dialog(page)).toBeVisible();
   await answerDialog(page, "Cancel");
   await expect(dialog(page)).toHaveCount(0);
   await page.waitForTimeout(1000);

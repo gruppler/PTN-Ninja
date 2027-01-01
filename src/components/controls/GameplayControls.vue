@@ -373,19 +373,16 @@ export default {
     // `onOk` acts only on the game on screen as the question was asked
     confirm(title, message, onOk) {
       const id = this.$store.state.game.config.id;
-      this.$q
-        .dialog({
-          title: this.$t(title),
-          message: this.$t(message),
-          color: "primary",
-          cancel: true,
-          persistent: true,
-        })
-        .onOk(() => {
+      this.prompt({
+        title: this.$t(title),
+        message: this.$t(message),
+        persistent: true,
+        success: () => {
           if (this.$store.state.game.config.id === id) {
             onOk();
           }
-        });
+        },
+      });
     },
     resign() {
       if (this.canResign) {
