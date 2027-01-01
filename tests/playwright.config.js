@@ -12,9 +12,18 @@ module.exports = defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: "html",
   use: {
-    baseURL: "http://localhost:8081",
+    baseURL: process.env.BASE_URL || "http://localhost:8081",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
+    // Draw with the graphics card. By default the browser draws in software,
+    // which is too slow for some of the 3D board's tests on a busy computer.
+    ...(process.env.GPU
+      ? {
+          launchOptions: {
+            args: ["--use-angle=gl", "--ignore-gpu-blocklist"],
+          },
+        }
+      : {}),
   },
 
   projects: [
@@ -26,7 +35,7 @@ module.exports = defineConfig({
 
   webServer: {
     command: "yarn dev",
-    url: "http://localhost:8081",
+    url: process.env.BASE_URL || "http://localhost:8081",
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,
     cwd: "..",

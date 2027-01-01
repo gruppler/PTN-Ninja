@@ -82,9 +82,22 @@
           </q-item-label>
         </q-item-section>
         <q-item-section class="fg-inherit" side>
-          <div class="row no-wrap q-gutter-x-sm">
+          <div class="row no-wrap items-center q-gutter-x-sm">
+            <!-- While collapsed, a sign that the section has an error -->
+            <q-icon
+              v-if="botState.error && !expanded"
+              class="bot-error-icon"
+              name="error"
+              color="negative"
+              size="sm"
+            >
+              <hint>{{ botState.error }}</hint>
+            </q-icon>
             <q-btn
+              v-if="hasBotSettings"
+              class="bot-settings-btn"
               @click.stop="toggleBotSettings"
+              @contextmenu.stop.prevent="$openSettings('analysis', 'engines')"
               icon="settings"
               :color="showBotSettings ? 'primary' : ''"
               dense
@@ -102,7 +115,7 @@
               >
                 <q-list>
                   <q-item
-                    v-if="botID && botID !== 'tei'"
+                    v-if="botID && botID !== 'tei' && !botMeta.noEditDialog"
                     clickable
                     @click="$router.push({ name: 'bot', params: { botID } })"
                   >
@@ -202,6 +215,47 @@
 
     <!-- Bot Content (when bot is selected) -->
     <template v-if="botID && bot">
+      <!-- What went wrong, until it works again or is dismissed -->
+      <smooth-reflow>
+        <q-item
+          v-if="botState.error"
+          class="bot-error bg-negative text-grey-1"
+          dark
+        >
+          <q-item-section avatar>
+            <q-icon name="error" />
+          </q-item-section>
+          <q-item-section>{{ botState.error }}</q-item-section>
+          <q-item-section side>
+            <div class="row no-wrap">
+              <!-- The error as the engine gave it, for a bug report -->
+              <q-btn
+                v-if="botState.errorDetail"
+                class="bot-error-copy"
+                @click="copyErrorDetail"
+                icon="copy"
+                text-color="grey-1"
+                dense
+                flat
+                round
+              >
+                <hint>{{ $t("Copy Error") }}</hint>
+              </q-btn>
+              <q-btn
+                class="bot-error-dismiss"
+                @click="bot.setState({ error: null, errorDetail: null })"
+                icon="close"
+                text-color="grey-1"
+                dense
+                flat
+                round
+              >
+                <hint>{{ $t("Dismiss") }}</hint>
+              </q-btn>
+            </div>
+          </q-item-section>
+        </q-item>
+      </smooth-reflow>
       <!-- Settings -->
       <smooth-reflow>
         <div v-if="showBotSettings" class="bg-panel-opaque">
@@ -293,10 +347,12 @@
           />
 
           <!-- Search Limits -->
-          <q-separator :dark="dark" />
-          <q-item-label :class="textClass" header>{{
-            $t("analysis.limit")
-          }}</q-item-label>
+          <template v-if="limitTypes.length">
+            <q-separator :dark="dark" />
+            <q-item-label :class="textClass" header>{{
+              $t("analysis.limit")
+            }}</q-item-label>
+          </template>
 
           <BotLimitInput
             v-for="type in limitTypes"
@@ -327,6 +383,7 @@
                     localBotSettings[botID].limitTypes.includes(type.value) &&
                     localBotSettings[botID].limitTypes.length === 1)
                 "
+                :dark="dark"
               />
             </template>
           </BotLimitInput>
@@ -369,6 +426,29 @@
                 key="botSettings"
                 :dark="dark"
                 v-model="localBotSettings[botID].autoMarkTinue"
+              />
+            </q-item-section>
+          </q-item>
+
+          <!-- Find Non-Tak Tinuës (the Tinuë Solver only) -->
+          <q-item
+            v-if="'findNonTakTinue' in localBotSettings[botID]"
+            tag="label"
+            :class="textClass"
+            clickable
+            v-ripple
+          >
+            <q-item-section>
+              <q-item-label>{{ $t("analysis.findNonTakTinue") }}</q-item-label>
+              <q-item-label caption :class="textClass">{{
+                $t("analysis.findNonTakTinue_hint")
+              }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <q-toggle
+                key="botSettings"
+                :dark="dark"
+                v-model="localBotSettings[botID].findNonTakTinue"
               />
             </q-item-section>
           </q-item>
@@ -659,9 +739,9 @@
               {{ $n((botState.time || 0) / 1e3, "n0") }}
               {{ $t("analysis.secondsUnit") }}
             </div>
-            <div v-if="botState.nps !== null">
-              {{ $n(botState.nps / 1e3 || 0, "n0") }}
-              {{ $t("analysis.knps") }}
+            <div v-if="botState.nps !== null && !botMeta.hideNps">
+              {{ npsText }}
+              {{ $t(npsLabel) }}
             </div>
           </div>
 
@@ -774,6 +854,7 @@
             v-for="(suggestion, i) in displayedSuggestions"
             :key="'unsaved-' + i"
             :suggestion="suggestion"
+            :bot-id="botID"
             :prev-suggestion="i > 0 ? displayedSuggestions[i - 1] : null"
             :fixed-height="!showFullPVs"
             :engine-key="suggestionEngineKey"
@@ -959,11 +1040,19 @@ import BotProgress from "../analysis/BotProgress";
 import Linenum from "../PTN/Linenum.vue";
 import PlyChip from "../PTN/Ply.vue";
 import { bots } from "../../bots";
+import { formatCount, NPS_LABELS } from "../../utilities";
 import { cloneDeep, isEmpty, isEqual } from "lodash";
 import { exportFile } from "quasar";
 
+import renderWhileShown from "../../mixins/renderWhileShown";
+
 export default {
   name: "BotSuggestions",
+  mixins: [
+    renderWhileShown(({ $store: { state } }) =>
+      Boolean(state.ui.showText && state.ui.textTab === "engines")
+    ),
+  ],
   components: {
     BotAnalysisItem,
     AnalysisItemPlaceholder,
@@ -1393,12 +1482,24 @@ export default {
         };
       }
       // "full" scope has ruled out every move, so it can say "no tinue"
-      // outright. Strict scope has only ruled out tak chains.
-      const key = verdict.scope === "full" ? "noTinue" : "noStrictTinue";
+      // outright. Tak-chain scope has only ruled out tak chains.
+      const key = verdict.scope === "full" ? "noTinue" : "noTakChainTinue";
       return {
         label: this.$t(`analysis.${key}`),
         detail: this.$t(`analysis.${key}_detail`),
       };
+    },
+    // Whether the settings panel has anything to show for this engine
+    hasBotSettings() {
+      const settings = this.localBotSettings[this.botID] || {};
+      return (
+        this.botID === "tei" ||
+        Boolean(this.botMeta.requiresConnect) ||
+        this.limitTypes.length > 0 ||
+        ["normalizeEvaluation", "autoMarkTinue", "findNonTakTinue"].some(
+          (key) => key in settings
+        )
+      );
     },
     limitTypes() {
       const types = [];
@@ -1431,6 +1532,16 @@ export default {
       }
       return types;
     },
+    // Nodes per second, scaled to its size (842 N/s, 267 kN/s, 1.40 MN/s)
+    scaledNps() {
+      return formatCount(this.botState.nps || 0);
+    },
+    npsText() {
+      return this.scaledNps.text;
+    },
+    npsLabel() {
+      return NPS_LABELS[this.scaledNps.tier];
+    },
     areBotOptionsApplied() {
       return this.bot && isEqual(this.botOptions, this.bot.getOptions());
     },
@@ -1442,6 +1553,9 @@ export default {
     },
   },
   methods: {
+    copyErrorDetail() {
+      this.$store.dispatch("ui/COPY", { text: this.botState.errorDetail });
+    },
     findTinueOrigin() {
       // Pass the id only. Resolving it to a Ply instance is the bot's job,
       // via $game — components bind to the reactive output objects, which

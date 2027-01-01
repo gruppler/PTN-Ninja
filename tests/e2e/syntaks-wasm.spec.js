@@ -36,7 +36,7 @@ for (const relaxed of [true, false]) {
     expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
     await page.waitForLoadState("networkidle");
 
-    // Not until it's wanted: it's a 13 MB download
+    // Not until it's wanted: it's a 28 MB download
     const loaded = () =>
       page.evaluate(() =>
         performance
@@ -76,6 +76,8 @@ for (const relaxed of [true, false]) {
     );
     // Set from the game's opening, not the user's to change
     expect(Object.keys(meta.options)).not.toContain("DoubleBlackStack");
+    expect(meta.noEdgeOption).toMatchObject({ name: "NoEdge" });
+    expect(Object.keys(meta.options)).not.toContain("NoEdge");
 
     await page.evaluate(() => {
       window.app.$store.getters["analysis/bot"].isInteractiveEnabled = true;

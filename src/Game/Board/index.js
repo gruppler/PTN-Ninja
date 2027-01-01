@@ -54,6 +54,7 @@ export default class Board extends Aggregation(
         chatlog: {},
         evaluations: {},
         pvs: {},
+        annotations: {},
       },
       position: {
         isAtEndOfMainBranch: false,
@@ -470,6 +471,7 @@ export default class Board extends Aggregation(
       });
       output[type] = logOutput;
     });
+    output.annotations = this.game.annotationsByPly;
 
     return Object.assign(this.output.comments, output);
   }
@@ -641,11 +643,14 @@ export default class Board extends Aggregation(
     piece.isSelected = true;
   }
 
-  _deselectPiece(flatten = false) {
+  _deselectPiece() {
     const piece = this.selected.pieces.shift();
     if (piece) {
       piece.isSelected = false;
-      if (!piece.square && flatten) {
+      // An unplayed piece only stands while it's selected, as a wall about to
+      // be played, so it goes back to the reserve as a flat however it's
+      // deselected
+      if (!piece.square) {
         piece.isStanding = false;
       }
     }
@@ -656,9 +661,9 @@ export default class Board extends Aggregation(
     pieces.forEach(() => this._deselectPiece());
   }
 
-  _deselectAllPieces(flatten = false) {
+  _deselectAllPieces() {
     while (this.selected.pieces.length) {
-      this._deselectPiece(flatten);
+      this._deselectPiece();
     }
   }
 
@@ -879,6 +884,12 @@ export default class Board extends Aggregation(
 
   get player() {
     return this.game.config.player || this.turn;
+  }
+
+  // Whether the next placement must keep off the edges of the board: player
+  // 1's first move in a no-edge swap opening
+  get isNoEdgePlacement() {
+    return this.game.openingNoEdge && this.isFirstMove && this.turn === 1;
   }
 
   get color() {

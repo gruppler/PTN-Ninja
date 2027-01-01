@@ -52,11 +52,11 @@
         <q-separator />
         <q-item @click="$emit('settings')" clickable>
           <q-item-section side>
-            <q-icon name="ui_preferences" />
+            <q-icon name="settings" />
           </q-item-section>
           <q-item-section>
             <q-item-label>
-              {{ $t("UI Preferences") }}
+              {{ $t("Settings") }}
             </q-item-label>
           </q-item-section>
         </q-item>
@@ -103,7 +103,7 @@
 
 <script>
 import {
-  APP_VERSION,
+  getShownVersion,
   getLastSeenVersion,
   hasUnseenChanges,
 } from "../../utils/changelog";
@@ -112,7 +112,7 @@ export default {
   name: "MainMenu",
   computed: {
     appVersion() {
-      return APP_VERSION;
+      return getShownVersion();
     },
     // Live rather than session-pinned: unlike the dialog's split, the badge
     // should clear as soon as the changelog is opened.

@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
+const { silencePlaytak } = require("./helpers");
 
 /**
  * Two invariants for applying live PlayTak moves.
@@ -50,7 +51,7 @@ async function stubAnnotator(page, body) {
 
     // @ts-ignore - deliberately shadowing the constructor
     window.Worker = function (url, options) {
-      if (String(url).includes("tak-annotator")) {
+      if (String(url).includes("tak-checker")) {
         const blob = new Blob([stub], { type: "text/javascript" });
         const worker = new RealWorker(URL.createObjectURL(blob), options);
         const post = worker.postMessage.bind(worker);
@@ -124,6 +125,7 @@ test.describe("PlayTak live move append", () => {
   test.describe("with an annotator that never answers", () => {
     test.beforeEach(async ({ page }) => {
       await stubAnnotator(page, UNRESPONSIVE_ANNOTATOR);
+      await silencePlaytak(page);
       await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,
@@ -221,6 +223,7 @@ test.describe("PlayTak live move append", () => {
   test.describe("annotating appended plies", () => {
     test.beforeEach(async ({ page }) => {
       await stubAnnotator(page, COUNTING_ANNOTATOR);
+      await silencePlaytak(page);
       await page.goto("/");
       await page.waitForFunction(() => window.app && window.app.$store, {
         timeout: 30000,

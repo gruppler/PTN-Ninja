@@ -37,17 +37,18 @@
   >
     <div v-if="ring" class="hl ring" :class="`ring${ring}`" />
     <div class="hl current" />
-    <div class="hl player" />
+    <div class="hl player" :style="flatWinStyle" />
     <div
       class="hl highlighter"
       :style="{ backgroundColor: highlighterColor }"
     />
-    <div class="road" v-if="showRoadSegments">
-      <div v-if="es" class="s" />
-      <div v-if="ew" class="w" />
-      <div class="n" :class="{ en }" />
-      <div class="e" :class="{ ee }" />
-      <div class="center" />
+    <!-- (there with no road too, so that one fades in and out) -->
+    <div class="road" :class="{ alone: !showRoads }">
+      <div v-if="es" class="s" :style="roadStyle('S')" />
+      <div v-if="ew" class="w" :style="roadStyle('W')" />
+      <div class="n" :class="{ en }" :style="roadStyle('N')" />
+      <div class="e" :class="{ ee }" :style="roadStyle('E')" />
+      <div class="center" :style="roadStyle('center')" />
     </div>
     <div class="numbers" :style="{ color: numbersTextColor }">
       <span v-if="showAxisRow" class="axis-label axis-row">
@@ -70,6 +71,7 @@
 import { last } from "lodash";
 import { isDark, compositeColors } from "src/themes";
 import { transformCoord } from "src/utils/boardTransform";
+import { hoverSquare, selectSquare, squareIsValid } from "./boardInput";
 
 export default {
   name: "Square",
@@ -97,13 +99,19 @@ export default {
         this.game.position.isGameEndFlats
       );
     },
-    isHighlighting() {
-      return this.game.highlighterEnabled;
+    isAnnotating() {
+      return this.$store.getters["game/isAnnotating"];
+    },
+    annotationsActive() {
+      return this.$store.getters["game/annotationsActive"];
+    },
+    visibleHighlighterSquares() {
+      return this.$store.getters["game/visibleHighlighterSquares"];
     },
     highlighterColor() {
       return (
-        this.game.highlighterSquares?.[this.coord] ||
-        this.$store.state.ui.highlighterColor
+        this.visibleHighlighterSquares[this.coord] ||
+        this.$store.getters["ui/highlighterColor"]
       );
     },
     highlighterDark() {
@@ -144,7 +152,7 @@ export default {
         );
       }
 
-      if (this.isHighlighting && this.isHighlighted) {
+      if (this.isHighlighted) {
         composited = compositeColors(composited, this.highlighterColor, 0.75);
       } else if (this.highlightSquares && this.current) {
         composited = compositeColors(
@@ -159,24 +167,7 @@ export default {
         : theme.colors.textDark;
     },
     isHighlighted() {
-      return this.coord in (this.game.highlighterSquares || {});
-    },
-    isEditingTPS() {
-      return this.game.editingTPS !== undefined;
-    },
-    selectedPiece() {
-      return this.$store.state.ui.selectedPiece;
-    },
-    editingTPS: {
-      get() {
-        return this.game.editingTPS;
-      },
-      set(tps) {
-        this.$store.dispatch("game/EDIT_TPS", tps);
-      },
-    },
-    firstMoveNumber() {
-      return this.$store.state.ui.firstMoveNumber;
+      return this.coord in this.visibleHighlighterSquares;
     },
     square() {
       return this.board.squares[this.coord];
@@ -199,7 +190,7 @@ export default {
       return ring;
     },
     current() {
-      if (this.isHighlighting) {
+      if (this.isAnnotating) {
         return false;
       }
       return (
@@ -209,7 +200,7 @@ export default {
     },
     suggestion() {
       return (
-        !this.isHighlighting &&
+        !this.annotationsActive &&
         this.game.hlSquares.length > 0 &&
         this.game.hlSquares.includes(this.square.static.coord)
       );
@@ -418,48 +409,33 @@ export default {
     road() {
       return this.square.roads.length > 0;
     },
+    // When a flat win lights the square up (utils/flatWinOrder.js)
+    flatWinStyle() {
+      const order = this.flatwin && this.$store.getters["game/flatWinOrder"];
+      return order ? { "--flats-order": order[this.coord] || 0 } : null;
+    },
+    roadOrder() {
+      const order = this.road && this.$store.getters["game/roadOrder"];
+      return order ? order[this.coord] : null;
+    },
   },
   methods: {
+    // When a completed road's segment lights up (utils/roadOrder.js)
+    roadStyle(part) {
+      const order = this.roadOrder && this.roadOrder[part];
+      return order ? { "--road-order": order } : null;
+    },
     mouseover() {
-      this.checkValid();
-      this.$store.dispatch("game/HOVER_SQUARE", this.coord);
+      this.valid = hoverSquare(this, this.coord);
     },
     mouseout() {
-      this.$store.dispatch("game/HOVER_SQUARE", null);
-    },
-    checkValid() {
-      this.valid =
-        !this.$store.state.ui.disableBoard &&
-        (this.isEditingTPS ||
-          this.$store.getters["ui/isValidSquare"](this.square));
+      hoverSquare(this, null);
     },
     select(alt = false) {
-      // Highlighter
-      if (this.isHighlighting) {
-        return;
+      if (!this.isAnnotating) {
+        this.valid = squareIsValid(this, this.coord);
       }
-
-      this.checkValid();
-      if (!this.valid) {
-        return;
-      }
-      if (alt && this.isEditingTPS && this.piece) {
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type: this.piece.typeCode },
-        ]);
-      }
-      this.$store.dispatch("game/SELECT_SQUARE", {
-        square: this.square,
-        alt,
-        selectedPiece: this.selectedPiece,
-      });
-      if (this.isEditingTPS) {
-        this.editingTPS = this.$game.board.getTPS(
-          this.selectedPiece.color,
-          this.firstMoveNumber
-        );
-      }
+      selectSquare(this, this.coord, alt);
     },
   },
 };
@@ -468,12 +444,29 @@ export default {
 <style lang="scss">
 $transition-easing-road-in: cubic-bezier(1, 0, 0.5, 0);
 $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
+// A completed road lights up segment by segment as the last piece comes down
+// (utils/roadOrder.js, whose ROAD_SWEEP and ROAD_LIGHT these are): how far
+// into that piece's slide it looks landed, how long after the first segment
+// the last starts, and how long each takes
+$road-landing: $transition-duration * 0.9;
+$road-sweep: 0.3s;
+$road-light: 0.2s;
+// A flat win ripples out from the last move as the last piece comes down,
+// each square flashing past its opacity (utils/flatWinOrder.js, whose
+// FLATS_SWEEP, FLATS_LIGHT and FLATS_EASING these are)
+$flats-sweep: 0.45s;
+$flats-light: 0.45s;
+$flats-easing: cubic-bezier(0.3, 4, 0.5, 1);
 
 .square {
   position: relative;
 
-  .board-space.board-3D & {
-    transform: translateZ(0.001px);
+  // Each square a hair above the one before it, in the order they're drawn
+  // flat. A road's segment reaches into the next square, and Firefox sorts
+  // squares at one height anew as the view turns, so the segment flickered
+  // under its neighbour and could come to rest there.
+  .board-space.board-depth & {
+    transform: translateZ(calc(0.001px + var(--order, 0) * 0.0001px));
   }
 
   .board-container.diamonds1 &,
@@ -550,7 +543,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     left: 0;
     right: 0;
     opacity: 0;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: background-color, opacity;
   }
@@ -590,22 +583,15 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
       opacity: 0.8;
     }
   }
-  .board-container.highlighter & .hl {
+  .board-container.annotating & .hl {
     pointer-events: none;
   }
-  .board-container.highlighter &,
-  .board-container.highlighter & .hl.highlighter {
-    cursor: cell !important;
+  .board-container.annotating &,
+  .board-container.annotating & .hl.highlighter {
+    cursor: crosshair !important;
   }
-  .board-container.highlighter:not(.diamonds3) &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
-  }
-  .board-container.highlighter.diamonds3 &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
+  &.highlighted .hl.highlighter {
+    opacity: 0.75;
   }
 
   .numbers {
@@ -691,6 +677,16 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   }
   &.flatwin .hl.player {
     opacity: 0.4;
+    // (its colour is there before it lights up)
+    transition-property: background-color, opacity;
+    transition-duration: $board-transition-duration,
+      calc(#{$flats-light} / var(--animation-speed, 1));
+    transition-timing-function: $transition-easing, $flats-easing;
+    transition-delay: 0s,
+      calc(
+        (#{$road-landing} + var(--flats-order, 0) * #{$flats-sweep}) /
+          var(--animation-speed, 1)
+      );
   }
   &.eog.p1 .hl.player {
     background-color: var(--q-color-player1road);
@@ -701,7 +697,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   @media (pointer: fine) {
     &.valid:hover {
       cursor: pointer;
-      .board-container:not(.highlighter) & .hl.player {
+      .board-container:not(.annotating) & .hl.player {
         opacity: 0.35;
       }
     }
@@ -717,7 +713,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     > div {
       opacity: 0;
       position: absolute;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing-road-out;
       transition-property: opacity, background-color;
       &.center {
@@ -760,13 +756,17 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
       }
     }
   }
+  // With Road Connections off, a road leaves gently, all at once
+  .road.alone > div {
+    transition-timing-function: $transition-easing;
+  }
   &.connected .road .center,
   &.n .road .n,
   &.e .road .e,
   &.s .road .s,
   &.w .road .w {
     opacity: 0.2;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing-road-in;
     transition-property: opacity, background-color;
   }
@@ -776,6 +776,12 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   &.rs .road .s,
   &.rw .road .w {
     opacity: 0.8;
+    transition-delay: calc(
+      (#{$road-landing} + var(--road-order, 0) * #{$road-sweep}) /
+        var(--animation-speed, 1)
+    );
+    transition-duration: calc(#{$road-light} / var(--animation-speed, 1));
+    transition-timing-function: $transition-easing;
   }
   &.p1 .road > div {
     background-color: var(--q-color-player1road);

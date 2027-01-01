@@ -76,7 +76,11 @@
 
 <script>
 import { HOTKEYS } from "../../keymap";
-import { annotateGame, cancelAnnotation } from "../../bots/tak-annotator";
+import {
+  annotateGame,
+  cancelAnnotation,
+  TAK_SIZES,
+} from "../../bots/tak-annotator";
 
 export default {
   name: "EvalButtons",
@@ -151,7 +155,7 @@ export default {
         this.$store.state.game &&
         this.$store.state.game.config &&
         this.$store.state.game.config.size;
-      return [4, 5, 6, 7].includes(size);
+      return TAK_SIZES.includes(size);
     },
     autoAnnotateTak() {
       return this.$store.state.ui.autoAnnotateTak;

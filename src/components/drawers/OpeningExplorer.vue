@@ -30,6 +30,9 @@
         <q-item-section class="fg-inherit" side>
           <q-btn
             @click.stop="toggleDBSettings"
+            @contextmenu.stop.prevent="
+              $openSettings('analysis', 'openingDatabase')
+            "
             icon="settings"
             :color="showDBSettings ? 'primary' : ''"
             dense
@@ -69,6 +72,7 @@
           <!-- Messages with placeholders behind them -->
           <template
             v-if="
+              dbError ||
               !databases ||
               !databases.length ||
               noMatchingDatabase ||
@@ -83,11 +87,25 @@
               static
             />
             <q-item
-              v-if="!databases"
-              class="flex-center text-center text-grey-1 bg-negative absolute-center full-width"
+              v-if="dbError || !databases"
+              class="opening-db-error text-grey-1 bg-negative absolute-center full-width"
               dark
             >
-              {{ $t("analysis.database.error") }}
+              <q-item-section avatar>
+                <q-icon name="error" />
+              </q-item-section>
+              <q-item-section>{{ dbError }}</q-item-section>
+              <q-item-section side>
+                <q-btn
+                  @click="retry"
+                  :label="$t('Retry')"
+                  :loading="loadingDBMoves"
+                  text-color="grey-1"
+                  flat
+                  dense
+                  no-caps
+                />
+              </q-item-section>
             </q-item>
             <q-item
               v-else-if="!databases.length"
@@ -175,6 +193,9 @@
         <q-item-section class="fg-inherit" side>
           <q-btn
             @click.stop="toggleTopGamesSettings"
+            @contextmenu.stop.prevent="
+              $openSettings('analysis', 'openingDatabase')
+            "
             icon="settings"
             :color="showTopGamesSettings ? 'primary' : ''"
             dense
@@ -240,6 +261,7 @@
           <!-- Messages with placeholders behind them -->
           <template
             v-if="
+              dbError ||
               !databases ||
               !databases.length ||
               noMatchingDatabase ||
@@ -253,11 +275,25 @@
               static
             />
             <q-item
-              v-if="!databases"
-              class="flex-center text-center text-grey-1 bg-negative absolute-center full-width"
+              v-if="dbError || !databases"
+              class="opening-db-error text-grey-1 bg-negative absolute-center full-width"
               dark
             >
-              {{ $t("analysis.database.error") }}
+              <q-item-section avatar>
+                <q-icon name="error" />
+              </q-item-section>
+              <q-item-section>{{ dbError }}</q-item-section>
+              <q-item-section side>
+                <q-btn
+                  @click="retry"
+                  :label="$t('Retry')"
+                  :loading="loadingDBMoves"
+                  text-color="grey-1"
+                  flat
+                  dense
+                  no-caps
+                />
+              </q-item-section>
             </q-item>
             <q-item
               v-else-if="!databases.length"
@@ -327,14 +363,27 @@ import AnalysisItem from "../analysis/AnalysisItem";
 import AnalysisItemPlaceholder from "../analysis/AnalysisItemPlaceholder";
 import DatabaseGame from "../analysis/DatabaseGame";
 import DatabaseGamePlaceholder from "../analysis/DatabaseGamePlaceholder";
-import Ply, { pliesEqual } from "../../Game/PTN/Ply";
+import Ply, { atoi, pliesEqual, annotateLine } from "../../Game/PTN/Ply";
 import { deepFreeze, timestampToDate } from "../../utilities";
+import renderWhileShown from "../../mixins/renderWhileShown";
 import { isArray, omit } from "lodash";
 import hashObject from "object-hash";
 
 import { OPENING_DB_API } from "../../constants";
+import { checkResponse, describeFetchError } from "../../utils/fetchError";
 const openingsEndpoint = `${OPENING_DB_API}/opening`;
-const databasesEndpoint = `${OPENING_DB_API}/databases`;
+// Without `openings=all` the server lists the standard-opening databases only
+const databasesEndpoint = `${OPENING_DB_API}/databases?openings=all`;
+
+// More first moves than there are once those that mirror or turn into each
+// other are counted as one, which the server does: 10 on an 8x8 board
+const NO_EDGE_MOVES = 20;
+
+// Whether a flat placed as `ptn` lies on an edge of the board
+const isEdge = (ptn, size) => {
+  const [x, y] = atoi(ptn);
+  return x === 0 || y === 0 || x === size - 1 || y === size - 1;
+};
 
 export default {
   name: "OpeningExplorer",
@@ -347,6 +396,7 @@ export default {
   props: {
     recess: Boolean,
   },
+  mixins: [renderWhileShown((vm) => vm.isPanelVisible)],
   data() {
     return {
       loadingDBMoves: false,
@@ -357,9 +407,11 @@ export default {
       dbGames: [],
       /**
        * List of available databases that can be queried by their index
-       * @type { {include_bot_games: bool, min_rating: number, size: number}[]? }
+       * @type { {include_bot_games: bool, min_rating: number, size: number, opening?: string}[]? }
        */
       databases: [],
+      // What went wrong reaching the database, shown in place of results
+      dbError: null,
       dbSettings: { ...this.$store.state.analysis.dbSettings },
       dbSettingsHash: this.hashDBSettings(
         this.$store.state.analysis.dbSettings
@@ -411,18 +463,42 @@ export default {
       return this.dbPositions[this.tps] || null;
     },
     /**
-     * Select the ID of the database to use for the current board size and search filters
+     * The opening whose databases hold games like the current one. Each
+     * opening the server knows has databases of its own, because its games
+     * begin differently; every other opening starts like a standard game.
+     */
+    dbOpening() {
+      if (this.game.config.openingDoubleBlackStack) {
+        return "double black stack";
+      }
+      return this.game.config.openingNoEdge ? "no-edge swap" : "swap";
+    },
+    // Player 1's first move in a no-edge swap opening
+    isNoEdgePlacement() {
+      const { isFirstMove, turn } = this.game.position;
+      return this.game.config.openingNoEdge && isFirstMove && turn === 1;
+    },
+    /**
+     * Select the ID of the database to use for the current board size, opening and search filters
      * @returns The ID of the best matching DB, `null` if there isn't any.
-     * board-size and include-bot-games are hard filters, min-rating is soft.
+     * board-size, opening and include-bot-games are hard filters, min-rating is soft.
      */
     databaseIdToQuery() {
       if (!this.databases || !this.databases.length) {
         return null;
       }
 
-      const dbsOfCorrectSize = this.databases.filter(
-        ({ size }) => size == this.game.config.size
-      );
+      const dbsOfOpening = (wanted) =>
+        this.databases.filter(
+          ({ size, opening }) =>
+            size == this.game.config.size && (opening || "swap") === wanted
+        );
+      let dbsOfCorrectSize = dbsOfOpening(this.dbOpening);
+      if (!dbsOfCorrectSize.length && this.dbOpening === "no-edge swap") {
+        // After a first flat off the edge, the positions are a standard
+        // game's: only the first moves differ (see isNoEdgePlacement)
+        dbsOfCorrectSize = dbsOfOpening("swap");
+      }
       const dbsMatchingBotFilter = dbsOfCorrectSize.filter(
         ({ include_bot_games }) =>
           include_bot_games || !this.dbSettings.includeBotGames
@@ -506,8 +582,17 @@ export default {
         this.dbGamesExpanded = true;
       }
     },
+    // The opening is part of the hash: positions are cached by TPS, and the
+    // empty board is the same TPS in every opening. Read from the store
+    // because data() calls this before the computed properties exist.
     hashDBSettings(settings) {
-      return hashObject(omit(settings, "maxSuggestedMoves"));
+      const hashed = omit(settings, "maxSuggestedMoves");
+      if (this.$store.state.game.config.openingDoubleBlackStack) {
+        hashed.opening = "double black stack";
+      } else if (this.$store.state.game.config.openingNoEdge) {
+        hashed.opening = "no-edge swap";
+      }
+      return hashObject(hashed);
     },
 
     // Rebuild the store's openingPositions map from the component's local
@@ -561,11 +646,12 @@ export default {
         // Load databases
         if (!this.databases.length) {
           try {
-            const response = await fetch(databasesEndpoint);
+            const response = checkResponse(await fetch(databasesEndpoint));
             this.databases = await response.json();
+            this.dbError = null;
           } catch (error) {
             this.databases = null;
-            this.notifyError(error);
+            this.setDBError(error);
           }
         }
       }
@@ -628,6 +714,7 @@ export default {
 
         const player = this.game.position.turn;
         const color = this.game.position.color;
+        const size = this.game.config.size;
         const tps = this.tps;
         const uriEncodedTps = encodeURIComponent(tps);
 
@@ -640,7 +727,12 @@ export default {
           this.dbSettings.komi === null
             ? null
             : parseFloat(this.dbSettings.komi);
-        const max_suggested_moves = currentMax;
+        // Standard games mostly open on an edge, so ask for enough moves to
+        // have some left without those
+        const withoutEdges = this.isNoEdgePlacement;
+        const max_suggested_moves = withoutEdges
+          ? Math.max(currentMax, NO_EDGE_MOVES)
+          : currentMax;
         const settings = {
           include_bot_games: this.dbSettings.includeBotGames,
           tournament: this.dbSettings.tournament,
@@ -664,14 +756,19 @@ export default {
             body: JSON.stringify(settings),
           }
         );
-        if (!response.ok) {
-          return this.notifyError("HTTP-Error: " + response.status);
-        }
+        checkResponse(response);
         const data = await response.json();
+        if (withoutEdges) {
+          data.moves = data.moves.filter(({ ptn }) => !isEdge(ptn, size));
+          data.games = (data.games || []).filter(
+            (game) => game.next_move && !isEdge(game.next_move, size)
+          );
+        }
 
         const dbMoves = deepFreeze(
           data.moves.map((move, id) => {
             let ply = new Ply(move.ptn, { id: null, player, color });
+            annotateLine([ply], tps);
             let wins1 = move.white;
             let wins2 = move.black;
             let draws = move.draw;
@@ -716,10 +813,30 @@ export default {
           ...(this.dbPositions[tps] || {}),
           [this.dbSettingsHash]: { dbMoves, dbGames, settings: data.settings },
         });
+        this.dbError = null;
       } catch (error) {
-        this.notifyError(error);
+        this.setDBError(error);
       } finally {
         this.loadingDBMoves = false;
+      }
+    },
+    setDBError(error) {
+      console.error("Opening database:", error);
+      this.dbError = describeFetchError(
+        this.$i18n,
+        this.$t("analysis.database.source"),
+        error
+      );
+    },
+    // Try again: the database list if it never loaded, then the position
+    async retry() {
+      this.dbError = null;
+      if (!this.databases) {
+        this.databases = [];
+      }
+      await this.init();
+      if (!this.dbError && this.shouldLoadData) {
+        this.queryDBPosition();
       }
     },
   },
@@ -874,6 +991,12 @@ export default {
     "$store.state.ui.analysisSections.dbGames"(value) {
       if (this.dbGamesExpanded !== value) {
         this.dbGamesExpanded = value;
+      }
+    },
+    dbOpening() {
+      this.dbSettingsHash = this.hashDBSettings(this.dbSettings);
+      if (!this.isOffline) {
+        this.queryDBPosition();
       }
     },
     dbSettings: {

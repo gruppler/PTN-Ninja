@@ -21,6 +21,7 @@
     :player2-number="
       isOpening ? $n(suggestion.wins2, 'n0') : displayNumbers.player2
     "
+    :secondary-numbers="secondaryNumbers"
     :show-wdl-bars="showWdlBars"
     :player-numbers-tooltip="isOpening ? winsTooltip : null"
     :depth="suggestion.depth || null"
@@ -78,6 +79,11 @@ export default {
   components: { AnalysisItem },
   props: {
     suggestion: Object,
+    // The engine whose live results the suggestion is among, unless saved
+    botId: {
+      type: String,
+      default: null,
+    },
     prevSuggestion: {
       type: Object,
       default: null,
@@ -369,6 +375,23 @@ export default {
       }
       return { player1: null, middle: null, player2: null };
     },
+    // Centipieces and WDL are both shown where the engine reports both: the
+    // selected evaluation type first, then the other. Centipieces also follow
+    // a percentage worked out from them, so that what the engine said is
+    // always there to read. With Advantage selected the second is
+    // centipieces, the advantage being read from the WDL already.
+    secondaryNumbers() {
+      if (this.isOpening || this.terminalScoreDisplay || !this.cpDisplay) {
+        return null;
+      }
+      if (this.activeDisplaySource !== "cp") {
+        return this.cpDisplay;
+      }
+      // A WDL worked out from the evaluation isn't one the engine gave
+      return normalizeWDL(this.suggestion.wdl) === null
+        ? null
+        : this.wdlDisplay;
+    },
     winsTooltip() {
       if (!this.isOpening) return null;
       const s = this.suggestion;
@@ -398,10 +421,12 @@ export default {
         return null;
       }
 
-      if (this.$store.state.analysis) {
-        const suggestions = this.$store.state.analysis.botPositions[tps];
-        if (suggestions) {
-          return suggestions[0];
+      // A live line follows on from the same engine's live line, if it has one
+      if (this.botId && !this.suggestion.fromNotes && !this.isOpening) {
+        const positions =
+          this.$store.state.analysis?.botPositions[this.botId]?.[tps];
+        if (positions?.length) {
+          return positions[0];
         }
       }
 
@@ -412,7 +437,7 @@ export default {
         return 0;
       }
       const thisPV = this.pv;
-      const thatPV = this.previousSuggestion.followingPlies;
+      const thatPV = this.previousSuggestion.followingPlies || [];
       let count;
       for (count = 0; count < thisPV.length && count < thatPV.length; count++) {
         if (thisPV[count] && !thisPV[count].isEqual(thatPV[count])) {

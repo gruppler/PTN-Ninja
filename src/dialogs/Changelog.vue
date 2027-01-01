@@ -16,12 +16,22 @@
     </template>
 
     <div>
-      <div v-if="!releases.length" class="text-center text-grey q-pa-lg">
+      <ReleaseCard
+        v-if="unreleasedRelease"
+        :release="unreleasedRelease"
+        highlight
+      />
+
+      <div
+        v-if="!releases.length && !unreleasedRelease"
+        class="text-center text-grey q-pa-lg"
+      >
         {{ $t("No changes to show yet.") }}
       </div>
 
       <template v-else>
         <template v-if="newReleases.length">
+          <q-separator v-if="unreleasedRelease" />
           <div class="text-overline text-primary q-mx-sm q-mb-sm">
             {{ $t("New since your last update") }}
           </div>
@@ -71,6 +81,7 @@
           :label="$t('Show after update')"
           class="q-mr-auto"
           color="primary"
+          :dark="$store.state.ui.theme.accentDark"
           dense
         />
         <q-btn :label="$t('Close')" color="primary" flat v-close-popup />
@@ -82,9 +93,10 @@
 <script>
 import ReleaseCard from "../components/ChangelogReleaseCard";
 import {
-  APP_VERSION,
   getChangelog,
   getSessionLastSeenVersion,
+  getShownVersion,
+  getUnreleasedRelease,
   markVersionSeen,
 } from "../utils/changelog";
 
@@ -105,10 +117,14 @@ export default {
       return this.visiblePreviousCount < this.previousReleases.length;
     },
     version() {
-      return APP_VERSION;
+      return getShownVersion();
     },
     releases() {
       return getChangelog({ lastSeenVersion: this.lastSeenVersion });
+    },
+    // The changelog/unreleased/ entries, on the dev server and preview builds.
+    unreleasedRelease() {
+      return getUnreleasedRelease();
     },
     newReleases() {
       return this.releases.filter((release) => release.isNew);

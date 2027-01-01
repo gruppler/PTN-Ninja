@@ -41,6 +41,7 @@ export const generateName = (tags = {}) => {
   const date = tag("date");
   const time = tag("time").replace(/\D/g, ".");
   const size = tag("size");
+  const playtakID = tag("playtakid");
   if (result && !isString(result)) {
     result = result.text;
   }
@@ -50,12 +51,13 @@ export const generateName = (tags = {}) => {
     `${size}x${size}` +
     (result ? " " + result : "") +
     (date ? " " + date : "") +
-    (time ? (date ? "-" : " ") + time : "")
+    (time ? (date ? "-" : " ") + time : "") +
+    (playtakID ? " #" + playtakID : "")
   );
 };
 
 export const isDefaultName = (name) => {
-  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?$/.test(
+  return /^([^"]+ vs [^"]+ )?\dx\d( [01RF]-[01RF]| DRAW)?( \d{4}\.\d{2}\.\d{2})?([- ]?\d{2}\.\d{2}\.\d{2})?( #\d+)?$/.test(
     name
   );
 };
@@ -73,8 +75,13 @@ export default class GameBase {
       "config",
       "history",
       "historyIndex",
+      // Rebuilding the game (undo, redo, trimming) keeps the annotation
+      // mode it's in
+      "highlighterEnabled",
+      "arrowsEnabled",
     ]);
     params.state = this.minState;
+    params.annotations = this.annotations;
     return params;
   }
 
@@ -99,7 +106,9 @@ export default class GameBase {
     defaultSize,
     editingTPS,
     highlighterEnabled,
+    arrowsEnabled,
     highlighterSquares,
+    annotations,
     ptnUI,
     skipToEndOnLoad,
     onInit,
@@ -157,6 +166,7 @@ export default class GameBase {
     this.tags = {};
     this.editingTPS = editingTPS;
     this.highlighterEnabled = Boolean(highlighterEnabled);
+    this.arrowsEnabled = !this.highlighterEnabled && Boolean(arrowsEnabled);
     this.highlighterSquares = highlighterSquares || {};
     this.ptnUI = ptnUI || { branchPointOverrides: {} };
     this.defaultSize = defaultSize || 6;
@@ -165,6 +175,8 @@ export default class GameBase {
     this.plies = [];
     this.chatlog = {};
     this.notes = {};
+    this.annotationsByPly = Object.freeze({});
+    this.annotationsElsewhere = {};
     this.warnings = [];
 
     //#region Parse HEAD
@@ -511,6 +523,8 @@ export default class GameBase {
       this.board.doTPS(this.editingTPS);
     }
 
+    this._loadAnnotations(annotations);
+
     this.board.updateOutput();
 
     // Validate and generate TPS for each ply, set initial position
@@ -536,6 +550,9 @@ export default class GameBase {
             this.board.last();
           }
         }
+        // The walk told every ply the position it is played from, which
+        // minimal notation needs (a stack move's "1"), so write the PTN again
+        this._updatePTN();
       }
       if (
         state &&
@@ -583,6 +600,12 @@ export default class GameBase {
 
   get openingSwap() {
     return this.tag("opening") !== "no-swap";
+  }
+
+  // A swap opening in which player 1 may not place the opponent's first
+  // flat on an edge of the board
+  get openingNoEdge() {
+    return this.tag("opening") === "no-edge swap";
   }
 
   get openingDoubleBlackStack() {
@@ -874,6 +897,7 @@ export default class GameBase {
       "komi",
       "openingSwap",
       "openingDoubleBlackStack",
+      "openingNoEdge",
     ];
     const old = pick(this.config, requireBoardUpdate);
     const config = {
@@ -882,6 +906,7 @@ export default class GameBase {
       opening: this.tag("opening"),
       openingSwap: this.openingSwap,
       openingDoubleBlackStack: this.openingDoubleBlackStack,
+      openingNoEdge: this.openingNoEdge,
       pieceCounts: this.pieceCounts,
       isOnline: false,
       hasCustomPieceCount: !(
@@ -917,9 +942,15 @@ export default class GameBase {
   }
 
   updatePTN(ptn, recordChange = true) {
-    const update = () => this.init({ ...this.params, ptn });
+    const meta = {};
+    const update = () => {
+      const changes = this._initKeepingNoteAnnotations({ ...this.params, ptn });
+      if (changes) {
+        meta.annotations = { changes };
+      }
+    };
     if (recordChange) {
-      this.recordChange(update);
+      this.recordChange(update, meta);
     } else {
       update();
     }

@@ -54,6 +54,72 @@ export const atoi = (coord) => [
 ];
 export const itoa = (x, y) => "abcdefgh"[x] + (y + 1);
 
+// Every stack in a TPS string, keyed by square ("a1"): its height, and its top
+// piece if that's a wall ("S") or a capstone ("C")
+function stacksOf(tps) {
+  const stacks = {};
+  const rows = String(tps).trim().split(/\s+/)[0].split("/");
+  rows.forEach((row, i) => {
+    const y = rows.length - 1 - i;
+    let x = 0;
+    row.split(",").forEach((cell) => {
+      if (cell[0] === "x") {
+        x += Number(cell.slice(1)) || 1;
+      } else {
+        const top = cell.match(/[SC]$/i);
+        stacks[itoa(x++, y)] = {
+          height: cell.replace(/[SC]/gi, "").length,
+          top: top ? top[0].toUpperCase() : "",
+        };
+      }
+    });
+  });
+  return stacks;
+}
+
+// Follow a line of plies from the position `tps`, telling each stack move how
+// tall the stack it leaves is, and marking it with a * if it smashes a wall.
+// Stops at the first ply that doesn't fit the position.
+export function annotateLine(plies, tps) {
+  if (!tps) return plies;
+  const stacks = stacksOf(tps);
+  for (const ply of plies) {
+    const origin = ply.column + ply.row;
+    if (!ply.isMovement()) {
+      const height = stacks[origin] ? stacks[origin].height : 0;
+      stacks[origin] = { height: height + 1, top: ply.specialPiece || "" };
+      continue;
+    }
+    const count = Number(ply.pieceCount);
+    const from = stacks[origin];
+    if (!from || !(from.height >= count)) break;
+    ply.originHeight = from.height;
+    const squares = ply.squares.slice(1);
+    const last = squares.length - 1;
+    const target = stacks[squares[last]];
+    if (
+      !ply.wallSmash &&
+      from.top === "C" &&
+      ply.distribution[last] === "1" &&
+      target &&
+      target.top === "S"
+    ) {
+      ply.wallSmash = "*";
+      ply.ptn += "*";
+    }
+    // The top piece goes to the last square; all others are flats
+    squares.forEach((square, i) => {
+      const height = stacks[square] ? stacks[square].height : 0;
+      stacks[square] = {
+        height: height + Number(ply.distribution[i]),
+        top: i === last ? from.top : "",
+      };
+    });
+    stacks[origin] = { height: from.height - count, top: "" };
+  }
+  return plies;
+}
+
 export default class Ply extends Ptn {
   constructor(
     notation,
@@ -89,14 +155,15 @@ export default class Ply extends Ptn {
     if (this.isMovement()) {
       this.minDistribution =
         this.pieceCount === this.distribution ? "" : this.distribution;
-      this.minPieceCount = this.pieceCount === "1" ? "" : this.pieceCount;
     } else {
       // Placements normalize to no explicit pieceCount; the DBS first-move
       // "2" prefix is re-added dynamically by toString so pliesEqual still
       // treats "a1" and "2a1" as the same placement.
       this.pieceCount = undefined;
-      this.minPieceCount = "";
     }
+    // Height of the stack a stack move leaves, when it is known without a
+    // tpsBefore (a ply in an engine's line)
+    this.originHeight = null;
     this.id = id;
     this.linenum = null;
     this.player = player;
@@ -168,6 +235,20 @@ export default class Ply extends Ptn {
 
   get min() {
     return pick(this, minProps);
+  }
+
+  // The piece count as minimal notation writes it. A stack move's "1" is
+  // dropped only when it takes the only piece of its stack; when the stack's
+  // height is unknown, it is dropped too.
+  get minPieceCount() {
+    if (!this.isMovement()) return "";
+    if (this.pieceCount !== "1") return this.pieceCount;
+    let height = this.originHeight;
+    if (height === null && this.tpsBefore) {
+      const stack = stacksOf(this.tpsBefore)[this.column + this.row];
+      height = stack ? stack.height : null;
+    }
+    return height > 1 ? "1" : "";
   }
 
   getBranch(branch = "") {
@@ -364,7 +445,13 @@ export default class Ply extends Ptn {
     // renderers) keep round-tripping against legacy notation. Engines
     // see "a1" too: those with a DoubleBlackStack option stack it themselves,
     // and TEI substitutes `position tps` for that ply for the rest.
-    let pieceCount = this.minPieceCount || "";
+    // ply.text also leaves out the "1" of a stack move that takes the top
+    // piece of a taller stack, so "a1>" and "1a1>" stay one move to them.
+    let pieceCount = plyOnly
+      ? this.pieceCount === "1"
+        ? ""
+        : this.pieceCount || ""
+      : this.minPieceCount;
     if (
       !plyOnly &&
       !pieceCount &&

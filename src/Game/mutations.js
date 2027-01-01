@@ -176,15 +176,24 @@ export default class GameMutations {
     return taken;
   }
 
+  // Replaces the PTN, keeping the stored annotations as they are (unlike an
+  // edit of the PTN, which takes in changes to its annotation notes)
   replacePTN(ptn, state = this.minState) {
     this.recordChange(() => {
       this.init({ ...this.params, ptn, state });
     });
   }
 
+  // Turns or flips the game, and its annotations with it
   transform(transform) {
-    let ptn = this.toString({ transform });
-    this.replacePTN(ptn);
+    const ptn = this.toString({ transform });
+    const annotations = this._transformAnnotations(transform);
+    this.recordChange(
+      () => {
+        this.init({ ...this.params, ptn, state: this.minState, annotations });
+      },
+      { annotations: { transform } }
+    );
     return ptn;
   }
 
@@ -384,6 +393,7 @@ export default class GameMutations {
     };
     this.notes = remap(this.notes);
     this.chatlog = remap(this.chatlog);
+    this.annotationsByPly = Object.freeze(remap(this.annotationsByPly));
     plies.forEach((ply, id) => {
       ply.id = id;
     });
@@ -802,36 +812,65 @@ export default class GameMutations {
   }
 
   trimBranches() {
+    // In a live game the main line mirrors the server, so trim to what the
+    // server has of it (nothing, before the first move) rather than to
+    // whichever branch is being viewed
+    if (this.hasProtectedMainline()) {
+      this.trimToMainline(this.getProtectedMainlinePlies().length);
+      return;
+    }
     if (Object.keys(this.branches).length === 1) {
       return;
     }
-    // In a live game the main line mirrors the server, so trim to it rather
-    // than to whichever branch is being viewed.
-    const toMainline = this.getProtectedMainlinePlies().length > 0;
     this.recordChange(() => {
-      let ptn;
-      let state = { ...this.minState, targetBranch: "" };
-      if (toMainline) {
-        const mainline = this.plies.filter((ply) => ply && !ply.branch);
-        const last = mainline[mainline.length - 1];
-        const mainState = {
-          targetBranch: "",
-          plyIndex: last.index,
-          plyIsDone: true,
-          ply: last.toString(),
-        };
-        ptn = new this.constructor({
-          ptn: this.ptn,
-          state: mainState,
-          config: this.config,
-        }).toString({ showAllBranches: false });
-        if (this.board.ply && this.board.ply.branch) {
-          state = mainState;
+      this.init({
+        ...this.params,
+        ptn: this.toString({ showAllBranches: false }),
+        state: { ...this.minState, targetBranch: "" },
+      });
+    });
+  }
+
+  // Keep only the first `count` main-line plies: no branches, and nothing
+  // after them. With 0, no moves are left at all.
+  trimToMainline(count) {
+    const mainline = this.plies.filter((ply) => ply && !ply.branch);
+    const kept = mainline.slice(0, count);
+    if (
+      kept.length === mainline.length &&
+      Object.keys(this.branches).length <= 1
+    ) {
+      return;
+    }
+
+    const last = kept[kept.length - 1];
+    const lastState = {
+      targetBranch: "",
+      plyIndex: last ? last.index : 0,
+      plyIsDone: Boolean(last),
+      ply: last ? last.toString() : "",
+    };
+    const state = kept.includes(this.board.ply)
+      ? { ...this.minState, targetBranch: "" }
+      : lastState;
+
+    this.recordChange(() => {
+      const copy = (ptn) =>
+        new this.constructor({ ptn, state: lastState, config: this.config });
+
+      // Drop the branches, then the rest of the main line
+      const trimmed = copy(copy(this.ptn).toString({ showAllBranches: false }));
+      const removed = trimmed.plies.slice(kept.length);
+      if (removed.length) {
+        // A result that the removed plies reached isn't the game's
+        const { result } = removed[removed.length - 1];
+        if (result && result.text === trimmed.tag("result")) {
+          delete trimmed.tags.result;
         }
-      } else {
-        ptn = this.toString({ showAllBranches: false });
+        trimmed._deletePly(removed[0].id, true);
+        trimmed._updatePTN();
       }
-      this.init({ ...this.params, ptn, state });
+      this.init({ ...this.params, ptn: trimmed.ptn, state });
     });
   }
 
@@ -1019,6 +1058,12 @@ export default class GameMutations {
     let boardPly = this.board.ply;
     const tps = this.board.tps;
 
+    // Changing the stone just placed rewrites that ply, unless it is one a
+    // live game has played: then the change is a branch of the viewer's own
+    const keepCurrent = Boolean(
+      replaceCurrent && boardPly && this.isProtectedMainlinePly(boardPly.id)
+    );
+
     if (ply.constructor !== Ply) {
       if (Linenum.test(ply) || Result.test(ply)) {
         // Silently ignore line numbers and results
@@ -1027,7 +1072,7 @@ export default class GameMutations {
 
       ply = Ply.parse(ply, {
         id:
-          replaceCurrent && boardPly && !this.board.nextPly
+          replaceCurrent && boardPly && !this.board.nextPly && !keepCurrent
             ? boardPly.id
             : this.plies.length,
         color: replaceCurrent && boardPly ? boardPly.color : this.board.color,
@@ -1065,6 +1110,17 @@ export default class GameMutations {
     ) {
       throw new Error("Invalid first move");
     }
+    // No-edge swap: player 1's first placement keeps off the edges
+    if (
+      !isAlreadyDone &&
+      this.board.isNoEdgePlacement &&
+      (ply.x === 0 ||
+        ply.y === 0 ||
+        ply.x === this.size - 1 ||
+        ply.y === this.size - 1)
+    ) {
+      throw new Error("Invalid first move");
+    }
     if (!isAlreadyDone) {
       if (replaceCurrent && this.board.plyIsDone) {
         this.board._undoMoveset(boardPly.toMoveset(), boardPly.color, boardPly);
@@ -1085,6 +1141,9 @@ export default class GameMutations {
 
     boardPly = this.board.ply;
     let move = this.board.move;
+
+    const replaceInPlace =
+      replaceCurrent && !this.board.nextPly && !keepCurrent;
 
     if (!move.plies[ply.player - 1]) {
       // Next ply in the move
@@ -1142,7 +1201,7 @@ export default class GameMutations {
           this.board.setRoads(equalPly.result ? equalPly.result.roads : null);
           this.board.updatePTNBranchOutput();
         } else {
-          if (replaceCurrent && !this.board.nextPly) {
+          if (replaceInPlace) {
             // Delete newly formed branch
             this.recordChange(() => {
               if (this.board.plyIsDone) {
@@ -1159,7 +1218,7 @@ export default class GameMutations {
         return this.board.updatePositionOutput();
       }
 
-      if (replaceCurrent && !this.board.nextPly) {
+      if (replaceInPlace) {
         // Replace ply
         move.setPly(ply, ply.player - 1);
       } else {
