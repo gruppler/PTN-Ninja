@@ -1117,6 +1117,7 @@ const nextGameNotices = new WeakMap();
 const offerNextGame = (dispatch, nextGameId) =>
   notifyHint("nextGameStarted", {
     icon: "discord",
+    classes: "large-actions",
     timeout: 1e4,
     group: false,
     actions: [

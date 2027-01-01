@@ -632,7 +632,10 @@ export const KEEP_ENDED_GAME = async function (
   );
   commit("MAKE_GAME_LOCAL", name);
   dispatch("online/UNLISTEN_GAME", id, { root: true });
-  notifyHint("gameEndedInDiscord", { icon: "discord" });
+  notifyHint("gameEndedInDiscord", {
+    icon: "discord",
+    classes: "large-actions",
+  });
 
   // Only once the new record is there does the old one go
   dispatch("SAVE_CURRENT_GAME", true);

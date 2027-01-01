@@ -1074,6 +1074,28 @@ test("someone signed out can open the next game from the chat", async ({
   await waitForGame(page, next);
 });
 
+test("the next game's notice has buttons large enough to tap on a phone", async ({
+  page,
+}) => {
+  await openApp(page);
+  const id = await seedGame();
+  await openGame(page, id);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await moveOn(id, await seedGame());
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(600);
+  const buttons = await nextGameNotice(page).locator(".q-btn").all();
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) {
+    const box = await button.boundingBox();
+    const message = JSON.stringify(box);
+    expect(box.height, message).toBeGreaterThanOrEqual(44);
+    expect(box.width, message).toBeGreaterThanOrEqual(44);
+    expect(box.x, message).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, message).toBeLessThanOrEqual(320);
+  }
+});
+
 test("the next game's notice is gone on switching games", async ({ page }) => {
   await openApp(page);
   const id = await seedGame();

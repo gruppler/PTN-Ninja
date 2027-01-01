@@ -815,7 +815,7 @@ export default {
           )
         );
         if (seek && seek.listed === false) {
-          this.notifyHint("seekNotListed");
+          this.notifyHint("seekNotListed", { classes: "large-actions" });
         } else if (seek && !this.isShowingDiscord()) {
           // Closed or elsewhere meanwhile, so nothing else says it was posted
           this.confirmSeekPosted();
