@@ -624,6 +624,11 @@ const announceJoinedSeek = async (
 ) => {
   const { rootState, state } = context;
   const isShown = () => rootState.game.config?.id === gameId;
+  const isStillUser = () => state.user?.discordId === discordId;
+  // (kept for when they're back)
+  if (!isStillUser()) {
+    return;
+  }
   if (!forgetSeek(discordId, id) || !gameId || isShown()) {
     return;
   }
@@ -631,12 +636,13 @@ const announceJoinedSeek = async (
   const game = await loadDoc(gamePath(gameId), gameConverter).catch(
     console.error
   );
-  if (
-    !game?.state?.hasEnded &&
-    !isShown() &&
-    state.user?.discordId === discordId
-  ) {
+  if (game?.state?.hasEnded || isShown()) {
+    return;
+  }
+  if (isStillUser()) {
     offerJoinedGame(store, context, gameId, joinedName);
+  } else {
+    rememberSeek(discordId, id);
   }
 };
 

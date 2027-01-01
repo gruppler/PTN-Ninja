@@ -1346,6 +1346,39 @@ test("a seek joined while I was signed out is announced to me alone", async ({
   await expect(notice(page)).toHaveCount(1, { timeout: TIMEOUT });
 });
 
+for (const [what, isListed] of [
+  ["its game is looked up", true],
+  ["it's looked up itself", false],
+]) {
+  test(`signed out while ${what}, a joined seek is kept to announce later`, async ({
+    page,
+  }) => {
+    const me = await signInDiscord(page);
+    const id = takbotSeekID();
+    const gameId = await seedJoinedGame(me);
+    // (not among the seeks listened to, as if there were too many)
+    await seedSeek(id, { discordId: isListed ? me : "1" });
+    await join(id, gameId);
+    if (isListed) {
+      await isJoined(page, id);
+    }
+    await page.evaluate(
+      ([id, me]) => {
+        const { commit, state } = window.app.$store;
+        window.app.$q.localStorage.set("openSeeks", { [me]: [id] });
+        state.online.listeners[`mySeeks:${me}`].next(state.online.mySeeks, {
+          fromCache: false,
+        });
+        commit("online/SET_USER", null);
+      },
+      [id, me]
+    );
+    await page.waitForTimeout(2000);
+    await expect(notice(page)).toHaveCount(0);
+    expect(await remembered(page)).toEqual([id]);
+  });
+}
+
 test("a seek this device never saw open gives no notice", async ({ page }) => {
   const me = await signInDiscord(page);
   const id = takbotSeekID();

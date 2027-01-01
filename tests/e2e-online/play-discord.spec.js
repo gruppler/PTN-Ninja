@@ -8,12 +8,13 @@ const {
   clickSquare,
   connectDiscord,
   createAccount,
+  deleteProfile,
+  openApp,
   pendingRequests,
   seedProfile,
   seedTakbotGame,
   setTakbotPlies,
   signIn,
-  openApp,
   takbotGameID,
 } = require("./helpers");
 
@@ -1510,25 +1511,21 @@ test("a name typed but not picked is never posted to everyone", async ({
 });
 
 for (const key of ["Tab", "Enter"]) {
-  test(`${key} doesn't pick Anyone for a name being typed`, async ({
-    page,
-  }) => {
+  test(`${key} doesn't pick Anyone for a fragment of it`, async ({ page }) => {
     await openForm(page);
     const input = opponentInput(page);
     const invalid = discordForm(page).locator(
       ".discord-opponent.q-field--error"
     );
-    for (const text of ["an", "Anyone"]) {
-      await input.click();
-      await input.fill(text);
-      await expect(option(page, "Anyone")).toBeVisible();
-      await input.press(key);
-      await expect(createButton(page)).toBeDisabled();
-      await field(page, "komi").click();
-      await expect(invalid).toHaveCount(1);
-      await expect(input).toHaveValue(text);
-      await expect(createButton(page)).toBeDisabled();
-    }
+    await input.click();
+    await input.fill("an");
+    await expect(option(page, "Anyone")).toBeVisible();
+    await input.press(key);
+    await expect(createButton(page)).toBeDisabled();
+    await field(page, "komi").click();
+    await expect(invalid).toHaveCount(1);
+    await expect(input).toHaveValue("an");
+    await expect(createButton(page)).toBeDisabled();
 
     // Left empty, it's anyone
     await input.click();
@@ -1540,34 +1537,85 @@ for (const key of ["Tab", "Enter"]) {
     await expect(createButton(page)).toBeEnabled();
   });
 
-  test(`Anyone is picked by stepping to it and pressing ${key}`, async ({
-    page,
-  }) => {
-    await openForm(page);
+  test(`${key} picks the first member whose name matches`, async ({ page }) => {
+    const { me, them, name } = await openForm(page);
     const input = opponentInput(page);
-    const invalid = discordForm(page).locator(
-      ".discord-opponent.q-field--error"
-    );
-    // The last of those listed
-    const step = async () => {
-      await input.click();
-      await input.fill("anyon");
-      await expect(option(page, "Anyone")).toBeVisible();
-      await input.press("ArrowUp");
-      await expect(input).toHaveValue("Anyone");
-    };
-    // Only stepped to, it isn't picked
-    await step();
-    await field(page, "komi").click();
-    await expect(invalid).toHaveCount(1);
-    await expect(createButton(page)).toBeDisabled();
+    const caption = discordForm(page).locator(".seek-public");
+    const text = `rival ${them}`.slice(0, -1);
+    await input.click();
+    await input.fill(text);
+    await expect(option(page, name)).toBeVisible();
+    await input.press(key);
+    await expect(input).toHaveValue(name);
+    await expect(caption).toHaveCount(0);
+    await expect(createButton(page)).toBeEnabled();
 
-    await step();
+    // Part of it typed again, it's still them
+    await input.click();
+    await input.fill(text);
+    await expect(createButton(page)).toBeDisabled();
+    await expect(option(page, name)).toBeVisible();
+    await input.press(key);
+    await field(page, "komi").click();
+    await expect(input).toHaveValue(name);
+    await expect(caption).toHaveCount(0);
+    await expect(createButton(page)).toBeEnabled();
+
+    // And another, in their place
+    await input.click();
+    await input.fill(`me ${me}`);
+    await expect(option(page, `Me ${me}`)).toBeVisible();
+    await input.press(key);
+    await expect(input).toHaveValue(`Me ${me}`);
+  });
+
+  test(`an option stepped to is picked with ${key}`, async ({ page }) => {
+    const { me } = await openForm(page);
+    const input = opponentInput(page);
+    const caption = discordForm(page).locator(".seek-public");
+    await input.click();
+    await expect(option(page, `Me ${me}`)).toBeVisible();
+    await input.press("ArrowDown");
+    await expect(input).toHaveValue(`Me ${me}`);
+    await input.press(key);
+    await field(page, "komi").click();
+    await expect(input).toHaveValue(`Me ${me}`);
+    await expect(caption).toHaveCount(0);
+    await expect(createButton(page)).toBeEnabled();
+
+    // Anyone is the last of those that match
+    await input.click();
+    await input.fill("anyon");
+    await expect(option(page, "Anyone")).toBeVisible();
+    await input.press("ArrowUp");
+    await expect(input).toHaveValue("Anyone");
     await input.press(key);
     await field(page, "komi").click();
     await expect(input).toHaveValue("Anyone");
-    await expect(invalid).toHaveCount(0);
+    await expect(caption).toBeVisible();
     await expect(createButton(page)).toBeEnabled();
+  });
+}
+
+for (const [how, leave] of [
+  ["Tab", (page) => opponentInput(page).press("Tab")],
+  ["Enter", (page) => opponentInput(page).press("Enter")],
+  ["leaving the field", (page) => field(page, "komi").click()],
+]) {
+  test(`Anyone typed in full is picked by ${how}`, async ({ page }) => {
+    const opponent = await openForm(page);
+    const input = opponentInput(page);
+    for (const text of ["anyone", " ANYONE "]) {
+      await chooseOpponent(page, opponent);
+      await expect(input).toHaveValue(opponent.name);
+      await input.click();
+      await input.fill(text);
+      await expect(option(page, "Anyone")).toBeVisible();
+      await leave(page);
+      await expect(input).toHaveValue("Anyone");
+      await expect(discordForm(page).locator(".seek-public")).toBeVisible();
+      await expect(createButton(page)).toBeEnabled();
+    }
   });
 }
 
@@ -1575,19 +1623,22 @@ test("members whose names match are listed before Anyone", async ({ page }) => {
   const id = unique();
   const name = `Canyon ${id}`;
   await seedProfile(id, { name });
-  await openForm(page);
-  const input = opponentInput(page);
-  await input.click();
-  await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
-  await input.fill("anyon");
-  const items = page.locator(".q-menu .q-item");
-  await expect(items.last()).toHaveText("Anyone");
-  await expect(option(page, name)).toBeVisible();
+  try {
+    await openForm(page);
+    const input = opponentInput(page);
+    await input.click();
+    await expect(page.locator(".q-menu .q-item").first()).toHaveText("Anyone");
+    await input.fill("anyon");
+    await expect(page.locator(".q-menu .q-item")).toHaveText([name, "Anyone"]);
 
-  // Escape gives up on what was typed
-  await input.press("Escape");
-  await expect(input).toHaveValue("Anyone");
-  await expect(createButton(page)).toBeEnabled();
+    // Escape gives up on what was typed
+    await input.press("Escape");
+    await expect(input).toHaveValue("Anyone");
+    await expect(createButton(page)).toBeEnabled();
+  } finally {
+    // (other tests have no member match a part of Anyone)
+    await deleteProfile(id);
+  }
 });
 
 test("a name typed but not picked says why it's marked", async ({ page }) => {

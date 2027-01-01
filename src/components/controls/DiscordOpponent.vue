@@ -2,11 +2,11 @@
   <q-select
     ref="select"
     class="discord-opponent"
-    :value="unpicked ? undefined : value"
+    :value="value"
     @input="pick"
     @input-value="onText"
     @focus="isFocused = true"
-    @blur="isFocused = false"
+    @blur="onBlur"
     :error="Boolean(unpicked) && !isFocused"
     :error-message="$t('error[\'Choose a name from the list\']')"
     :options="options"
@@ -68,12 +68,11 @@
 
 <script>
 import PlayerAvatar from "../general/PlayerAvatar";
-import { pick } from "lodash";
 
 // Who to challenge: a Discord id, chosen by name among the Discord accounts
 // that have a profile. Null is anyone: the game is put up for someone to take.
-// With text typed, that takes picking it: the field has no value meanwhile, so
-// that no option is highlighted, for Tab or Enter to pick, until it's stepped to.
+// With text typed, that takes picking it, or its name in full: Tab and Enter pick
+// the first member that matches instead.
 // When `readonly`, it's only shown, by the `name` given. It emits `validate` with
 // whether its text is who's chosen: a name typed and not picked isn't
 export default {
@@ -87,7 +86,6 @@ export default {
   data() {
     return {
       profiles: [],
-      // The text typed, until an option is picked
       search: "",
       // The text, if it isn't the name of who's chosen
       unpicked: "",
@@ -132,32 +130,45 @@ export default {
     filter(search, update) {
       update(() => {
         this.search = search.trim();
-        // (its name typed in full, at once)
-        if (this.search && !this.value && !this.unpicked) {
-          this.unpicked = search;
-        }
-      });
+      }, this.highlight);
+    },
+    isAnyone(text) {
+      return text.trim().toLowerCase() === this.$t("Anyone").toLowerCase();
+    },
+    // Highlight what Tab and Enter pick for the text typed. With none, it's
+    // who's chosen, which the field does itself
+    highlight() {
+      const { select } = this.$refs;
+      if (!select || !select.menu || !this.search) {
+        return;
+      }
+      const isMeant = this.isAnyone(this.search)
+        ? ({ id }) => !id
+        : ({ id }) => id;
+      select.setOptionIndex(this.options.findIndex(isMeant));
     },
     // The pointer highlights an option, but not Anyone with text typed: the list
     // opens under it
     optionEvents({ opt, itemEvents }) {
-      return opt.id || !this.search ? itemEvents : pick(itemEvents, "click");
+      return opt.id || !this.search ? itemEvents : { click: itemEvents.click };
     },
     pick(id) {
       this.unpicked = "";
-      this.search = "";
       this.$emit("input", id);
+    },
+    onBlur() {
+      this.isFocused = false;
+      if (this.isAnyone(this.unpicked)) {
+        this.pick(null);
+      }
     },
     // The text was typed, or set by the field: to the option picked or stepped
     // to, and back to who's chosen once it's left. Left with a name that wasn't
     // picked, it keeps that instead, so that nobody is taken to be meant who
-    // wasn't. Nor is anyone, by their text alone, once some was typed
+    // wasn't
     onText(text) {
       const name = text.trim().toLowerCase();
-      const isChosen =
-        name === this.selectedName.toLowerCase() &&
-        Boolean(this.value || !this.search);
-      if (name && !isChosen) {
+      if (name && name !== this.selectedName.toLowerCase()) {
         this.unpicked = text;
       } else if (this.unpicked && !this.isFocused) {
         const { unpicked } = this;
@@ -166,9 +177,6 @@ export default {
         });
       } else {
         this.unpicked = "";
-        if (!name) {
-          this.search = "";
-        }
       }
     },
   },
@@ -186,6 +194,10 @@ export default {
     }
   },
   watch: {
+    // They can arrive with text typed already
+    profiles() {
+      this.$nextTick(this.highlight);
+    },
     unpicked: {
       handler(unpicked) {
         this.$emit("validate", !unpicked);
