@@ -29,6 +29,10 @@ if (process.env.GAMES_PREFIX) {
   console.info(`Public online games: ${GAMES_PUBLIC}`);
 }
 
+// What dismisses each notice up that the user's open game was joined, by the
+// online state of its store
+const joinedNotices = new WeakMap();
+
 // One init promise per store instance (`this` in an action is the store)
 const initPromises = new WeakMap();
 
@@ -53,8 +57,16 @@ const storedClaims = (user) => {
 };
 
 // Commit an account, or null for nobody: a spectator of every online game
-const commitAccount = ({ commit, dispatch }, account) => {
+const commitAccount = ({ commit, dispatch, state }, account) => {
+  const previous = state.user;
   commit("SET_USER", account);
+  // What they were told of their own open games isn't for anyone else
+  if (
+    previous &&
+    (previous.uid !== account?.uid || previous.discordId !== account?.discordId)
+  ) {
+    joinedNotices.get(state)?.forEach((dismiss) => dismiss());
+  }
   // Their seats in the open games, which a new Discord account changes
   commit("game/UPDATE_ONLINE_PLAYERS", account, { root: true });
   dispatch("LISTEN_MY_SEEKS");
@@ -606,7 +618,8 @@ export const UNLISTEN_SEEKS = ({ commit, dispatch }) => {
 const openSeeksSeen = new WeakMap();
 
 // Say who joined the user's seek, once, if it was open while the app was
-const announceJoinedSeeks = (store, { dispatch, rootState, state }, cached) => {
+const announceJoinedSeeks = (store, context, cached) => {
+  const { rootState, state } = context;
   if (!openSeeksSeen.has(store)) {
     openSeeksSeen.set(store, new Set());
   }
@@ -618,7 +631,7 @@ const announceJoinedSeeks = (store, { dispatch, rootState, state }, cached) => {
         seen.add(id);
       }
     } else if (seen.delete(id) && rootState.game.config?.id !== gameId) {
-      offerJoinedGame(dispatch, gameId, joinedName);
+      offerJoinedGame(store, context, gameId, joinedName);
     }
   });
 };
@@ -1116,10 +1129,23 @@ const offerNextGame = (dispatch, nextGameId) =>
     ],
   });
 
-// Tell the user that their open game has been joined, and offer to open it.
-// The name is Discord's, so it's kept out of the translation key
-const offerJoinedGame = (dispatch, gameId, name) =>
-  notifyHint("seekJoined", {
+// Tell the user that their open game has been joined, and offer to open it,
+// until it's open by whatever way. The name is Discord's, so it's kept out of
+// the translation key
+const offerJoinedGame = (store, { dispatch, state }, gameId, name) => {
+  if (!joinedNotices.has(state)) {
+    joinedNotices.set(state, new Set());
+  }
+  const notices = joinedNotices.get(state);
+  const unwatch = store.watch(
+    (state) => state.game.config?.id,
+    (id) => {
+      if (id === gameId) {
+        dismiss();
+      }
+    }
+  );
+  const dismiss = notifyHint("seekJoined", {
     message: i18n.t("hint.seekJoined", { name }),
     icon: "discord",
     classes: "large-actions",
@@ -1133,7 +1159,13 @@ const offerJoinedGame = (dispatch, gameId, name) =>
       },
       { icon: "close" },
     ],
+    onDismiss: () => {
+      unwatch();
+      notices.delete(dismiss);
+    },
   });
+  notices.add(dismiss);
+};
 
 export const RESIGN = async function (context) {
   const game = this.state.game;

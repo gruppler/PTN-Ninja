@@ -1123,6 +1123,54 @@ test("when my seek is joined, a notice says who and opens the game", async ({
   await expect(dialog(page)).toHaveCount(0);
 });
 
+test("the notice that my seek was joined goes once that game is open", async ({
+  page,
+}) => {
+  const me = await signInDiscord(page);
+  const id = takbotSeekID();
+  await seedSeek(id, { discordId: me });
+  await expectMine(page, id);
+  const gameId = await seedJoinedGame(me);
+  await join(id, gameId);
+  await expect(notice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  // Not by way of the notice
+  await go(page, "/add/online/discord/mine");
+  await dialog(page).locator(".game-table tbody tr").first().click();
+  await expect.poll(() => currentGame(page), { timeout: TIMEOUT }).toBe(gameId);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+for (const [what, leave] of [
+  ["signing out", (page) => dispatch(page, "LOG_OUT")],
+  // (in the app as it is: signing in by way of the helper would reload it)
+  [
+    "another account signing in",
+    async (page) => {
+      const account = await createAccount(`Other${Date.now().toString(36)}`);
+      await page.evaluate(
+        ({ email, password }) =>
+          window.app.$store.dispatch("online/LOG_IN", { email, password }),
+        account
+      );
+    },
+  ],
+]) {
+  test(`the notice that my seek was joined goes on ${what}`, async ({
+    page,
+  }) => {
+    const me = await signInDiscord(page);
+    const id = takbotSeekID();
+    await seedSeek(id, { discordId: me });
+    await expectMine(page, id);
+    await join(id, await seedJoinedGame(me));
+    await expect(notice(page)).toBeVisible({ timeout: TIMEOUT });
+
+    await leave(page);
+    await expect(notice(page)).toHaveCount(0);
+  });
+}
+
 test("the notice that my seek was joined stays until it's dismissed", async ({
   page,
 }) => {
