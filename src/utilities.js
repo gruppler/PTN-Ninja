@@ -313,8 +313,9 @@ export const notifyWarning = (warning, options = {}) => {
   });
 };
 
+// A caller with words of its own to fill in gives the whole message
 export const notifyHint = (hint, options = {}) =>
-  notify(formatHint(hint), {
+  notify(options.message || formatHint(hint), {
     icon: "info",
     timeout: 5e3,
     ...options,
