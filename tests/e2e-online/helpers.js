@@ -400,7 +400,7 @@ const setTakbotPlies = (id, plies, options = {}) =>
 
 /**
  * Write a chat message of a game's thread as takBot does, new or edited. Only
- * what has them stores `content`, `mentions` and `replyTo`
+ * what has them stores `content`, `mentions`, `replyTo` and `images`
  */
 const seedChat = (
   gameId,

@@ -148,6 +148,7 @@ test("the chat of the game on screen is followed", async ({ page }) => {
       content: null,
       mentions: { users: {}, roles: {}, channels: {} },
       replyTo: null,
+      images: [],
     }))
   );
   expect(await chatListeners(page)).toEqual([`chat:${id}`]);
@@ -174,12 +175,24 @@ test("the chat of the game on screen is followed", async ({ page }) => {
   await expectChat(page, ["Edited", "Message 3", "Message 4"]);
 });
 
-test("a message's raw text, mentions and reply reach the store", async ({
+test("a message's raw text, mentions, reply and images reach the store", async ({
   page,
 }) => {
   const id = await seedGame();
   const now = Date.now();
   const replyTo = { id: `${id}-0`, discordId: "2", name: "Black", text: "Hi" };
+  const images = [
+    {
+      id: "5",
+      name: "board.png",
+      contentType: "image/png",
+      width: 400,
+      height: 300,
+      spoiler: false,
+      link: "https://example.com/board.png",
+      url: null,
+    },
+  ];
   const messages = [
     {
       content: "**Hi** <@2> in <#9>",
@@ -187,7 +200,7 @@ test("a message's raw text, mentions and reply reach the store", async ({
       replyTo,
     },
     // Only an image, answering what's been deleted
-    { content: "", replyTo: { id: `${id}-0`, gone: true } },
+    { content: "", replyTo: { id: `${id}-0`, gone: true }, images },
   ];
   for (const [i, message] of messages.entries()) {
     await seedChat(id, {
@@ -205,7 +218,12 @@ test("a message's raw text, mentions and reply reach the store", async ({
       () =>
         page.evaluate(() =>
           (window.app.$store.state.online.chat?.messages || []).map(
-            ({ content, mentions, replyTo }) => ({ content, mentions, replyTo })
+            ({ content, mentions, replyTo, images }) => ({
+              content,
+              mentions,
+              replyTo,
+              images,
+            })
           )
         ),
       { timeout: TIMEOUT }
@@ -219,11 +237,13 @@ test("a message's raw text, mentions and reply reach the store", async ({
           channels: { 9: "games" },
         },
         replyTo,
+        images: [],
       },
       {
         content: "",
         mentions: { users: {}, roles: {}, channels: {} },
         replyTo: { id: `${id}-0`, gone: true },
+        images,
       },
     ]);
 });
@@ -1085,6 +1105,359 @@ test("an edited message says so at the end of its last line", async ({
   );
   expect(heights[1]).toBe(heights[0]);
 });
+
+//#region Images
+
+const COPIES = "https://firebasestorage.googleapis.com/v0/b/bucket/o/";
+const images = (page) => chat(page).locator("button.chat-image");
+const imageLinks = (page) => chat(page).locator(".chat-image-link");
+
+let imageCount = 0;
+/** One of a message's `images`, as takBot stores it once it's copied */
+const chatImage = (data) => {
+  const id = `${unique()}${imageCount++}`;
+  return {
+    id,
+    name: "board.png",
+    contentType: "image/png",
+    width: 400,
+    height: 300,
+    spoiler: false,
+    link: `https://cdn.discordapp.com/attachments/1/${id}/board.png?ex=1`,
+    url: `${COPIES}chat%2F${id}?alt=media`,
+    ...data,
+  };
+};
+
+/**
+ * Answer for the copies of images, once `held` is settled, and let nothing
+ * reach Discord. Returns the addresses asked for
+ */
+async function routeImages(page, { exists = () => true, held = null } = {}) {
+  const requests = [];
+  await page.route(/^https:\/\/cdn\.discordapp\.com\//, (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.route(`${COPIES}**`, async (route) => {
+    const url = route.request().url();
+    requests.push(url);
+    await held;
+    await route.fulfill({
+      ...(exists(url)
+        ? { body: PNG, contentType: "image/png" }
+        : { status: 404 }),
+      headers: { "access-control-allow-origin": "*" },
+    });
+  });
+  return requests;
+}
+
+const naturalWidth = (image) =>
+  image.locator("img").evaluate((el) => el.naturalWidth);
+
+const expectLoaded = (image) =>
+  expect
+    .poll(() => naturalWidth(image), { timeout: TIMEOUT })
+    .toBeGreaterThan(0);
+
+/** A game's chat holding one message with these images */
+async function openImages(page, images, data = {}, options = {}) {
+  const id = await seedGame("1", options);
+  const seed = (images) =>
+    seedChat(id, {
+      id: `${id}-1`,
+      text: images.map(({ link }) => link).join("\n"),
+      content: "",
+      images,
+      ...data,
+    });
+  await seed(images);
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(chat(page).locator(".chat-images")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  return { id, seed };
+}
+
+test("an image shows under its message, named for its file", async ({
+  page,
+}) => {
+  // Its address isn't in the text before the formatting is in, either
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route(/chat-parser/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await routeImages(page);
+  const image = chatImage();
+  await openImages(page, [image], {
+    text: `Look at this\n${image.link}`,
+    content: "**Look** at this",
+  });
+  const text = chat(page).locator(".chat-text");
+  await expect(text).toHaveText("Look at this");
+  await expect(text.locator(".chat-bold")).toHaveCount(0);
+  release();
+  await expect(text.locator(".chat-bold")).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(text).toHaveText("Look at this");
+  await expect(chat(page)).not.toContainText("https://");
+
+  await expectLoaded(images(page));
+  const img = images(page).locator("img");
+  for (const [attribute, value] of [
+    ["src", image.url],
+    ["alt", "board.png"],
+    ["crossorigin", "anonymous"],
+    ["referrerpolicy", "no-referrer"],
+    ["loading", "lazy"],
+  ]) {
+    await expect(img).toHaveAttribute(attribute, value);
+  }
+  const { isUnder, ratio } = await images(page).evaluate((el) => {
+    const { top, width, height } = el.getBoundingClientRect();
+    const text = el.closest(".chat-message").querySelector(".chat-bold");
+    return {
+      isUnder: top >= text.getBoundingClientRect().bottom,
+      ratio: width / height,
+    };
+  });
+  expect(isUnder).toBe(true);
+  expect(ratio).toBeCloseTo(4 / 3, 1);
+});
+
+test("a message of only an image has no empty text", async ({ page }) => {
+  await routeImages(page);
+  await openImages(page, [chatImage()]);
+  await expect(images(page)).toBeVisible();
+  await expect(chat(page).locator(".chat-text")).toHaveCount(0);
+});
+
+test("an image is as wide as its bubble at most, and keeps its shape", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 330, height: 700 });
+  await routeImages(page);
+  await openImages(page, [
+    chatImage({ width: 1600, height: 1200 }),
+    chatImage({ width: 60, height: 50 }),
+  ]);
+  await expect(images(page)).toHaveCount(2);
+  const sizes = await images(page).evaluateAll((els) =>
+    els.map((el) => {
+      const list = el.closest(".scroll");
+      // (the drawer may still be sliding in)
+      const { offsetWidth: width, offsetHeight: height } = el;
+      const bubble = el.closest(".chat-message");
+      return {
+        width,
+        height,
+        fits:
+          width <= bubble.offsetWidth && list.scrollWidth === list.clientWidth,
+      };
+    })
+  );
+  expect(sizes[0].fits).toBe(true);
+  expect(sizes[0].width).toBeLessThan(320);
+  expect(sizes[0].width).toBeGreaterThan(100);
+  expect(sizes[0].width / sizes[0].height).toBeCloseTo(4 / 3, 1);
+  expect(sizes[1]).toEqual({ width: 60, height: 50, fits: true });
+});
+
+test("the list doesn't move as an image loads", async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const requests = await routeImages(page, { held });
+  const id = await seedGame();
+  const now = Date.now();
+  for (let i = 0; i < 20; i++) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      discordId: String(i),
+      text: `Message ${i}`,
+      createdAt: new Date(now - 60000 + i * 1000),
+      ...(i > 17 && { images: [chatImage()] }),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(images(page)).toHaveCount(2, { timeout: TIMEOUT });
+  await expect.poll(() => requests.length).toBe(2);
+  // (the drawer may still be sliding in)
+  await page.waitForTimeout(1000);
+  const list = () =>
+    chat(page)
+      .locator(".scroll")
+      .evaluate((el) => ({
+        height: el.scrollHeight,
+        isAtEnd: el.scrollHeight - el.scrollTop - el.clientHeight <= 1,
+      }));
+  const before = await list();
+  expect(before.isAtEnd).toBe(true);
+  expect(await naturalWidth(images(page).nth(1))).toBe(0);
+  release();
+  await expectLoaded(images(page).nth(0));
+  await expectLoaded(images(page).nth(1));
+  expect(await list()).toEqual(before);
+});
+
+test("an image far up the list isn't fetched until it's scrolled to", async ({
+  page,
+}) => {
+  const requests = await routeImages(page);
+  const id = await seedGame();
+  const now = Date.now();
+  const image = chatImage();
+  await Promise.all(
+    Array.from({ length: 60 }, (_, i) =>
+      seedChat(id, {
+        id: `${id}-${i}`,
+        discordId: String(i),
+        text: `Message ${i}`,
+        createdAt: new Date(now - 100000 + i * 1000),
+        ...(!i && { images: [image] }),
+      })
+    )
+  );
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(message(page, "Message 59")).toBeInViewport({
+    timeout: TIMEOUT,
+  });
+  await expect(images(page)).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  expect(requests).toEqual([]);
+  await chat(page)
+    .locator(".scroll")
+    .evaluate((el) => (el.scrollTop = 0));
+  await expectLoaded(images(page));
+  expect(requests).toEqual([image.url]);
+});
+
+test("an image not copied yet is a link, and becomes an image when it is", async ({
+  page,
+}) => {
+  const requests = await routeImages(page);
+  const image = chatImage();
+  const { seed } = await openImages(page, [{ ...image, url: null }]);
+  const link = imageLinks(page);
+  await expect(link).toHaveText("board.png");
+  await expect(link).toHaveAttribute("href", image.link);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(images(page)).toHaveCount(0);
+
+  await seed([image]);
+  await expect(images(page)).toHaveCount(1, { timeout: TIMEOUT });
+  await expectLoaded(images(page));
+  await expect(link).toHaveCount(0);
+  expect(requests).toEqual([image.url]);
+});
+
+test("an image that fails to load becomes a link", async ({ page }) => {
+  await routeImages(page, { exists: (url) => url.includes("again") });
+  const image = chatImage();
+  const { seed } = await openImages(page, [image]);
+  const link = imageLinks(page);
+  await expect(link).toHaveText("board.png", { timeout: TIMEOUT });
+  await expect(link).toHaveAttribute("href", image.url);
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(images(page)).toHaveCount(0);
+
+  // Another address is tried afresh
+  await seed([{ ...image, url: `${COPIES}again?alt=media` }]);
+  await expect(images(page)).toHaveCount(1, { timeout: TIMEOUT });
+  await expectLoaded(images(page));
+  await expect(link).toHaveCount(0);
+});
+
+test("a spoiler image is covered, and isn't fetched, until it's pressed", async ({
+  page,
+}) => {
+  const requests = await routeImages(page);
+  const spoiler = (data) =>
+    chatImage({ name: "SPOILER_board.png", spoiler: true, ...data });
+  const copied = [spoiler(), spoiler()];
+  const all = [...copied, spoiler({ url: null })];
+  const { seed } = await openImages(
+    page,
+    all,
+    {},
+    { plies: ["a1", "e5", "c3"] }
+  );
+  const covered = chat(page).locator("button.chat-image--spoiler");
+  await expect(covered).toHaveText(["Spoiler", "Spoiler", "Spoiler"]);
+  await page.waitForTimeout(1000);
+  expect(requests).toEqual([]);
+  await expect(chat(page).locator(".chat-images img")).toHaveCount(0);
+  await expect(chat(page)).not.toContainText("board.png");
+  const sizeOf = (locator) =>
+    locator.evaluate(({ offsetWidth, offsetHeight }) => ({
+      offsetWidth,
+      offsetHeight,
+    }));
+  const before = await sizeOf(images(page).nth(0));
+
+  await covered.nth(0).click();
+  await expect(covered).toHaveCount(2);
+  await expectLoaded(images(page).nth(0));
+  expect(requests).toEqual([copied[0].url]);
+  expect(await sizeOf(images(page).nth(0))).toEqual(before);
+
+  // Nor does a key reach the game, which Space would play from its start
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await covered.nth(0).press("Space");
+  expect(await page.evaluate(() => window.app.$store.state.ui.playing)).toBe(
+    false
+  );
+  await expect(covered).toHaveCount(1);
+  await expectLoaded(images(page).nth(1));
+  expect(requests).toEqual(copied.map(({ url }) => url));
+
+  // One that wasn't copied is a link under its cover
+  await covered.press("Enter");
+  await expect(covered).toHaveCount(0);
+  await expect(imageLinks(page)).toHaveAttribute("href", all[2].link);
+
+  // They stay so when the message is stored again
+  await seed([...copied, { ...all[2], url: `${COPIES}third?alt=media` }]);
+  await expect(images(page)).toHaveCount(3, { timeout: TIMEOUT });
+  await expect(covered).toHaveCount(0);
+});
+
+test("an image's address is followed only if it's safe to", async ({
+  page,
+}) => {
+  const requests = await routeImages(page);
+  const script = "javascript:alert(1)";
+  const http = "http://example.com/a.png";
+  await openImages(page, [
+    chatImage({ name: "one.png", url: script, link: script }),
+    chatImage({ name: "two.png", url: http, link: http }),
+  ]);
+  await expect(imageLinks(page)).toHaveText(["one.png", "two.png"]);
+  await expect(images(page)).toHaveCount(0);
+  await expect(chat(page).locator("a[href]")).toHaveCount(1);
+  await expect(chat(page).locator("a[href]")).toHaveAttribute("href", http);
+  expect(requests).toEqual([]);
+});
+
+test("a message from before images keeps its link", async ({ page }) => {
+  const requests = await routeImages(page);
+  const source = "https://cdn.discordapp.com/attachments/1/2/board.png?ex=1";
+  const text = await openMessage(page, { text: source });
+  await expect(text.locator("a")).toHaveAttribute("href", source);
+  await expect(text).toHaveText(source);
+  await expect(chat(page).locator(".chat-images")).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
+//#endregion
 
 //#region What a reply answers
 

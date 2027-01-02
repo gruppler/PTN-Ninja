@@ -68,7 +68,9 @@
                   :is-loaded="messageIDs.has(message.replyTo.id)"
                   @jump="jumpTo"
                 />
+                <!-- Empty when it's only images -->
                 <ChatText
+                  v-if="message.content !== ''"
                   :message="message"
                   :user-id="(user && user.discordId) || null"
                   @hook:updated="stayAtEnd"
@@ -77,6 +79,14 @@
                   v-if="message.editedAt"
                   class="chat-edited"
                   v-text="` ${$t('hint.edited')}`"
+                />
+                <ChatImages
+                  v-if="message.images.length"
+                  :images="message.images"
+                  :revealed="revealed"
+                  @reveal="$set(revealed, $event, true)"
+                  @broken="setBroken(message, $event)"
+                  @hook:updated="stayAtEnd"
                 />
               </div>
             </q-chat-message>
@@ -148,6 +158,7 @@
 </template>
 
 <script>
+import ChatImages from "../chat/ChatImages";
 import ChatReply from "../chat/ChatReply";
 import ChatText from "../chat/ChatText";
 import Linenum from "../PTN/Linenum";
@@ -185,7 +196,7 @@ const withoutSent = (draft, sent) => {
 
 export default {
   name: "DiscordChat",
-  components: { ChatReply, ChatText, Linenum, Ply, PlayerAvatar },
+  components: { ChatImages, ChatReply, ChatText, Linenum, Ply, PlayerAvatar },
   mixins: [account],
   data() {
     return {
@@ -194,6 +205,11 @@ export default {
       sendingIDs: [],
       // The message that was just jumped to
       highlightedID: null,
+      // The spoiler images that have been uncovered: true by image id. Kept
+      // while other games are on screen, as ids are never shared
+      revealed: {},
+      // The addresses of images that couldn't be loaded, by image id
+      brokenURLs: {},
       timer: null,
     };
   },
@@ -212,6 +228,18 @@ export default {
     },
     messageIDs() {
       return new Set(this.messages.map(({ id }) => id));
+    },
+    // The images that couldn't be loaded from where they are now: true by id
+    broken() {
+      const broken = {};
+      this.messages.forEach(({ images }) =>
+        images.forEach(({ id, url }) => {
+          if (url && this.brokenURLs[id] === url) {
+            broken[id] = true;
+          }
+        })
+      );
+      return broken;
     },
     isEmpty() {
       return Boolean(this.$store.state.online.chat) && !this.messages.length;
@@ -398,6 +426,10 @@ export default {
       this.highlightTimer = window.setTimeout(() => {
         this.highlightedID = null;
       }, HIGHLIGHT_MS);
+    },
+    setBroken({ images }, id) {
+      const { url } = images.find((image) => image.id === id);
+      this.$set(this.brokenURLs, id, url);
     },
     updateTimer() {
       this.timer = window.setTimeout(() => {

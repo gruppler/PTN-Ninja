@@ -8,6 +8,7 @@ import {
   isOnlyEmoji,
   maskSpoilers,
 } from "../../utils/chatMarkup";
+import { textWithoutImages } from "../../utils/chatImages";
 import { loadChatParser } from "../../utils/chatParser";
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
@@ -128,7 +129,7 @@ export default {
     // The message before it's parsed, which never shows a spoiler
     drawPlain(h) {
       const { content } = this.message;
-      let text = String(this.message.text || "");
+      let text = textWithoutImages(this.message);
       if (content && hasSpoiler(content)) {
         text = this.isUnparsed ? maskSpoilers(text) : "…";
       }

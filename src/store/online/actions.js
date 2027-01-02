@@ -1555,6 +1555,8 @@ const chatMessage = (doc) => {
     content: data.content ?? null,
     mentions: { users: {}, roles: {}, channels: {}, ...data.mentions },
     replyTo: data.replyTo || null,
+    // takBot's copy of each has a null `url` until it's made
+    images: data.images || [],
   };
 };
 
