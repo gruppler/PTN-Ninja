@@ -297,7 +297,7 @@ Mine, to confirm or override:
 **Interfaces:**
 
 - Produces: `storage.rules` — `get` is allowed to anyone at `chat/{gameId}/{messageId}/{imageId}` and `staging_chat/{gameId}/{messageId}/{imageId}`; `list` and `write` there, and everything elsewhere, are refused.
-- Produces: `firebase.json` gains `"storage": [{ "target": "chat", "rules": "storage.rules" }]` and `emulators.storage.port` = 4987; `.firebaserc` gains `targets["ptn-ninja"].storage.chat` = `["ptn-ninja.appspot.com"]`. The port must be set: a `storage` section makes `yarn emulate` start that emulator, whose default, 9199, is Auth's here. `emulate:kill` gains 4987.
+- Produces: `firebase.json` gains `"storage": [{ "target": "chat", "rules": "storage.rules" }]` and `emulators.storage.port` = 4987; `.firebaserc` gains `targets["ptn-ninja"].storage.chat` = `["ptn-ninja.firebasestorage.app", "ptn-ninja-staging"]`. The port must be set: a `storage` section makes `yarn emulate` start that emulator, whose default, 9199, is Auth's here. `emulate:kill` gains 4987.
 - Produces: `firebase.test.json` gains `"storage": { "rules": "storage.rules" }` and `emulators.storage.port` = 4981; the functions' `test` script runs `--only firestore,auth,storage`.
 - Produces: `storageRulesEnv()` in `functions/test/helpers.js`, as `rulesEnv()` is for Firestore.
 - Produces: a workflow step "Deploy Storage rules", for `online` only, after the functions and before the site: `npx firebase deploy --project ptn-ninja --only storage --non-interactive`. The workflow's opening comment names the storage rules among what only `online` deploys. `deploy:rules` in `package.json` becomes `firebase deploy --only firestore:rules,storage`.
@@ -404,17 +404,22 @@ Mine, to confirm or override:
 
 ## Rollout (the owner's steps)
 
-Agents never do these: they change permissions, the bucket or what's deployed.
+Agents never do these: they change permissions, a bucket or what's deployed.
 
-1. **Repair the bucket's link to Firebase.** On 2026-12-31 `https://firebasestorage.googleapis.com/v0/b/ptn-ninja.appspot.com/o/none?alt=media` answered 412, "A required service account is missing necessary permissions". Open Storage in the Firebase console and follow what it offers to link the bucket again. Failing that, Firebase's Storage troubleshooting page has two ways: its `AddFirebase` call, or giving `service-<project number>@gcp-sa-firebasestorage.iam.gserviceaccount.com` the Cloud Storage for Firebase Service Agent role. It's done when that address answers 403 or 404.
-2. **Look before the rules change.** In the console, see what the bucket already holds and its present rules. Ours replace them and close everything outside `chat/` and `staging_chat/` to clients. Nothing in this repository uses the bucket.
-3. **Let takBot write.** Give the `takbot-mirror` service account the Storage Object User role (`roles/storage.objectUser`) on the bucket `ptn-ninja.appspot.com` only, not on the project. Storage Object Creator isn't enough: takBot also deletes, and must list a folder to delete it.
+There are two buckets, as in `.firebaserc`: `ptn-ninja-staging` for staging and `ptn-ninja.firebasestorage.app` for production.
+
+1. **Check that both buckets are linked to Firebase.** Done on 2026-12-31: `https://firebasestorage.googleapis.com/v0/b/<bucket>/o/none?alt=media` answers 403 for each. (A 412, "A required service account is missing necessary permissions", would mean that one isn't.)
+2. **Look before the rules change.** In the console, see what each bucket already holds and its present rules. Ours replace them and close everything outside `chat/` and `staging_chat/` to clients. Nothing else in this repository uses either bucket.
+3. **Let takBot write.** Give the `takbot-mirror` service account the Storage Object User role (`roles/storage.objectUser`) on `ptn-ninja-staging` and `ptn-ninja.firebasestorage.app` only, not on the project. Storage Object Creator isn't enough: takBot also deletes, and must list a folder to delete it.
 4. **Push `online`.** CI deploys the storage rules in their own step, then the site. The CI account already deploys Firestore's rules, and storage rules should need nothing more; if that step is refused, give it Firebase Rules Admin (`roles/firebaserules.admin`) and run the workflow again.
-5. **Push `mirror`,** add `"storageBucket": "ptn-ninja.appspot.com"` to the staging host's `mirror.json`, then `cd /home/gruppler/Projects/takBot-mirror && scripts/deploy.sh staging mirror`. No new Discord permission, intent or Firestore index.
-6. In a staging thread, send one message with bold, a spoiler, a mention of yourself, a custom emoji, and a reply to it. Check each in PTN Ninja's Chat tab.
-7. Send two images in one message, one of them a spoiler. Check both, and the viewer. Edit one out and see its file go from `staging_chat/` in the console; delete the message and see the other go. Look at an image again two days later.
-8. Watch the staging host's memory after the first image: it loads the Storage library. Taking `storageBucket` out and restarting takBot turns copying off.
-9. Messages sent before the deploy stay plain, and their images stay links; that's expected. Production takes the same `mirror.json` line when takBot is released there.
+5. **Check that a browser may show the images.** The site sends `Cross-Origin-Embedder-Policy: require-corp` and the images are `crossorigin="anonymous"`, so without an `access-control-allow-origin` header every image falls back to a link. The 403s in step 1 don't show what an image's own answer carries.
+   - Fetch one real copied image: `curl -s -o /dev/null -D - -H 'Origin: https://dev.ptn.ninja' '<its address>'`. Look for a 200 with `access-control-allow-origin`. Until takBot has copied one, an image uploaded in the console as `staging_chat/check/1/1` stands in for it, at `https://firebasestorage.googleapis.com/v0/b/ptn-ninja-staging/o/staging_chat%2Fcheck%2F1%2F1?alt=media`; delete it afterwards. Check again with the first image takBot copies (step 8).
+   - If the header is absent, save this as `cors.json`: `[{ "origin": ["*"], "method": ["GET"], "maxAgeSeconds": 3600 }]`. Any origin will do, as the rules make the images public. Set it on both buckets, then fetch the image again: `gcloud storage buckets update gs://ptn-ninja-staging --cors-file=cors.json` and `gcloud storage buckets update gs://ptn-ninja.firebasestorage.app --cors-file=cors.json`.
+6. **Push `mirror`,** add `"storageBucket": "ptn-ninja-staging"` to the staging host's `mirror.json`, then `cd /home/gruppler/Projects/takBot-mirror && scripts/deploy.sh staging mirror`. No new Discord permission, intent or Firestore index.
+7. In a staging thread, send one message with bold, a spoiler, a mention of yourself, a custom emoji, and a reply to it. Check each in PTN Ninja's Chat tab.
+8. Send two images in one message, one of them a spoiler. Check both, and the viewer. Edit one out and see its file go from `staging_chat/` in the console; delete the message and see the other go. Look at an image again two days later.
+9. Watch the staging host's memory from takBot's start, not only after the first image. Either can load the Storage library: at startup takBot clears the image folder of each cancelled game that a channel still names, and memory rises then. Taking `storageBucket` out and restarting takBot turns copying off.
+10. Messages sent before the deploy stay plain, and their images stay links; that's expected. Production's `mirror.json` takes `"storageBucket": "ptn-ninja.firebasestorage.app"` when takBot is released there.
 
 ## Not in this plan
 

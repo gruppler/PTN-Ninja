@@ -364,32 +364,35 @@ see which PTN Ninja users chose it. This is the limit described above, and the o
 
 ## What images cost
 
-- **Money.** The project's `appspot.com` bucket includes 5 GB stored and 1 GB
-  downloaded a day at no charge; beyond that it's roughly $0.03 per GB stored a
-  month and $0.12 per GB downloaded. A hundred 2 MB images a month is 2.4 GB a
-  year. Downloads matter more: one reader scrolling past fifty such images
-  fetches 100 MB.
+- **Money.** The buckets are `ptn-ninja.firebasestorage.app` (production) and
+  `ptn-ninja-staging` (staging). If they're in `us-central1`, `us-east1` or
+  `us-west1`, 5 GB stored and 100 GB downloaded a month are at no charge;
+  beyond that it's roughly $0.03 per GB stored a month and $0.12 per GB
+  downloaded. A hundred 2 MB images a month is 2.4 GB a year. Downloads matter
+  more: one reader scrolling past fifty such images fetches 100 MB.
 - **What keeps downloads down.** Images off screen aren't fetched, and a browser
   keeps each one for a year. Only the reader's own browser may keep it, so a
   deleted image isn't served from a shared cache.
 - **If it's not enough,** the next step is a smaller copy for the chat, with the
   original only in the viewer.
 - **takBot's host** has little memory, so images are streamed one at a time and
-  the Storage library is loaded only when the first image arrives.
+  the Storage library is loaded only when it's first needed: by the first image,
+  or at startup to clear a cancelled game's folder.
 
 ## Rollout
 
 The owner's steps; the plan has them in full.
 
-1. Repair the bucket's link to Firebase. On 2026-12-31 Firebase Storage answered
-   every request for `ptn-ninja.appspot.com` with error 412, "A required service
-   account is missing necessary permissions". Until that's fixed no image can be
-   shown, whatever takBot does.
-2. Look at what the bucket holds and at its present rules, which ours replace.
-3. Let the `takbot-mirror` service account create, delete and list files in the
-   bucket.
+1. Check that both buckets, `ptn-ninja-staging` (staging) and
+   `ptn-ninja.firebasestorage.app` (production), are linked to Firebase. They
+   are, as of 2026-12-31.
+2. Look at what each holds and at its present rules, which ours replace.
+3. Let the `takbot-mirror` service account create, delete and list files in both.
 4. Push `online`, whose deploy publishes the storage rules.
-5. Add `storageBucket` to the host's `mirror.json`, then deploy takBot.
+5. Check that an image's answer has `access-control-allow-origin`, and if not set
+   a GET-only CORS configuration on both buckets. Without it every image falls
+   back to a link.
+6. Add `storageBucket` to the host's `mirror.json`, then deploy takBot.
 
 ## Decisions
 
