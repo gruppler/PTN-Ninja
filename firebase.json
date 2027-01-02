@@ -9,6 +9,7 @@
   "functions": {
     "source": "functions"
   },
+  "storage": [{ "target": "chat", "rules": "storage.rules" }],
   "hosting": [
     {
       "site": "ptn-ninja",
@@ -286,6 +287,9 @@
     },
     "pubsub": {
       "port": 5012
+    },
+    "storage": {
+      "port": 4987
     },
     "ui": {
       "enabled": true,

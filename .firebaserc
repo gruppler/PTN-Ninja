@@ -14,6 +14,12 @@
         "live": [
           "ptn-ninja"
         ]
+      },
+      "storage": {
+        "chat": [
+          "ptn-ninja.firebasestorage.app",
+          "ptn-ninja-staging"
+        ]
       }
     }
   }

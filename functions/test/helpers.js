@@ -33,6 +33,13 @@ function context(uid, { name } = {}) {
   };
 }
 
+function storageHostPort() {
+  const [host, port] = (
+    process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:4981"
+  ).split(":");
+  return { host, port: Number(port) };
+}
+
 async function clearFirestore() {
   const { host, port } = firestoreHostPort();
   const res = await fetch(
@@ -57,4 +64,23 @@ function rulesEnv() {
   });
 }
 
-module.exports = { adminDb, context, clearFirestore, rulesEnv };
+function storageRulesEnv() {
+  return initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    storage: {
+      ...storageHostPort(),
+      rules: fs.readFileSync(
+        path.join(__dirname, "..", "..", "storage.rules"),
+        "utf8"
+      ),
+    },
+  });
+}
+
+module.exports = {
+  adminDb,
+  context,
+  clearFirestore,
+  rulesEnv,
+  storageRulesEnv,
+};

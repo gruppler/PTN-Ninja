@@ -3,9 +3,13 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
+  "storage": {
+    "rules": "storage.rules"
+  },
   "emulators": {
     "auth": { "port": 9190 },
     "firestore": { "port": 4980 },
+    "storage": { "port": 4981 },
     "ui": { "enabled": false }
   }
 }

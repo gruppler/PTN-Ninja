@@ -5,10 +5,10 @@ name: Build and deploy
 #   online -> ptn-ninja-dev
 #   main   -> ptn-ninja (live)
 #
-# `online` also deploys the Cloud Functions, Firestore rules and indexes. The
-# three sites share one Firebase project, so those are the whole project's:
-# only one branch may deploy them, or each push would undo the other's.
-# `online` holds the newest of each. Its site reads the staging takBot's games.
+# `online` also deploys the Cloud Functions, Firestore rules and indexes, and the
+# Storage rules. The three sites share one Firebase project, so those are the
+# whole project's: only one branch may deploy them, or each push would undo the
+# other's. `online` holds the newest of each. Its site reads the staging takBot's games.
 on:
   push:
     branches: [dev, online, main]
@@ -77,6 +77,11 @@ jobs:
       - name: Deploy functions, Firestore rules and indexes
         if: github.ref_name == 'online'
         run: npx firebase deploy --project ptn-ninja --only functions,firestore:rules,firestore:indexes --non-interactive
+
+      # To both chat buckets, through the `chat` target in .firebaserc
+      - name: Deploy Storage rules
+        if: github.ref_name == 'online'
+        run: npx firebase deploy --project ptn-ninja --only storage --non-interactive
 
       - name: Deploy to ${{ steps.site.outputs.name }}
         run: npx firebase deploy --project ptn-ninja --only "hosting:${{ steps.site.outputs.name }}" --non-interactive

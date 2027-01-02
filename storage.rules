@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Chat images that takBot copies from Discord, one rules file for both
+// buckets. takBot writes with admin credentials, which these don't govern.
+// Anyone may get an image by its full path. Nothing may be listed or written,
+// and whatever isn't named here is refused.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /chat/{gameId}/{messageId}/{imageId} {
+      allow get: if true;
+    }
+    match /staging_chat/{gameId}/{messageId}/{imageId} {
+      allow get: if true;
+    }
+  }
+}
