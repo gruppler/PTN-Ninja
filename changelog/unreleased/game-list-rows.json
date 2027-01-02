@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Game list rows are tidier: two lines each, showing just your opponent in your own games."
+    }
+  ]
+}
