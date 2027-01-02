@@ -709,11 +709,19 @@ test("Open lists who is looking and what for", async ({ page }) => {
   // As cards: who and the same details as any game's row
   for (const [row, name, details] of [
     [plain, "Plain", "6x6"],
-    [fussy, "Fussy", "5x5 · komi 3.5"],
-    [placed, "Placed", "4x4"],
+    [
+      fussy,
+      "Fussy",
+      "5x5 · komi 3.5 · No Swap · as Player 1 · Flats: 25 · Caps 1: 2 · Caps 2: 1",
+    ],
+    [placed, "Placed", "4x4 · as Player 2 · set position"],
   ]) {
     await expect(row.locator(".game-selector-title")).toHaveText(name);
     await expect(row.locator(".game-selector-details")).toHaveText(details);
+    await expect(row.locator(".game-selector-details")).toHaveAttribute(
+      "title",
+      details
+    );
     await expect(row.locator(".game-thumbnail, .player-avatar")).toHaveCount(0);
   }
   await expect(plain.locator(".relative-time")).toHaveText("1h");
@@ -753,7 +761,9 @@ test("Join asks to confirm, then opens the game", async ({ page }) => {
   await openList(page);
 
   await rowOf(page, "Ann").locator(".seek-join").click();
-  await expect(question(page)).toContainText("Start a game with Ann?");
+  await expect(question(page).locator(".q-dialog__message")).toHaveText(
+    "Start a game with Ann?"
+  );
   await answer(page, "OK");
   const join = (name) => rowOf(page, name).locator(".seek-join");
   await expect(join("Ann").locator(".q-spinner")).toBeVisible();
@@ -775,6 +785,45 @@ test("Join asks to confirm, then opens the game", async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
   expect(requests).toHaveLength(1);
   expect(requests[0].payload).toEqual({ seekId: id });
+});
+
+test("Join's question names the unusual terms", async ({ page }) => {
+  await signInDiscord(page);
+  await seedSeek(takbotSeekID(), {
+    name: "Fussy",
+    params: {
+      size: 5,
+      komi: 3.5,
+      color: "white",
+      opening: "double black stack",
+      flats: 25,
+      caps1: 2,
+      tps: "x5/x5/x5/x5/1,x4 2 1",
+      inactiveInterval: -1,
+    },
+  });
+  // What isn't unusual, said outright
+  await seedSeek(takbotSeekID(), {
+    name: "Plain",
+    params: { size: 5, color: "random", opening: "swap", flats: 21, caps: 1 },
+  });
+  await openList(page);
+  const message = question(page).locator(".q-dialog__message");
+  for (const [name, text] of [
+    [
+      "Fussy",
+      "Start a game with Fussy? Opening: Double Black Stack, Fussy is Player 1, starts from a set position, Flats: 25, Caps 1: 2, Caps 2: 1.",
+    ],
+    ["Plain", "Start a game with Plain?"],
+  ]) {
+    await rowOf(page, name).locator(".seek-join").click();
+    await expect(message).toHaveText(text);
+    await answer(page, "Cancel");
+    await expect(question(page)).toHaveCount(0);
+  }
+  await expect(
+    rowOf(page, "Plain").locator(".game-selector-details")
+  ).toHaveText("5x5");
 });
 
 for (const [where, path] of [
@@ -1027,6 +1076,11 @@ for (const width of [320, 375, 1280]) {
       expect(found.every(({ button }) => button)).toBe(true);
       const row = found.find(({ names }) => names.text === long);
       expect(row.names.isCut).toBe(width < 600);
+      const placed = found.find(({ names }) => names.text === "Placed");
+      expect(placed.details.title).toBe(
+        "4x4 · No Swap · set position · Flats: 25"
+      );
+      expect(placed.details.isCut).toBe(width === 320);
     };
     await seedAll();
     await expectRows(2);

@@ -135,6 +135,12 @@ const DAY = 864e5;
 // What a seek that doesn't say has
 const DEFAULT_SIZE = 6;
 const DEFAULT_REMINDER = DAY;
+const DEFAULT_OPENING = "swap";
+// The colors a poster can ask for: each one's player, and what it's called
+const COLORS = {
+  white: [1, "Player1"],
+  black: [2, "Player2"],
+};
 
 /**
  * The games put up in Discord for anyone to take (seeks), as cards or as a
@@ -294,19 +300,49 @@ export default {
       }
     },
     // A seek as GameSelectorOption shows it: a game known by its poster. The
-    // table says the rest of what it asks for
+    // table says the rest: its reminder and UI options
     cardOption({ name, createdAt, config }) {
       return {
+        details: this.unusualTerms(name, config).map(({ short }) => short),
         label: name,
         createdAt,
         config: { ...config, source: "takbot", isOnline: true },
       };
     },
+    // What a seek asks for that isn't usual, apart from its size and komi: in
+    // short, for its row, and in full, for the question before joining it
+    unusualTerms(name, config) {
+      const { color, opening, tps } = config;
+      const terms = [];
+      if (opening && opening !== DEFAULT_OPENING) {
+        terms.push({
+          short: this.$t("openingsShort." + opening),
+          full: this.$t("seekTerms.opening", {
+            opening: this.$t("openings." + opening),
+          }),
+        });
+      }
+      const label = COLORS[color] && COLORS[color][1];
+      if (label) {
+        const player = this.$t(label);
+        terms.push({
+          short: this.$t("gameRow.color", { player }),
+          full: this.$t("seekTerms.color", { name, player }),
+        });
+      }
+      if (tps) {
+        terms.push({
+          short: this.$t("gameRow.position"),
+          full: this.$t("seekTerms.position"),
+        });
+      }
+      return [
+        ...terms,
+        ...this.pieceTexts(config).map((text) => ({ short: text, full: text })),
+      ];
+    },
     colorOf(color) {
-      const [player, label] = {
-        white: [1, "Player1"],
-        black: [2, "Player2"],
-      }[color] || ["random", "Random"];
+      const [player, label] = COLORS[color] || ["random", "Random"];
       return {
         colorIcon: this.$store.getters["ui/playerIcon"](player),
         colorLabel: this.$t(label),
@@ -378,9 +414,15 @@ export default {
           () => this.ask("CANCEL_SEEK", seek.id)
         );
       } else {
+        const { name } = seek;
+        const terms = this.unusualTerms(name, seek.config)
+          .map(({ full }) => full)
+          .join(", ");
         this.confirm(
           this.$t("Join"),
-          this.$t("confirm.joinSeek", { name: seek.name }),
+          terms
+            ? this.$t("confirm.joinSeekTerms", { name, terms })
+            : this.$t("confirm.joinSeek", { name }),
           () => this.ask("JOIN_SEEK", seek.id)
         );
       }

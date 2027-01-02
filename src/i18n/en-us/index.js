@@ -517,6 +517,13 @@ export default {
     swap: "Swap",
   },
 
+  // What someone asks for in an open game that isn't usual, in full
+  seekTerms: {
+    color: "{name} is {player}",
+    opening: "Opening: {opening}",
+    position: "starts from a set position",
+  },
+
   theme: {
     // Names
     aaron: "Aaron",
@@ -668,6 +675,7 @@ export default {
     importSettings:
       "Replace your settings with the file's and reload? Scrolling, layout and 2D or 3D view settings you've set on this device are kept.",
     joinSeek: "Start a game with {name}?",
+    joinSeekTerms: "Start a game with {name}? {terms}.",
     mergeSavedResults:
       "Combine the saved results of {from} with those of {to}? This affects 1 position. | Combine the saved results of {from} with those of {to}? This affects {count} positions.",
     offerDraw: "Offer a draw?",
@@ -879,11 +887,13 @@ export default {
   },
 
   gameRow: {
+    color: "as {player}",
     days: "{n}d",
     hours: "{n}h",
     komi: "komi {komi}",
     minutes: "{n}m",
     now: "now",
+    position: "set position",
     years: "{n}y",
   },
 
