@@ -13,6 +13,7 @@ const {
   seedTakbotGame,
   signIn,
   takbotGameID,
+  expectChatSignIn,
 } = require("./helpers");
 
 test.describe.configure({ timeout: 120000 });
@@ -1016,7 +1017,7 @@ test("someone signed out is asked to sign in, and has no input", async ({
   await expect(input(page)).toHaveCount(0);
 });
 
-test("a locked game offers one sign-in, above its chat", async ({ page }) => {
+test("a locked game offers one sign-in, under its chat", async ({ page }) => {
   const id = await seedGame("1", {
     config: { discordIds: ["1", "2"], scratchboard: false },
   });
@@ -1028,12 +1029,7 @@ test("a locked game offers one sign-in, above its chat", async ({ page }) => {
   await expect(message(page, "Still readable")).toBeVisible({
     timeout: TIMEOUT,
   });
-  await expect(
-    page
-      .locator("#right-drawer")
-      .getByRole("button", { name: "Sign in with Discord" })
-  ).toHaveCount(1);
-  await expect(chat(page)).not.toContainText("Sign in with Discord");
+  await expectChatSignIn(page);
   await expect(input(page)).toHaveCount(0);
 });
 

@@ -20,6 +20,7 @@ const {
   signInWithToken,
   takbotGameID,
   takbotPlayers,
+  expectChatSignIn,
 } = require("./helpers");
 const { expectRowLayout } = require("../e2e/row-layout");
 
@@ -498,28 +499,24 @@ test("signed out, a spectator of a Discord game sees analysis", async ({
   expect(isHidden).toBe(true);
 });
 
-test("signed out, a locked game offers Sign in with Discord", async ({
+test("signed out, a locked game offers Sign in with Discord in its chat alone", async ({
   page,
 }) => {
   await openGameOf(page, { scratchboard: false });
   expect(await getter(page, "online/isSignedIn")).toBe(false);
   await openPanel(page, "notes");
   const panel = page.locator("#right-drawer");
-  await expect(panel).toContainText("Sign in with Discord to analyze");
-  await expect(
-    panel.getByRole("button", { name: "Sign in with Discord" })
-  ).toHaveCount(1);
+  // (once the tab before it has gone)
+  await expect(panel.locator(".q-tab-panel")).toHaveCount(1);
+  await expect(panel).not.toContainText("Sign in with Discord");
+  await expectChatSignIn(page);
 });
 
 test("signed out, the chat shows its sign-in line", async ({ page }) => {
   await openGameOf(page, { scratchboard: true });
   expect(await getter(page, "online/isSignedIn")).toBe(false);
   await openPanel(page, "chat");
-  const chat = page.locator('[data-test="discord-chat"]');
-  await expect(chat).toContainText("Sign in with Discord to chat.");
-  await expect(
-    chat.getByRole("button", { name: "Sign in with Discord" })
-  ).toHaveCount(1);
+  await expectChatSignIn(page);
 });
 
 test("the game lists are listened to only while they're shown", async ({

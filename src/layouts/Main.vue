@@ -305,22 +305,6 @@
             />
           </div>
         </div>
-        <div
-          v-if="offersDiscordSignIn"
-          class="column items-center q-gutter-y-sm bg-ui q-pa-sm text-center"
-          :class="
-            $store.state.ui.theme.isDark ? 'text-textLight' : 'text-textDark'
-          "
-        >
-          <div>{{ $t("hint.gameLockedSignIn") }}</div>
-          <q-btn
-            @click="signInWithDiscord()"
-            :label="$t('Sign in with Discord')"
-            icon="discord"
-            color="primary"
-            class="text-textDark"
-          />
-        </div>
         <div style="max-height: 50vh; overflow-y: auto">
           <smooth-reflow class="bg-ui" height-only>
             <q-separator v-if="showTabSettings && hasTabSettings" />
@@ -349,12 +333,7 @@
             <Notes ref="notes" class="fit" :notes-only="!hasAnalysis" recess />
           </q-tab-panel>
           <q-tab-panel v-if="hasChat" name="chat">
-            <DiscordChat
-              v-if="isMirrored"
-              ref="chat"
-              class="fit"
-              :no-sign-in="offersDiscordSignIn"
-            />
+            <DiscordChat v-if="isMirrored" ref="chat" class="fit" />
             <Chat v-else ref="chat" class="fit" recess />
           </q-tab-panel>
         </q-tab-panels>
@@ -557,13 +536,6 @@ export default {
     isLocked() {
       return this.$store.getters["online/isLocked"];
     },
-    // A locked game may open to someone watching who shows who they are. Not
-    // offered before it's known whether they already have
-    offersDiscordSignIn() {
-      return Boolean(
-        this.isLocked && this.isKnown && !(this.user && this.user.discordId)
-      );
-    },
     backgroundGames() {
       return this.$store.getters["online/backgroundGames"];
     },
@@ -673,9 +645,6 @@ export default {
     },
     games() {
       return this.$store.state.game.list;
-    },
-    user() {
-      return this.$store.state.online.user;
     },
     openingStatsLoading() {
       const stats = this.$store.state.analysis.openingStats;

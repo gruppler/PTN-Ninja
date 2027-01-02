@@ -616,6 +616,46 @@ async function expectThemedQuestion(page) {
   await setTheme(original);
 }
 
+const SIGN_IN_TO_ANALYZE = /Sign in with Discord to analyze/;
+
+/**
+ * Expect the drawer to say nothing of signing in above its tabs, and the chat to
+ * ask for it, or not, where a signed-in user has the input: under the messages,
+ * at the bottom of the drawer. Leaves the Chat tab open
+ */
+async function expectChatSignIn(page, isOffered = true) {
+  await page.evaluate(async () => {
+    const { dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", ["showText", true]);
+    await dispatch("ui/SET_UI", ["textTab", "chat"]);
+  });
+  const drawer = page.locator("#right-drawer");
+  const chat = drawer.locator('[data-test="discord-chat"]');
+  await expect(chat).toBeVisible();
+  const line = drawer.getByText("Sign in with Discord to chat.");
+  const button = drawer.getByRole("button", { name: "Sign in with Discord" });
+  await expect(line).toHaveCount(isOffered ? 1 : 0);
+  await expect(button).toHaveCount(isOffered ? 1 : 0);
+  await expect(drawer.getByText(SIGN_IN_TO_ANALYZE)).toHaveCount(0);
+  if (!isOffered) {
+    return;
+  }
+  // Past the drawer's and the tab's transitions
+  await expect(async () => {
+    const [tab, messages, text, press] = await Promise.all(
+      [chat, chat.locator(".scroll"), line, button].map((part) =>
+        part.boundingBox()
+      )
+    );
+    const end = messages.y + messages.height;
+    expect(text.y).toBeGreaterThanOrEqual(end);
+    expect(press.y).toBeGreaterThanOrEqual(text.y + text.height);
+    const gap = tab.y + tab.height - (press.y + press.height);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+  }).toPass({ timeout: 10000 });
+}
+
 /** Delete a seeded seek, as takBot does when it's cancelled or expires */
 async function deleteSeek(id) {
   delete takbotSeeks[id];
@@ -797,6 +837,7 @@ module.exports = {
   takbotGameID,
   takbotPlayers,
   takbotSeekID,
+  expectChatSignIn,
   expectThemedQuestion,
   openApp,
   pendingRequests,

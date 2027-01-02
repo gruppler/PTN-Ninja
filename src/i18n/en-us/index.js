@@ -922,7 +922,6 @@ export default {
     gameEndedInDiscord: "This game was ended in Discord",
     gameEndedRematch: "The game is over. Play again?",
     gameLocked: "This game doesn't allow analysis until it ends.",
-    gameLockedSignIn: "Sign in with Discord to analyze this game.",
     glassEverything: "Glass on Everything is for the pieces",
     importSettings: "Load settings from a file",
     materialNeedsTexture: "Needs a texture",

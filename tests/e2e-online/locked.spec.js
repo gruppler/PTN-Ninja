@@ -17,6 +17,7 @@ const {
   takbotGameID,
   AUTH,
   PROJECT,
+  expectChatSignIn,
 } = require("./helpers");
 
 test.describe.configure({ timeout: 90000 });
@@ -735,12 +736,7 @@ test("duplicating a replaced game that has ended makes a local one", async ({
 
 /* Who may analyze a Discord game, by who's looking */
 
-const SIGN_IN_LINE = "Sign in with Discord to analyze this game.";
-
 const discordID = () => `${Date.now()}${counter++}`;
-
-const signInLine = (page) =>
-  page.locator("#right-drawer").getByText(SIGN_IN_LINE);
 
 const signInButton = (page) =>
   page.locator("#right-drawer").getByRole("button", {
@@ -802,11 +798,11 @@ async function openAs(
   return id;
 }
 
-// [viewer, scratchboard, isLocked, hidesAnalysis, offered to sign in]
+// [viewer, scratchboard, isLocked, hidesAnalysis, asked to sign in to chat]
 for (const [viewer, scratchboard, isLocked, hidden, offered] of [
-  ["someone signed out", true, false, false, false],
+  ["someone signed out", true, false, false, true],
   ["someone signed out", false, true, true, true],
-  ["an account without Discord", true, false, false, false],
+  ["an account without Discord", true, false, false, true],
   ["an account without Discord", false, true, true, true],
   ["a Discord account that isn't playing", true, false, false, false],
   ["a Discord account that isn't playing", false, false, false, false],
@@ -819,9 +815,7 @@ for (const [viewer, scratchboard, isLocked, hidden, offered] of [
     expect(await getter(page, "online/isLocked")).toBe(isLocked);
     expect(await getter(page, "game/hidesAnalysis")).toBe(hidden);
     await (hidden ? expectNoAnalysis(page) : expectAnalysis(page));
-    await showPanel(page);
-    await expect(signInLine(page)).toHaveCount(offered ? 1 : 0);
-    await expect(signInButton(page)).toHaveCount(offered ? 1 : 0);
+    await expectChatSignIn(page, offered);
     // Only a player has a seat, and the game's controls
     const { plays = false } = VIEWERS[viewer];
     expect(await getter(page, "online/canAct")).toBe(plays);
@@ -835,7 +829,7 @@ for (const [viewer, scratchboard, isLocked, hidden, offered] of [
     expect(await getter(page, "online/isLocked")).toBe(false);
     expect(await getter(page, "game/hidesAnalysis")).toBe(false);
     await expectAnalysis(page);
-    await expect(signInLine(page)).toHaveCount(0);
+    await expectChatSignIn(page, offered);
     expect(await getter(page, "online/canAct")).toBe(false);
     await expect(page.locator(".gameplay-controls")).toHaveCount(0);
   });
@@ -921,10 +915,10 @@ for (const [who, plays] of [
     await dispatch(page, "online/OPEN_GAME", { id });
     await waitForGame(page, id);
     expect(await getter(page, "online/isLocked")).toBe(true);
-    await expect(signInLine(page)).toHaveCount(1);
+    await expectChatSignIn(page);
 
     await connectDiscord(page, me);
-    await expect(signInLine(page)).toHaveCount(0);
+    await expectChatSignIn(page, false);
     expect(await getter(page, "online/isLocked")).toBe(plays);
     expect(await getter(page, "game/hidesAnalysis")).toBe(plays);
     await (plays ? expectNoAnalysis(page) : expectAnalysis(page));
@@ -995,8 +989,7 @@ for (const [viewer, scratchboard] of [
     await expect(
       page.locator('#right-drawer .q-tab[data-test="engines"]')
     ).toHaveCount(0);
-    await expect(signInLine(page)).toHaveCount(0);
-    await expect(signInButton(page)).toHaveCount(0);
+    await expectChatSignIn(page, false);
 
     // Then it's as for anyone who's known
     release();
@@ -1005,7 +998,7 @@ for (const [viewer, scratchboard] of [
     expect(await getter(page, "game/hidesAnalysis")).toBe(
       playing || !scratchboard
     );
-    await expect(signInLine(page)).toHaveCount(playing ? 0 : 1);
+    await expectChatSignIn(page, !playing);
   });
 }
 
@@ -1192,11 +1185,11 @@ for (const [viewer, allowed] of [
   });
 }
 
-test.describe("the sign-in line of a locked game", () => {
+test.describe("the sign-in button of a locked game's chat", () => {
   const open = async (page, clientID) => {
     await page.addInitScript((id) => (window.discordClientID = id), clientID);
     await openTakbotGame(page, LOCKED);
-    await showPanel(page);
+    await expectChatSignIn(page);
   };
 
   test("leaves for Discord, to come back to this game", async ({ page }) => {
