@@ -7,6 +7,30 @@ const MAX_DEPTH = 10;
 
 const MAX_ONLY_EMOJI = 27;
 
+const SPOILER = "||";
+const MASK = "▮▮▮▮";
+
+// Whether the text may have a spoiler in it
+export const hasSpoiler = (text) => text.includes(SPOILER);
+
+// Whether the text has other marks, which can change which of the spoilers' go
+// together, or one that goes with no other, as when it was cut short
+const isAmbiguous = (text) =>
+  /[`\\<>#*_~[]|https?:\/\//i.test(text) ||
+  text.split(SPOILER).length % 2 === 0;
+
+// Text without its spoilers, for when they can't be drawn as such. Where it
+// isn't clear which marks go together, all from the first on is hidden
+export const maskSpoilers = (text) => {
+  const start = text.indexOf(SPOILER);
+  if (start < 0) {
+    return text;
+  }
+  return isAmbiguous(text)
+    ? text.slice(0, start) + MASK
+    : text.replace(/\|\|[^]+?\|\|/g, MASK);
+};
+
 const CONTAINERS = {
   strong: "bold",
   em: "italic",
@@ -20,13 +44,14 @@ const CONTAINERS = {
 const isLink = ({ type }) =>
   type === "link" || type === "autolink" || type === "url";
 
-// The parser keeps no source, so this writes a node's again
+// The parser keeps no source, so this writes a node's again, but for what a
+// spoiler hides
 const SOURCES = {
   strong: (content) => `**${content}**`,
   em: (content) => `*${content}*`,
   underline: (content) => `__${content}__`,
   strikethrough: (content) => `~~${content}~~`,
-  spoiler: (content) => `||${content}||`,
+  spoiler: () => MASK,
   blockQuote: (content) => content.replace(/^(?=[^])/gm, "> "),
   heading: (content, { level }) => `${"#".repeat(level)} ${content}\n`,
   inlineCode: (content) => `\`${content}\``,
@@ -130,12 +155,13 @@ const toNodes = (parsed, depth, inLink) => {
 //   { type: "emoji", id, name, animated }, for Discord's custom emoji
 //   { type: "time", date }
 //   { type: "break" }
-// Anything else is text, as is all of it if it can't be parsed
+// Anything else is text, as is all of it if it can't be parsed. A spoiler in
+// such text is masked
 export const chatNodes = (content, parse) => {
   try {
     return toNodes(parse(content), 1, false);
   } catch (error) {
-    return [{ type: "text", text: content }];
+    return [{ type: "text", text: maskSpoilers(content) }];
   }
 };
 

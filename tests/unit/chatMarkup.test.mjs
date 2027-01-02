@@ -7,6 +7,7 @@ import { chatNodes, isOnlyEmoji } from "../../src/utils/chatMarkup.js";
 import { loadChatParser } from "../../src/utils/chatParser.js";
 
 const parse = await loadChatParser();
+const MASK = "▮▮▮▮";
 const nodes = (content) => chatNodes(content, parse);
 const text = (text) => ({ type: "text", text });
 
@@ -197,6 +198,42 @@ test("a parser that throws gives the text back", () => {
     chatNodes(content, () => [{ type: "unheardOf" }]),
     [text(content)]
   );
+});
+
+test("a spoiler that can't be drawn as one is masked", () => {
+  // Nested past the limit
+  let tree = [
+    parsedText("a "),
+    { type: "spoiler", content: [{ type: "em", content: [parsedText("b")] }] },
+    parsedText(" c"),
+  ];
+  for (let i = 0; i < 11; i++) {
+    tree = [{ type: "strong", content: tree }];
+  }
+  assert.equal(allText(chatNodes("", () => tree)), `****a ${MASK} c****`);
+
+  // In the label of a link that's only text
+  const link = {
+    type: "link",
+    target: "javascript:alert(1)",
+    content: [{ type: "spoiler", content: [parsedText("b")] }],
+  };
+  assert.deepEqual(
+    chatNodes("", () => [link]),
+    [text(`[${MASK}](javascript:alert(1))`)]
+  );
+
+  // In a message that can't be parsed
+  const thrower = () => {
+    throw new Error("No rule");
+  };
+  for (const [content, masked] of [
+    ["a ||b|| c ||d|| e", `a ${MASK} c ${MASK} e`],
+    ["a ||b", `a ${MASK}`],
+    ["a **||** ||b|| **||**", `a **${MASK}`],
+  ]) {
+    assert.deepEqual(chatNodes(content, thrower), [text(masked)]);
+  }
 });
 
 test("a hostile message takes no time", () => {

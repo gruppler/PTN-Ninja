@@ -2,7 +2,7 @@
 // The text of a Discord message with its formatting, drawn from nodes alone so
 // that no HTML from a message reaches the page
 
-import { chatNodes } from "../../utils/chatMarkup";
+import { chatNodes, hasSpoiler, maskSpoilers } from "../../utils/chatMarkup";
 import { loadChatParser } from "../../utils/chatParser";
 
 import { format } from "date-fns";
@@ -42,27 +42,6 @@ const splitLinks = (text) => {
   });
   parts.push({ text: plain });
   return parts.filter((part) => part.url || part.text);
-};
-
-const SPOILER = "||";
-const MASK = "▮▮▮▮";
-
-// Whether the text has other marks, which can change which of the spoilers' go
-// together, or one that goes with no other, as when it was cut short
-const isAmbiguous = (text) =>
-  /[`\\<>#*_~[]|https?:\/\//i.test(text) ||
-  text.split(SPOILER).length % 2 === 0;
-
-// Text without its spoilers, for when it can't be parsed. Where it isn't clear
-// which marks go together, all from the first on is hidden
-const maskSpoilers = (text) => {
-  const start = text.indexOf(SPOILER);
-  if (start < 0) {
-    return text;
-  }
-  return isAmbiguous(text)
-    ? text.slice(0, start) + MASK
-    : text.replace(/\|\|[^]+?\|\|/g, MASK);
 };
 
 // The nodes that only put an element around their children
@@ -126,7 +105,7 @@ export default {
     drawPlain(h) {
       const { content } = this.message;
       let text = String(this.message.text || "");
-      if (content && content.includes(SPOILER)) {
+      if (content && hasSpoiler(content)) {
         text = this.isUnparsed ? maskSpoilers(text) : "…";
       }
       return splitLinks(text).map(({ url, text }) =>
