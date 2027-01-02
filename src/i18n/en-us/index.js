@@ -423,6 +423,7 @@ export default {
   "Skip to End on Load": "Skip to End on Load",
   "Smaller Text": "Smaller Text",
   Spectator: "Spectator",
+  Spoiler: "Spoiler",
   Spotlight: "Spotlight",
   "Stack Counts": "Stack Counts",
   "Start from Current Position": "Start from Current Position",
@@ -925,7 +926,7 @@ export default {
     discordGameSignIn: "Sign in with Discord to start a game there.",
     discordGames:
       "Casual games played at your own pace in the Tak Discord server. Unrated and untimed, with one chat open to everyone.",
-    edited: "edited",
+    edited: "(edited)",
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",
     followsColor: "Same as {color}",

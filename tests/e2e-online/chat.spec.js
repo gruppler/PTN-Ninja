@@ -522,6 +522,271 @@ test("messages show who said them, edits and links", async ({ page }) => {
   );
 });
 
+/** A game's chat holding one message, and that message's text on the page */
+async function openMessage(page, data) {
+  const id = await seedGame();
+  await seedChat(id, { id: `${id}-1`, ...data });
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  const text = chat(page).locator(".chat-text");
+  await expect(text).toHaveCount(1, { timeout: TIMEOUT });
+  return text;
+}
+
+test("formatting is drawn", async ({ page }) => {
+  const text = await openMessage(page, {
+    text: "plain",
+    content: [
+      "# Heading",
+      "**bold** *italic* __underline__ ~~strike~~ `code` ||spoiler||",
+      "> quote",
+      "```js\nblock\n```",
+      "[link](https://example.com/a) **bold *both***",
+      "<t:1700000000> <:tak:5> <@2> @everyone",
+    ].join("\n"),
+    mentions: { users: { 2: "Black" } },
+  });
+  for (const [mark, content] of [
+    ["heading", "Heading"],
+    ["italic", ["italic", "both"]],
+    ["bold", ["bold", "bold both"]],
+    ["underline", "underline"],
+    ["strike", "strike"],
+    ["code", "code"],
+    ["spoiler", "spoiler"],
+    ["quote", "quote"],
+    ["code-block", "block"],
+    ["link", "link"],
+  ]) {
+    await expect(text.locator(`.chat-${mark}`)).toHaveText(content);
+  }
+  await expect(text).toContainText(":tak: @Black @everyone");
+  await expect(text).not.toContainText("<t:");
+
+  // A heading is as large as the text around it
+  const style = (locator, name) =>
+    locator.evaluate((el, name) => getComputedStyle(el)[name], name);
+  const heading = text.locator(".chat-heading");
+  expect(await style(heading, "fontSize")).toBe(await style(text, "fontSize"));
+  expect(Number(await style(heading, "fontWeight"))).toBeGreaterThan(400);
+});
+
+test("a spoiler hides until pressed, with a click or the keyboard", async ({
+  page,
+}) => {
+  const text = await openMessage(page, {
+    text: "spoilers",
+    content:
+      "||one https://example.com/a|| ||two|| ||three|| ||```\nfour\n```||",
+  });
+  const spoilers = text.locator(".chat-spoiler");
+  await expect(spoilers).toHaveCount(4);
+  const shown = text.locator(".chat-spoiler--shown");
+  const words = ["one", "two", "three", "four"].map((word) =>
+    text.getByText(word)
+  );
+  for (const [i, word] of words.entries()) {
+    await expect(word).toBeHidden();
+    await expect(spoilers.nth(i)).toHaveAttribute("role", "button");
+    await expect(spoilers.nth(i)).toHaveAttribute("tabindex", "0");
+    await expect(spoilers.nth(i)).toHaveAttribute("aria-label", "Spoiler");
+  }
+  await expect(shown).toHaveCount(0);
+
+  // Pressing it where its link is doesn't follow the link
+  let popups = 0;
+  page.on("popup", () => popups++);
+  await spoilers.nth(0).click();
+  await expect(shown).toHaveCount(1);
+  await expect(words[0]).toBeVisible();
+  await expect(text.locator("a")).toBeVisible();
+
+  // Nor does a key reach the game
+  const isPlaying = () =>
+    page.evaluate(() => window.app.$store.state.ui.playing);
+  expect(await isPlaying()).toBe(false);
+  await spoilers.nth(1).press("Enter");
+  await expect(words[1]).toBeVisible();
+  await spoilers.nth(2).press("Space");
+  await expect(words[2]).toBeVisible();
+  expect(await isPlaying()).toBe(false);
+  await expect(words[3]).toBeHidden();
+  await spoilers.nth(3).click();
+  await expect(words[3]).toBeVisible();
+
+  // They stay so
+  await spoilers.nth(1).click();
+  await expect(shown).toHaveCount(4);
+  await expect(text.getByRole("button")).toHaveCount(0);
+  expect(popups).toBe(0);
+});
+
+test("a code block keeps its line breaks and doesn't wrap", async ({
+  page,
+}) => {
+  const code = `first\n  second ${"long ".repeat(100)}end`;
+  const text = await openMessage(page, {
+    text: code,
+    content: `\`\`\`\n${code}\n\`\`\`\nafter`,
+  });
+  const block = text.locator(".chat-code-block");
+  await expect(block).toHaveCount(1);
+  expect(await block.evaluate((el) => el.textContent)).toBe(code);
+  await expect(block).toHaveCSS("white-space", "pre");
+  const { scrollWidth, clientWidth } = await block.evaluate(
+    ({ scrollWidth, clientWidth }) => ({ scrollWidth, clientWidth })
+  );
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  // It's the block that scrolls, not the list
+  expect(
+    await chat(page)
+      .locator(".scroll")
+      .evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBe(0);
+  // The line break that ends it doesn't leave an empty line
+  expect(await text.evaluate((el) => el.lastChild.textContent)).toBe("after");
+});
+
+test("a masked link shows its label and goes to its address in a new tab", async ({
+  page,
+}) => {
+  const url = "https://example.com/a?b=c";
+  const text = await openMessage(page, {
+    text: url,
+    content: `See [the **label**](${url})`,
+  });
+  const link = text.locator("a.chat-link");
+  await expect(link).toHaveText("the label");
+  await expect(text).toHaveText("See the label");
+  await expect(link).toHaveAttribute("href", url);
+  await expect(link).toHaveAttribute("title", url);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});
+
+test("markup in a message stays text", async ({ page }) => {
+  let dialogs = 0;
+  page.on("dialog", (dialog) => {
+    dialogs++;
+    dialog.dismiss();
+  });
+  const sources = [
+    "<img src=x onerror=alert(1)>",
+    "[x](javascript:alert(1))",
+    // Says when the formatting is in
+    "**drawn**",
+  ];
+  const id = await seedGame();
+  for (const [i, source] of sources.entries()) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text: source,
+      content: source,
+      createdAt: new Date(Date.now() - 10000 + i * 1000),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  const texts = chat(page).locator(".chat-text");
+  await expect(texts).toHaveText([sources[0], sources[1], "drawn"], {
+    timeout: TIMEOUT,
+  });
+  await expect(texts.locator("img, a")).toHaveCount(0);
+  expect(dialogs).toBe(0);
+});
+
+test("a message from before formatting looks as it did", async ({ page }) => {
+  const source = "**See** https://ptn.ninja/g/1?a=b&c=d.\n||this||";
+  const text = await openMessage(page, { text: source });
+  const link = text.locator("a");
+  await expect(link).toHaveText("https://ptn.ninja/g/1?a=b&c=d");
+  await expect(link).toHaveAttribute("href", "https://ptn.ninja/g/1?a=b&c=d");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(await text.evaluate((el) => el.textContent)).toBe(source);
+  await expect(text.locator(":not(a)")).toHaveCount(0);
+});
+
+test("formatting that makes the chat taller leaves it at its end", async ({
+  page,
+}) => {
+  // The parser comes once the messages are on screen as plain text
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route(/chat-parser/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const id = await seedGame();
+  for (let i = 0; i < 20; i++) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text: `Message ${i}`,
+      content: `\`\`\`\nMessage ${i}\na\nb\n\`\`\``,
+      createdAt: new Date(Date.now() - 60000 + i * 1000),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(chat(page).locator(".chat-text")).toHaveCount(20, {
+    timeout: TIMEOUT,
+  });
+  await expect(chat(page).locator(".chat-code-block")).toHaveCount(0);
+  release();
+  await expect(chat(page).locator(".chat-code-block")).toHaveCount(20, {
+    timeout: TIMEOUT,
+  });
+  await expect
+    .poll(() =>
+      chat(page)
+        .locator(".scroll")
+        .evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+    )
+    .toBeLessThanOrEqual(1);
+});
+
+test("an edited message says so at the end of its last line", async ({
+  page,
+}) => {
+  const id = await seedGame();
+  for (const [i, editedAt] of [null, new Date()].entries()) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text: "Hello",
+      content: "**Hello**",
+      editedAt,
+      // (too far apart to be grouped)
+      createdAt: new Date(Date.now() - (2 - i) * 480000),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  const messages = chat(page).locator(".chat-message");
+  await expect(messages.locator(".chat-bold")).toHaveCount(2, {
+    timeout: TIMEOUT,
+  });
+  const mark = messages.nth(1).locator(".chat-edited");
+  await expect(mark).toHaveText("(edited)");
+  await expect(chat(page).locator(".chat-edited")).toHaveCount(1);
+
+  const text = await messages.nth(1).locator(".chat-bold").boundingBox();
+  const edited = await mark.boundingBox();
+  expect(edited.x).toBeGreaterThanOrEqual(text.x + text.width - 1);
+  expect(edited.y).toBeGreaterThanOrEqual(text.y);
+  expect(edited.y + edited.height).toBeLessThanOrEqual(
+    text.y + text.height + 1
+  );
+  // So it takes no height
+  const heights = await messages.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().height)
+  );
+  expect(heights[1]).toBe(heights[0]);
+});
+
 test("one author's messages in quick succession are grouped", async ({
   page,
 }) => {

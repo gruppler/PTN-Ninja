@@ -60,22 +60,16 @@
                 <div v-if="i" class="chat-said" data-test="chat-said">
                   {{ message.name }}, {{ absoluteTime(message) }}
                 </div>
-                <div class="chat-text">
-                  <template v-for="(part, j) in message.parts">
-                    <a
-                      v-if="part.url"
-                      :key="j"
-                      :href="part.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      >{{ part.url }}</a
-                    >
-                    <template v-else>{{ part.text }}</template>
-                  </template>
-                </div>
-                <div v-if="message.editedAt" class="chat-edited">
-                  {{ $t("hint.edited") }}
-                </div>
+                <ChatText
+                  :message="message"
+                  :user-id="(user && user.discordId) || null"
+                  @hook:updated="stayAtEnd"
+                />
+                <span
+                  v-if="message.editedAt"
+                  class="chat-edited"
+                  v-text="` ${$t('hint.edited')}`"
+                />
               </div>
             </q-chat-message>
           </template>
@@ -146,6 +140,7 @@
 </template>
 
 <script>
+import ChatText from "../chat/ChatText";
 import Linenum from "../PTN/Linenum";
 import Ply from "../PTN/Ply";
 import PlayerAvatar from "../general/PlayerAvatar";
@@ -158,50 +153,12 @@ import { format, formatDistanceToNow } from "date-fns";
 const GROUP_MS = 7 * 6e4;
 // How near the end of the list still counts as reading its end
 const END_SLACK = 8;
-const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
-const PUNCTUATION = /["'.,:;!?\]}]/;
 
 // Who sent a message: a Discord account or, without its id, a name
 const authorOf = ({ discordId, name }) =>
   discordId ? `id:${discordId}` : `name:${name}`;
 
 const isSameDay = (a, b) => a.toDateString() === b.toDateString();
-
-const countOf = (text, char) => text.split(char).length - 1;
-
-// A URL without the punctuation that ends a sentence around it. A closing
-// bracket is the URL's if it closes one of the URL's own
-const trimURL = (url) => {
-  let end = url.length;
-  while (
-    PUNCTUATION.test(url[end - 1]) ||
-    (url[end - 1] === ")" &&
-      countOf(url.slice(0, end), ")") > countOf(url.slice(0, end), "("))
-  ) {
-    end--;
-  }
-  return url.slice(0, end);
-};
-
-// Text as the parts that are URLs and the parts between them
-const splitLinks = (text) => {
-  const parts = [];
-  let plain = "";
-  String(text || "")
-    .split(URL_PATTERN)
-    .forEach((part, i) => {
-      const url = i % 2 ? trimURL(part) : "";
-      // Not a scheme with nothing after it
-      if (/^https?:\/\/./i.test(url)) {
-        parts.push({ text: plain }, { url });
-        plain = part.slice(url.length);
-      } else {
-        plain += part;
-      }
-    });
-  parts.push({ text: plain });
-  return parts.filter((part) => part.url || part.text);
-};
 
 // What's left of a draft once `sent` has been, which goes without the space
 // around it
@@ -217,7 +174,7 @@ const withoutSent = (draft, sent) => {
 
 export default {
   name: "DiscordChat",
-  components: { Linenum, Ply, PlayerAvatar },
+  components: { ChatText, Linenum, Ply, PlayerAvatar },
   mixins: [account],
   data() {
     return {
@@ -319,7 +276,7 @@ export default {
           group = this.group(message);
           rows.push(group);
         }
-        group.messages.push({ ...message, parts: splitLinks(message.text) });
+        group.messages.push(message);
         previous = message;
       });
       return rows;
@@ -442,13 +399,6 @@ export default {
 
 <style lang="scss">
 .discord-chat {
-  .chat-text {
-    white-space: pre-wrap;
-    word-break: break-word;
-    a {
-      color: inherit;
-    }
-  }
   // The author, then when the first message was sent. A long name is cut short
   .q-message-name {
     display: flex;
@@ -468,6 +418,9 @@ export default {
   .chat-edited {
     font-size: 0.75rem;
     opacity: 0.6;
+  }
+  .chat-edited {
+    white-space: nowrap;
   }
   // As large as its bubble, for its title
   .chat-message {

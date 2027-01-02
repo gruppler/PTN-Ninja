@@ -102,9 +102,9 @@ module.exports = function (ctx) {
           process: require.resolve("process/browser"),
         };
 
-        // three.js is for the 3D board alone, and CodeMirror for the PTN
-        // editor: fail the build if either ends up in a script the page loads
-        // at the start
+        // three.js is for the 3D board alone, CodeMirror for the PTN editor, and
+        // the Discord Markdown parser for the chat: fail the build if any ends up
+        // in a script the page loads at the start
         const lazyLibraries = [
           {
             name: "three.js",
@@ -115,6 +115,11 @@ module.exports = function (ctx) {
             name: "CodeMirror",
             pattern: new RegExp(inNodeModules(CODEMIRROR_PACKAGES)),
             chunk: "the PTN editor's own chunk",
+          },
+          {
+            name: "The Discord Markdown parser",
+            pattern: new RegExp(inNodeModules(["discord-markdown-parser"])),
+            chunk: "the chat parser's own chunk",
           },
         ];
         cfg.plugins.push({
