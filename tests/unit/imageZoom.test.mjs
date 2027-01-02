@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   MAX_SCALE,
   MIN_SCALE,
+  pinchTo,
   swipeStep,
   zoomTo,
 } from "../../src/utils/imageZoom.js";
@@ -32,6 +33,31 @@ test("zoom stops at 1 and 8, and 1 is centred", () => {
   assert.deepEqual(zoomTo(view(8, 20, 40), 12, point(5, 5)), view(8, 20, 40));
   assert.deepEqual(zoomTo(view(2, 30, 40), 1, point(100, 50)), view(1, 0, 0));
   assert.deepEqual(zoomTo(view(2, 30, 40), 0.1, point(9, 9)), view(1, 0, 0));
+});
+
+test("a pinch zooms by its spread, about its centre, and moves with it", () => {
+  const pinch = (distance, x, y) => ({ distance, centre: point(x, y) });
+  // Spread in place: as zooming about that point
+  assert.deepEqual(
+    pinchTo(view(1, 0, 0), pinch(100, 100, 50), pinch(200, 100, 50)),
+    view(2, -100, -50)
+  );
+  // Moved without spreading: a drag
+  assert.deepEqual(
+    pinchTo(view(2, -100, -50), pinch(80, 10, 10), pinch(80, 40, -10)),
+    view(2, -70, -70)
+  );
+  // Both: what was under the old centre, (20 - 10) / 2 = 5 from the image's
+  // own, is under the new one
+  assert.deepEqual(
+    pinchTo(view(2, 10, 0), pinch(100, 20, 0), pinch(200, 50, 30)),
+    view(4, 30, 30)
+  );
+  // And no further than the limits
+  assert.deepEqual(
+    pinchTo(view(2, 10, 20), pinch(100, 0, 0), pinch(10, 30, 0)),
+    view(1, 0, 0)
+  );
 });
 
 test("a swipe is long and sideways", () => {

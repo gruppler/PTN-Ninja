@@ -87,7 +87,7 @@
                   :broken="broken"
                   @open="openViewer"
                   @reveal="$set(revealed, $event, true)"
-                  @broken="setBroken(message, $event)"
+                  @broken="setBroken"
                   @loaded="$delete(brokenURLs, $event)"
                   @hook:updated="stayAtEnd"
                 />
@@ -163,7 +163,12 @@
         />
       </div>
     </div>
-    <ImageViewer v-model="isViewing" :images="gallery" :start="viewedID" />
+    <ImageViewer
+      v-model="isViewing"
+      :images="gallery"
+      :start="viewedID"
+      @broken="setBroken"
+    />
   </div>
 </template>
 
@@ -459,8 +464,10 @@ export default {
       this.viewedID = id;
       this.isViewing = true;
     },
-    setBroken({ images }, id) {
-      const { url } = images.find((image) => image.id === id);
+    setBroken(id) {
+      const { url } = this.messages
+        .flatMap(({ images }) => images)
+        .find((image) => image.id === id);
       this.$set(this.brokenURLs, id, url);
     },
     updateTimer() {
@@ -478,7 +485,6 @@ export default {
       this.draftResets += 1;
       this.revealed = {};
       this.brokenURLs = {};
-      this.isViewing = false;
       this.isAtEnd = true;
     },
   },

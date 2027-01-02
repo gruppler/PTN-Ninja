@@ -1582,6 +1582,21 @@ const gameState = (page) =>
     };
   });
 
+/** Record the game and UI actions dispatched from now on */
+const recordActions = (page) =>
+  page.evaluate(() => {
+    window.actions = [];
+    window.app.$store.subscribeAction(({ type }) => {
+      if (/^(game|ui)\//.test(type)) {
+        window.actions.push(type);
+      }
+    });
+  });
+const recordedActions = (page) => page.evaluate(() => window.actions);
+const cancelledMoves = async (page) =>
+  (await recordedActions(page)).filter((type) => type === "game/CANCEL_MOVE")
+    .length;
+
 test("pressing an image opens it in the viewer, at its place", async ({
   page,
 }) => {
@@ -1698,11 +1713,12 @@ test("the wheel, the buttons and a double-click zoom; dragging pans; the percent
   expect(wheeled.y).toBeCloseTo(-50 * (wheeled.scale - 1), 0);
 
   await page.mouse.down();
-  await page.mouse.move(centre.x + 130, centre.y + 10, { steps: 3 });
+  // Far enough to be a swipe, if it weren't zoomed
+  await page.mouse.move(centre.x + 190, centre.y + 10, { steps: 3 });
   await page.mouse.up();
   const dragged = await view(page);
   expect(dragged.scale).toBe(wheeled.scale);
-  expect(dragged.x).toBeCloseTo(wheeled.x + 30, 0);
+  expect(dragged.x).toBeCloseTo(wheeled.x + 90, 0);
   expect(dragged.y).toBeCloseTo(wheeled.y - 40, 0);
   await expectShown(page, "a.png", "1 / 3");
 
@@ -1751,9 +1767,189 @@ test("Escape closes it, and the game hasn't moved", async ({ page }) => {
   await expect.poll(async () => (await view(page)).scale).toBe(3.375);
   expect(await gameState(page)).toEqual(before);
 
+  await recordActions(page);
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toHaveCount(0);
+  expect(await cancelledMoves(page)).toBe(0);
   expect(await gameState(page)).toEqual(before);
+});
+
+test("Escape held down past the viewer closing isn't the game's", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await recordActions(page);
+  const hold = async () => {
+    await openViewer(page, 1);
+    await page.keyboard.down("Escape");
+    await expect(viewer(page)).toHaveCount(0);
+    await page.waitForTimeout(500);
+  };
+  await hold();
+  for (let i = 0; i < 3; i++) {
+    // (a repeat, as it's still down)
+    await page.keyboard.down("Escape");
+  }
+  expect(await cancelledMoves(page)).toBe(0);
+  await page.keyboard.up("Escape");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => cancelledMoves(page)).toBe(1);
+
+  // Nor is it waited for once the window has lost the focus, and the keyup
+  await hold();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.down("Escape");
+  await expect.poll(() => cancelledMoves(page)).toBe(2);
+});
+
+test("a hotkey with a modifier is the browser's, not the game's", async ({
+  page,
+}) => {
+  await openGallery(page);
+  // From the middle, there's somewhere to go either way
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/PREV", { half: false })
+  );
+  const before = await gameState(page);
+  await openViewer(page, 1);
+  await page.keyboard.press("+");
+  await recordActions(page);
+  for (const key of [
+    "Control+ArrowLeft",
+    "Control+ArrowRight",
+    "Control+ArrowUp",
+    "Control+z",
+    "Control+Shift+z",
+    "Alt+\\",
+    "Control+g",
+  ]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(200);
+    expect.soft(await recordedActions(page), key).toEqual([]);
+    await page.evaluate(() => (window.actions = []));
+  }
+  expect.soft(await gameState(page)).toEqual(before);
+  await expect.soft(page.locator(".q-dialog")).toHaveCount(1);
+
+  // The browser's zoom and the like still work, and the viewer's don't
+  const isLeft = await page.evaluate(() =>
+    ["0", "-", "r", "c"].map((key) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    )
+  );
+  expect(isLeft).toEqual([true, true, true, true]);
+  await expectShown(page, "b.png", "2 / 3");
+  expect((await view(page)).scale).toBe(1.5);
+});
+
+test("the viewer and its keys go with the Chat tab", async ({ page }) => {
+  await openGallery(page);
+  const openTab = (tab) => dispatchUI(page, ["textTab", tab]);
+  const expectGameKeys = async () => {
+    const before = await gameState(page);
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(() => gameState(page)).not.toEqual(before);
+  };
+  await openViewer(page, 1);
+  await openTab("notes");
+  await expect(viewer(page)).toHaveCount(0);
+  await expectGameKeys();
+
+  // Also as it's closing
+  await openTab("chat");
+  await openViewer(page, 1);
+  await page.keyboard.press("Escape");
+  await openTab("notes");
+  await page.waitForTimeout(500);
+  await expectGameKeys();
+});
+
+test("a drag ends even if its end isn't heard", async ({ page }) => {
+  await openGallery(page);
+  await openViewer(page, 0);
+  await page.keyboard.press("+");
+  const stage = viewer(page).locator(".viewer-stage");
+  const { x, y, width, height } = await stage.boundingBox();
+  const press = async () => {
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await expect(stage).toHaveClass(/panning/);
+  };
+  const still = { scale: 1.5, x: 0, y: 0 };
+
+  await press();
+  // (which it's captured with)
+  await page.mouse.move(x + width / 2 + 10, y + height / 2);
+  await stage.evaluate((el) => el.releasePointerCapture(1));
+  await page.mouse.move(x + width / 2 + 40, y + height / 2, { steps: 2 });
+  expect.soft(await view(page)).toEqual({ ...still, x: 10 });
+  await expect.soft(stage).not.toHaveClass(/panning/);
+  await page.mouse.up();
+  await page.keyboard.press("0");
+  await page.keyboard.press("+");
+
+  // The button was let go where the page couldn't hear it
+  await press();
+  await stage.evaluate((el) =>
+    el.dispatchEvent(
+      new PointerEvent("pointermove", {
+        pointerId: 1,
+        pointerType: "mouse",
+        buttons: 0,
+        clientX: 10,
+        clientY: 10,
+        bubbles: true,
+      })
+    )
+  );
+  expect.soft(await view(page)).toEqual(still);
+  await expect.soft(stage).not.toHaveClass(/panning/);
+});
+
+test("an image that fails in the viewer leaves it, and is a link in the chat", async ({
+  page,
+}) => {
+  const lost = chatImage({ name: "lost.png" });
+  const fine = chatImage({ name: "fine.png" });
+  const requests = await routeImages(page, {
+    exists: (url) => url !== lost.url,
+  });
+  const id = await seedGame();
+  const now = Date.now();
+  await Promise.all(
+    Array.from({ length: 60 }, (_, i) =>
+      seedChat(id, {
+        id: `${id}-${i}`,
+        discordId: String(i),
+        text: `Message ${i}`,
+        createdAt: new Date(now - 100000 + i * 1000),
+        ...(!i && { images: [lost] }),
+        ...(i === 59 && { images: [fine] }),
+      })
+    )
+  );
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(images(page)).toHaveCount(2, { timeout: TIMEOUT });
+  await expect(images(page).nth(1)).toBeInViewport();
+  await openViewer(page, 1);
+  await expectShown(page, "fine.png", "2 / 2");
+  // Too far up the chat to have been fetched there
+  expect(requests).not.toContain(lost.url);
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(place(page)).toHaveCount(0, { timeout: TIMEOUT });
+  await expect(shown(page)).toHaveAttribute("alt", "fine.png");
+  await expect(imageLinks(page)).toHaveText("lost.png");
+  expect(await brokenImages(page)).toEqual([lost.id]);
 });
 
 test("Escape closes only a menu that's open over the viewer", async ({
@@ -1781,14 +1977,7 @@ test("typing a hotkey's letter does nothing to the game or its dialogs", async (
 }) => {
   await openGallery(page);
   await openViewer(page, 1);
-  await page.evaluate(() => {
-    window.actions = [];
-    window.app.$store.subscribeAction(({ type }) => {
-      if (/^(game|ui)\//.test(type)) {
-        window.actions.push(type);
-      }
-    });
-  });
+  await recordActions(page);
   const address = page.url();
   for (const key of [
     ..."abcdehilmnopqrsvwx123`[];/\\'",
@@ -1798,7 +1987,7 @@ test("typing a hotkey's letter does nothing to the game or its dialogs", async (
     await page.keyboard.press(key);
   }
   await page.waitForTimeout(500);
-  expect(await page.evaluate(() => window.actions)).toEqual([]);
+  expect(await recordedActions(page)).toEqual([]);
   expect(page.url()).toBe(address);
   await expect(page.locator(".q-dialog")).toHaveCount(1);
   await expectShown(page, "b.png", "2 / 3");

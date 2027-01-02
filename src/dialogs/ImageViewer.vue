@@ -107,6 +107,7 @@
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
         @pointercancel="onPointerUp"
+        @lostpointercapture="onPointerUp"
         @dblclick="onDoubleClick"
       >
         <!-- With a key, so that the image before isn't shown as this one loads,
@@ -121,6 +122,7 @@
           referrerpolicy="no-referrer"
           draggable="false"
           :src="current.src"
+          @error="onError"
         />
         <template v-if="isGallery">
           <q-btn
@@ -167,6 +169,7 @@ import {
   MAX_SCALE,
   MIN_SCALE,
   ZOOM_STEP,
+  pinchTo,
   swipeStep,
   zoomTo,
 } from "../utils/imageZoom";
@@ -263,6 +266,12 @@ export default {
     close() {
       this.$emit("input", false);
     },
+    // Unless it's from the image before, which was still loading
+    onError({ target }) {
+      if (this.current && target.getAttribute("src") === this.current.src) {
+        this.$emit("broken", this.current.id);
+      }
+    },
     reset() {
       this.scale = MIN_SCALE;
       this.x = 0;
@@ -301,14 +310,38 @@ export default {
     unlisten() {
       window.removeEventListener("keydown", this.onKeydown, true);
     },
-    // No key reaches the game but those with a modifier, which may be the
-    // browser's
+    // Escape closes this as it goes down. Its repeats aren't the game's either,
+    // for as long as it's held, which may be longer than closing takes
+    holdEscape() {
+      window.addEventListener("keydown", this.onEscapeHeld, true);
+      window.addEventListener("keyup", this.releaseEscape, true);
+      window.addEventListener("blur", this.releaseEscape);
+    },
+    onEscapeHeld(event) {
+      if (event.key === "Escape") {
+        if (event.repeat) {
+          event.stopImmediatePropagation();
+        } else {
+          // Pressed again, so it was let go unheard
+          this.releaseEscape(event);
+        }
+      }
+    },
+    releaseEscape({ type, key }) {
+      if (type !== "keyup" || key === "Escape") {
+        this.stopHoldingEscape();
+      }
+    },
+    stopHoldingEscape() {
+      window.removeEventListener("keydown", this.onEscapeHeld, true);
+      window.removeEventListener("keyup", this.releaseEscape, true);
+      window.removeEventListener("blur", this.releaseEscape);
+    },
+    // No key reaches the game. One with a modifier does nothing here, but may
+    // be the browser's, so what it does there isn't prevented
     onKeydown(event) {
       const { key, target } = event;
       if (
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
         key === "Tab" ||
         // A button's own. After a click, what has focus is within the button,
         // which vue-shortkey wouldn't leave alone
@@ -320,6 +353,9 @@ export default {
         return;
       }
       event.stopImmediatePropagation();
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
       const action = {
         ArrowLeft: () => this.go(-1),
         ArrowRight: () => this.go(1),
@@ -327,7 +363,10 @@ export default {
         "=": () => this.zoomBy(ZOOM_STEP),
         "-": () => this.zoomBy(1 / ZOOM_STEP),
         0: this.reset,
-        Escape: this.close,
+        Escape: () => {
+          this.close();
+          this.holdEscape();
+        },
       }[key];
       if (action) {
         event.preventDefault();
@@ -363,14 +402,16 @@ export default {
       if (!last) {
         return;
       }
+      if (event.pointerType === "mouse" && !event.buttons) {
+        // Its button was let go unheard
+        this.onPointerUp(event);
+        return;
+      }
       const point = { x: event.clientX, y: event.clientY };
       this.pointers.set(event.pointerId, point);
       if (this.pinch) {
-        // Follow the pinch's centre, and zoom about it by its spread
         const pinch = this.pinchState();
-        this.x += pinch.centre.x - this.pinch.centre.x;
-        this.y += pinch.centre.y - this.pinch.centre.y;
-        this.zoomBy(pinch.distance / this.pinch.distance, pinch.centre);
+        Object.assign(this, pinchTo(this, this.pinch, pinch));
         this.pinch = pinch;
       } else if (this.pointers.size === 1 && this.scale > MIN_SCALE) {
         this.x += point.x - last.x;
@@ -403,8 +444,14 @@ export default {
     this.pinch = null;
     this.swipeStart = null;
   },
+  // Quasar's dialog drops what it was waiting to do, as to say that it's hidden
+  deactivated() {
+    this.unlisten();
+    this.stopHoldingEscape();
+  },
   beforeDestroy() {
     this.unlisten();
+    this.stopHoldingEscape();
   },
 };
 </script>

@@ -25,6 +25,19 @@ export const zoomTo = ({ scale, x, y }, next, point) => {
   };
 };
 
+// An image's transform after two fingers went `from` one distance apart and
+// centre `to` another: moved with the centre, and zoomed about it by the spread
+export const pinchTo = ({ scale, x, y }, from, to) =>
+  zoomTo(
+    {
+      scale,
+      x: x + to.centre.x - from.centre.x,
+      y: y + to.centre.y - from.centre.y,
+    },
+    (scale * to.distance) / from.distance,
+    to.centre
+  );
+
 // How many images on a finger that moved this far goes: 1, -1, or 0 if it was
 // too short or too steep to be a swipe
 export const swipeStep = (dx, dy) =>
