@@ -468,6 +468,7 @@ export default {
   "UI Options": "UI Options",
   "Un-Maximize": "Un-Maximize",
   Undo: "Undo",
+  unknownMention: "@unknown",
   "Unlock Position": "Unlock Position",
   Unrated: "Unrated",
   "Unplayed Pieces": "Unplayed Pieces",

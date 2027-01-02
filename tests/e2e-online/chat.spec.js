@@ -21,6 +21,12 @@ test.describe.configure({ timeout: 120000 });
 const TIMEOUT = 20000;
 const THREAD = { guildId: "1", channelId: "2", parentId: "3", exists: true };
 
+// One pixel
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64"
+);
+
 let counter = 0;
 const unique = () => `${Date.now()}${counter++}`;
 
@@ -416,14 +422,10 @@ test("a mirrored game's Chat tab shows the thread", async ({ page }) => {
 test("an author's avatar shows, or an identicon if it fails", async ({
   page,
 }) => {
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-    "base64"
-  );
   await page.route("https://cdn.test/**", (route) =>
     route.request().url().endsWith("good.png")
       ? route.fulfill({
-          body: png,
+          body: PNG,
           contentType: "image/png",
           headers: { "Access-Control-Allow-Origin": "*" },
         })
@@ -534,7 +536,27 @@ async function openMessage(page, data, options = {}) {
   return text;
 }
 
+/**
+ * Answer for Discord's custom emoji, with an image or as if there were none.
+ * Returns the addresses asked for
+ */
+async function routeEmoji(page, exists = true) {
+  const requests = [];
+  await page.route("https://cdn.discordapp.com/**", (route) => {
+    requests.push(route.request().url());
+    return exists
+      ? route.fulfill({
+          body: PNG,
+          contentType: "image/png",
+          headers: { "Access-Control-Allow-Origin": "*" },
+        })
+      : route.fulfill({ status: 404 });
+  });
+  return requests;
+}
+
 test("formatting is drawn", async ({ page }) => {
+  await routeEmoji(page, false);
   const text = await openMessage(page, {
     text: "plain",
     content: [
@@ -722,6 +744,174 @@ test("a spoiler is masked if the formatting can't be loaded", async ({
     { timeout: TIMEOUT }
   );
   await expect(chat(page)).not.toContainText("secret");
+});
+
+test("a mention shows the name it was stored with", async ({ page }) => {
+  const text = await openMessage(page, {
+    text: "plain",
+    content: "<@2> <@!3> <@&4> <#5> @everyone @here",
+    mentions: {
+      users: { 2: "Black", 3: "**White**" },
+      roles: { 4: "Players" },
+      channels: { 5: "tak-talk" },
+    },
+  });
+  const mentions = text.locator(".chat-mention");
+  await expect(mentions).toHaveText([
+    "@Black",
+    "@**White**",
+    "@Players",
+    "#tak-talk",
+    "@everyone",
+    "@here",
+  ]);
+  await expect(mentions.first()).toHaveCSS("font-weight", "400");
+});
+
+test("a mention of me stands out; someone else's doesn't", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  await seedChat(id, {
+    id: `${id}-1`,
+    text: "plain",
+    // A role that happens to have my id isn't me
+    content: `<@${discordId}> <@2> <@&${discordId}>`,
+    mentions: {
+      users: { [discordId]: "Me", 2: "Black" },
+      roles: { [discordId]: "Players" },
+    },
+  });
+  await openGame(page, id);
+  await openChat(page);
+  const mentions = chat(page).locator(".chat-mention");
+  await expect(mentions).toHaveText(["@Me", "@Black", "@Players"], {
+    timeout: TIMEOUT,
+  });
+  await expect(chat(page).locator(".chat-mention--me")).toHaveText(["@Me"]);
+  const [mine, other, role] = await mentions.evaluateAll((els) =>
+    els.map((el) => getComputedStyle(el).backgroundColor)
+  );
+  expect(mine).not.toBe(other);
+  expect(role).toBe(other);
+});
+
+test("a mention with no stored name reads @unknown", async ({ page }) => {
+  const text = await openMessage(page, {
+    text: "plain",
+    content: "<@2> <@&3> <#4>",
+  });
+  await expect(text.locator(".chat-mention")).toHaveText([
+    "@unknown",
+    "@unknown",
+    "@unknown",
+  ]);
+  await expect(text.locator(".chat-mention--me")).toHaveCount(0);
+});
+
+test("a custom emoji is its image, with its name as the alt text", async ({
+  page,
+}) => {
+  await routeEmoji(page);
+  const text = await openMessage(page, {
+    text: "plain",
+    content: "Hi <:tak:5> <a:spin:6>",
+  });
+  const emoji = text.locator("img.chat-emoji");
+  await expect(emoji).toHaveCount(2);
+  for (const [i, file, name] of [
+    [0, "5.webp", ":tak:"],
+    [1, "6.gif", ":spin:"],
+  ]) {
+    for (const [attribute, value] of [
+      ["src", `https://cdn.discordapp.com/emojis/${file}?size=48`],
+      ["alt", name],
+      ["title", name],
+      ["crossorigin", "anonymous"],
+      ["referrerpolicy", "no-referrer"],
+      ["loading", "lazy"],
+    ]) {
+      await expect(emoji.nth(i)).toHaveAttribute(attribute, value);
+    }
+    await expect
+      .poll(() => emoji.nth(i).evaluate((el) => el.naturalWidth))
+      .toBe(1);
+  }
+  await expect(text).not.toHaveClass(/chat-text--jumbo/);
+});
+
+test("an emoji that fails to load falls back to its name", async ({ page }) => {
+  const requests = await routeEmoji(page, false);
+  const text = await openMessage(page, {
+    text: "plain",
+    content: "Hi <:tak:5>, <:tak:5>",
+  });
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  await expect(text).toHaveText("Hi :tak:, :tak:", { timeout: TIMEOUT });
+  await expect(text.locator("img")).toHaveCount(0);
+});
+
+test("a message of only emoji is drawn larger", async ({ page }) => {
+  await routeEmoji(page);
+  const texts = await openTexts(page, ["<:tak:5> 🙂", "Hi <:tak:5> 🙂"]);
+  const emoji = texts.locator("img.chat-emoji");
+  await expect(emoji).toHaveCount(2, { timeout: TIMEOUT });
+  await expect(texts.nth(0)).toHaveClass(/chat-text--jumbo/);
+  await expect(texts.nth(1)).not.toHaveClass(/chat-text--jumbo/);
+  await expect(emoji.nth(0)).toHaveAttribute("src", /\/5\.webp\?size=96$/);
+  await expect(emoji.nth(1)).toHaveAttribute("src", /\/5\.webp\?size=48$/);
+  const sizes = await emoji.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().height)
+  );
+  expect(sizes[0]).toBeGreaterThan(sizes[1] * 1.5);
+  const fonts = await texts.evaluateAll((els) =>
+    els.map((el) => parseFloat(getComputedStyle(el).fontSize))
+  );
+  expect(fonts[0]).toBeGreaterThan(fonts[1] * 1.5);
+});
+
+test("a spoiler hides its mentions and emoji, which load once it's pressed", async ({
+  page,
+}) => {
+  const requests = await routeEmoji(page);
+  const text = await openMessage(page, {
+    text: "plain",
+    content: "<:tak:5> ||<@2> **<:spin:6>** x||",
+    mentions: { users: { 2: "Black" } },
+  });
+  const mention = text.locator(".chat-mention");
+  await expect(mention).toBeHidden();
+  await expect.poll(() => requests).toEqual([expect.stringContaining("/5.")]);
+  await expect(text.locator("img")).toHaveCount(1);
+  const spoiler = text.locator(".chat-spoiler");
+  const width = () =>
+    spoiler.evaluate((el) => el.getBoundingClientRect().width);
+  const hiddenWidth = await width();
+
+  await spoiler.click();
+  await expect(mention).toBeVisible();
+  await expect(spoiler.locator("img.chat-emoji")).toBeVisible();
+  await expect
+    .poll(() => requests)
+    .toEqual([expect.stringContaining("/5."), expect.stringContaining("/6.")]);
+  // Nothing moves
+  expect(await width()).toBeCloseTo(hiddenWidth, 0);
+});
+
+test.describe("in another locale", () => {
+  test.use({ locale: "de-DE", timezoneId: "Europe/Berlin" });
+
+  test("a timestamp is in the reader's locale and time", async ({ page }) => {
+    const text = await openMessage(page, {
+      text: "plain",
+      content: "At <t:1700000000:R>",
+    });
+    const time = text.locator("time");
+    await expect(time).toHaveText("14.11.2023, 23:13");
+    await expect(time).toHaveAttribute(
+      "title",
+      /^Dienstag, 14\. November 2023.* 23:13$/
+    );
+  });
 });
 
 test("a code block keeps its line breaks and doesn't wrap", async ({

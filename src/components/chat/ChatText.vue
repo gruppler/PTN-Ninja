@@ -2,10 +2,13 @@
 // The text of a Discord message with its formatting, drawn from nodes alone so
 // that no HTML from a message reaches the page
 
-import { chatNodes, hasSpoiler, maskSpoilers } from "../../utils/chatMarkup";
+import {
+  chatNodes,
+  hasSpoiler,
+  isOnlyEmoji,
+  maskSpoilers,
+} from "../../utils/chatMarkup";
 import { loadChatParser } from "../../utils/chatParser";
-
-import { format } from "date-fns";
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/i;
 const PUNCTUATION = /["'.,:;!?\]}]/;
@@ -54,6 +57,14 @@ const ELEMENTS = {
   heading: "div",
 };
 
+// What comes before each kind of mention's name, and where the message has the
+// names
+const MENTIONS = {
+  user: { prefix: "@", names: "users" },
+  role: { prefix: "@", names: "roles" },
+  channel: { prefix: "#", names: "channels" },
+};
+
 const BLOCKS = ["quote", "heading", "codeBlock"];
 
 const hasBlock = (nodes) =>
@@ -78,12 +89,20 @@ export default {
       isUnparsed: false,
       // Where in the nodes the spoilers are that have been pressed
       shownSpoilers: [],
+      // The ids of the emoji whose images couldn't be loaded
+      failedEmoji: [],
     };
+  },
+  computed: {
+    isJumbo() {
+      return Boolean(this.nodes) && isOnlyEmoji(this.nodes);
+    },
   },
   methods: {
     async parse() {
       const { content } = this.message;
       this.shownSpoilers = [];
+      this.failedEmoji = [];
       if (!content) {
         this.nodes = null;
         return;
@@ -112,21 +131,22 @@ export default {
         url ? this.drawLink(h, url, [url]) : text
       );
     },
-    drawNodes(h, nodes, path = "") {
+    // `isHidden` is whether they're in a spoiler that hasn't been pressed
+    drawNodes(h, nodes, path = "", isHidden = false) {
       return nodes.map((node, i) =>
         // A code block has ended its line already
         node.type === "break" && i && nodes[i - 1].type === "codeBlock"
           ? null
-          : this.drawNode(h, node, `${path}/${i}`)
+          : this.drawNode(h, node, `${path}/${i}`, isHidden)
       );
     },
-    drawNode(h, node, path) {
+    drawNode(h, node, path, isHidden) {
       const { type, children } = node;
       if (ELEMENTS[type]) {
         return h(
           ELEMENTS[type],
           { class: `chat-${type}` },
-          this.drawNodes(h, children, path)
+          this.drawNodes(h, children, path, isHidden)
         );
       }
       switch (type) {
@@ -138,13 +158,25 @@ export default {
           return this.drawLink(
             h,
             node.url,
-            this.drawNodes(h, children, path),
+            this.drawNodes(h, children, path, isHidden),
             node.url
           );
         case "spoiler":
-          return this.drawSpoiler(h, children, path);
+          return this.drawSpoiler(h, children, path, isHidden);
+        case "user":
+        case "role":
+        case "channel":
+        case "everyone":
+        case "here":
+          return this.drawMention(h, node);
+        case "emoji":
+          return this.drawEmoji(h, node, path, isHidden);
+        case "time":
+          return this.drawTime(h, node.date);
+        case "break":
+          return "\n";
         default:
-          return this.plainText(node);
+          return node.text || "";
       }
     },
     drawLink(h, href, children, title) {
@@ -157,7 +189,67 @@ export default {
         children
       );
     },
-    drawSpoiler(h, children, path) {
+    drawMention(h, { type, id }) {
+      let text = `@${type}`;
+      if (MENTIONS[type]) {
+        const { prefix, names } = MENTIONS[type];
+        const name = this.message.mentions[names][id];
+        text = name ? prefix + name : this.$t("unknownMention");
+      }
+      const isMe = type === "user" && id === this.userId;
+      return h(
+        "span",
+        { class: { "chat-mention": true, "chat-mention--me": isMe } },
+        [text]
+      );
+    },
+    drawEmoji(h, { id, name, animated }, path, isHidden) {
+      const text = `:${name}:`;
+      if (this.failedEmoji.includes(id)) {
+        return text;
+      }
+      if (isHidden) {
+        // Its place, so that nothing is asked for before it's shown
+        return h("span", { class: "chat-emoji" });
+      }
+      const file = `${id}.${animated ? "gif" : "webp"}`;
+      const size = this.isJumbo ? 96 : 48;
+      return h("img", {
+        // So that an error is never that of the emoji that was here before
+        key: `${path}:${id}`,
+        class: "chat-emoji",
+        attrs: {
+          alt: text,
+          title: text,
+          crossorigin: "anonymous",
+          referrerpolicy: "no-referrer",
+          loading: "lazy",
+          // Last, as setting it is what loads it
+          src: `https://cdn.discordapp.com/emojis/${file}?size=${size}`,
+        },
+        on: { error: () => this.failedEmoji.push(id) },
+      });
+    },
+    // In the reader's locale and time zone
+    drawTime(h, date) {
+      const inFull = { dateStyle: "full", timeStyle: "short" };
+      return h(
+        "time",
+        {
+          attrs: {
+            datetime: date.toISOString(),
+            title: date.toLocaleString([], inFull),
+          },
+        },
+        [
+          date.toLocaleString([], {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        ]
+      );
+    },
+    drawSpoiler(h, children, path, isHidden) {
       const isShown = this.shownSpoilers.includes(path);
       const show = () => this.shownSpoilers.push(path);
       return h(
@@ -199,33 +291,10 @@ export default {
           h(
             "span",
             { class: "chat-spoiler-content" },
-            this.drawNodes(h, children, path)
+            this.drawNodes(h, children, path, isHidden || !isShown)
           ),
         ]
       );
-    },
-    // What a node without an element of its own reads
-    plainText({ type, text, id, name, date }) {
-      const { users, roles, channels } = this.message.mentions;
-      switch (type) {
-        case "break":
-          return "\n";
-        case "user":
-          return users[id] ? `@${users[id]}` : `<@${id}>`;
-        case "role":
-          return roles[id] ? `@${roles[id]}` : `<@&${id}>`;
-        case "channel":
-          return channels[id] ? `#${channels[id]}` : `<#${id}>`;
-        case "everyone":
-        case "here":
-          return `@${type}`;
-        case "emoji":
-          return `:${name}:`;
-        case "time":
-          return format(date, this.$t("format.date-time-full"));
-        default:
-          return text || "";
-      }
     },
   },
   watch: {
@@ -234,7 +303,7 @@ export default {
   render(h) {
     return h(
       "div",
-      { class: "chat-text" },
+      { class: { "chat-text": true, "chat-text--jumbo": this.isJumbo } },
       this.nodes ? this.drawNodes(h, this.nodes) : this.drawPlain(h)
     );
   },
@@ -247,6 +316,10 @@ export default {
   display: inline;
   white-space: pre-wrap;
   word-break: break-word;
+  &--jumbo {
+    font-size: 2em;
+    line-height: 1.4;
+  }
 }
 .chat-link {
   color: inherit;
@@ -281,6 +354,27 @@ export default {
   white-space: pre;
   word-break: normal;
   overflow-x: auto;
+}
+.chat-mention {
+  padding: 0 2px;
+  border-radius: $generic-border-radius;
+  box-decoration-break: clone;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  &--me {
+    background: var(--q-color-primary);
+    color: var(--q-color-textDark);
+    body.primaryDark & {
+      color: var(--q-color-textLight);
+    }
+  }
+}
+// Of a fixed size, so that nothing moves once it loads
+.chat-emoji {
+  display: inline-block;
+  width: 1.375em;
+  height: 1.375em;
+  object-fit: contain;
+  vertical-align: middle;
 }
 .chat-spoiler {
   border-radius: $generic-border-radius;
