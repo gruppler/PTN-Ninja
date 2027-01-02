@@ -1753,7 +1753,7 @@ export const APPLY_REMOTE = function (
       const hasJustEnded = config.hasEnded === false && remoteConfig.hasEnded;
       commit("game/SET_CONFIG", { ...config, ...remoteConfig }, { root: true });
       mirrored = true;
-      if (hasJustEnded && !nextGameId && getters.canRematch) {
+      if (hasJustEnded && getters.canRematch) {
         if (!rematchNotices.has(this)) {
           rematchNotices.set(this, new Map());
         }

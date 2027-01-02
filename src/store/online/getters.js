@@ -148,15 +148,19 @@ export const isMyTurn = (state, getters) => {
 export const canAct = (state, getters) =>
   Boolean(getters.isMirrored && getters.mySeat && !getters.hasEnded);
 
-// Whether the user can ask takBot for a rematch: they played the current
-// mirrored game, it has ended, and its Discord thread is still there
-export const canRematch = (state, getters) =>
+// Whether the user can ask takBot for another game in the current one's thread:
+// they played this mirrored game, it has ended, and its thread is still there
+export const canFollowUp = (state, getters) =>
   Boolean(
     getters.isMirrored &&
       getters.hasEnded &&
       getters.discordUrl &&
       getters.discordSeat
   );
+
+// Whether they can ask for a rematch: that's of the thread's latest game
+export const canRematch = (state, getters) =>
+  getters.canFollowUp && !getters.nextGameId;
 
 // The tags a new game can take from a finished one
 const SETUP_TAGS = [
@@ -175,7 +179,7 @@ const SETUP_TAGS = [
 // (themselves, if they played both seats), and the options it says it had.
 // takBot doesn't mirror its reminder, and a starting position isn't repeated
 export const followUp = (state, getters) => {
-  if (!getters.canRematch) {
+  if (!getters.canFollowUp) {
     return null;
   }
   const { id, game } = state.currentGame;

@@ -1979,6 +1979,25 @@ test("a finished game offers New Game beside Rematch", async ({ page }) => {
   await expect(newGameItem(page)).toHaveCount(0);
 });
 
+test("a finished game whose thread has moved on offers New Game, not Rematch", async ({
+  page,
+}) => {
+  const { id } = await openFinished(page);
+  await setTakbotPlies(id, PLIES, {
+    ...ENDED,
+    discord: THREAD,
+    nextGameId: takbotGameID(),
+  });
+  await page.waitForFunction(
+    () => window.app.$store.getters["online/nextGameId"],
+    null,
+    { timeout: TIMEOUT }
+  );
+  await openShareMenu(page);
+  await expect(newGameItem(page)).toBeVisible();
+  await expect(rematchItem(page)).toHaveCount(0);
+});
+
 test("the form opens on that opponent, fixed, with that game's options", async ({
   page,
 }) => {

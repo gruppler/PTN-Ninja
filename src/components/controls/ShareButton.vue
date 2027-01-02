@@ -274,6 +274,8 @@ export default {
           // (REMATCH shows why it failed)
           action: () => this.$store.dispatch("online/REMATCH").catch(() => {}),
         });
+      }
+      if (this.$store.getters["online/canFollowUp"]) {
         actions.push({
           id: "new-discord-game",
           label: this.$t("New Game"),
