@@ -2929,6 +2929,9 @@ const openButton = (scope) => scope.getByRole("button", { name: "Open" });
 const movedOn = (page) =>
   chat(page).getByText("This thread has moved on to a new game.");
 
+const selectorRows = (page) =>
+  page.locator(".game-selector-options .game-selector-option");
+
 /** Write a seeded game again, its thread taken over by `nextGameId` */
 const moveOn = (id, nextGameId, discordId = "1", options = {}) =>
   seedTakbotGame(id, {
@@ -3114,10 +3117,65 @@ test("the next game is in the game selector at once, with its board", async ({
   await waitForGame(page, next);
 
   await page.locator(".game-selector .q-field__native").click();
-  const rows = page.locator(".game-selector-options .game-selector-option");
+  const rows = selectorRows(page);
   await expect(rows.first()).toContainText("Next1 vs Next2");
   await expect(rows.nth(1)).toContainText("Last1 vs Last2");
   await expect(rows.first().locator(".game-thumbnail")).toBeVisible();
+});
+
+/** Pick a game from the Game Selector's list by one of its players */
+async function pick(page, player) {
+  await page.locator(".game-selector .q-field__native").click();
+  await selectorRows(page).filter({ hasText: player }).click();
+}
+
+test("going back by the game selector offers the next, not a rematch", async ({
+  page,
+}) => {
+  const discordId = await signInConnected(page);
+  const mine = { players: ["Mine1", "Mine2"] };
+  const id = await seedGame(discordId, mine);
+  await openGame(page, id);
+  await selectOpened(page, await seedGame(discordId));
+  const next = await seedGame(discordId);
+  await moveOn(id, next, discordId, { ...ENDED, ...mine });
+
+  // (my own game is listed by who I play)
+  await pick(page, "Mine2");
+  await waitForGame(page, id);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(1500);
+  await expect(nextGameNotice(page)).toHaveCount(1);
+  await expect(rematchNotice(page)).toHaveCount(0);
+});
+
+test("a game left as soon as it's opened still has its board after a reload", async ({
+  page,
+}) => {
+  await openApp(page);
+  const next = await seedGame("1", { players: ["Next1", "Next2"] });
+  const id = await seedGame("1", {
+    players: ["Last1", "Last2"],
+    nextGameId: next,
+  });
+  await openGame(page, id);
+  await page.evaluate(
+    async ([id, next]) => {
+      const { dispatch } = window.app.$store;
+      await dispatch("online/OPEN_GAME", { id: next });
+      await dispatch("online/OPEN_GAME", { id });
+    },
+    [id, next]
+  );
+  await waitForGame(page, id);
+  await page.waitForTimeout(1000);
+  await page.goto("/");
+  await waitForGame(page, id);
+
+  await page.locator(".game-selector .q-field__native").click();
+  const row = selectorRows(page).filter({ hasText: "Next1" });
+  await expect(row).toBeVisible();
+  await expect(row.locator(".game-thumbnail")).toBeVisible();
 });
 
 test("who asked for the rematch is taken to it, with no notice", async ({

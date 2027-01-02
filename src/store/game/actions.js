@@ -330,10 +330,12 @@ export const ADD_GAME = async function (
   return new Promise((resolve) => {
     setTimeout(async () => {
       await dispatch("SET_GAME", newGame);
-      // An online game comes without its position, which the list shows, and
-      // nothing saves it until a move is made
+      // The list shows a game's position. An online game comes without one, and
+      // may be left before anything else saves it
       if (!newGame.state) {
         newGame.state = Vue.prototype.$game.minState;
+        // (not waited for: the game on screen has to be listed at once)
+        gamesDB.put("games", newGame).catch(notifyError);
       }
       this.dispatch("ui/WITHOUT_BOARD_ANIM", () => {
         commit("ADD_GAME", newGame);
