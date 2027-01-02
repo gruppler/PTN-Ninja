@@ -7,12 +7,12 @@
     },
     {
       "type": "added",
-      "description": "Chat with a Discord game's thread from the Chat tab, and send a move's notes along with it."
+      "description": "Chat with a Discord game's thread from the Chat tab, with formatting, replies and images, and send a move's notes with it."
     },
     {
       "type": "added",
       "description": "Discord avatars show for your account and for the players of Discord games."
     }
   ],
-  "deploy": "Set the Discord client secret first: firebase functions:secrets:set DISCORD_CLIENT_SECRET. Then deploy the functions, the Firestore rules and the Firestore indexes too: firebase deploy --only functions,firestore"
+  "deploy": "Set the Discord client secret first: firebase functions:secrets:set DISCORD_CLIENT_SECRET. Then deploy the functions, the Firestore rules and indexes and the Storage rules too: firebase deploy --only functions,firestore,storage"
 }
