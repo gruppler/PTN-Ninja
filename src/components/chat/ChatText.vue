@@ -30,20 +30,39 @@ const trimURL = (url) => {
 const splitLinks = (text) => {
   const parts = [];
   let plain = "";
-  String(text || "")
-    .split(URL_PATTERN)
-    .forEach((part, i) => {
-      const url = i % 2 ? trimURL(part) : "";
-      // Not a scheme with nothing after it
-      if (/^https?:\/\/./i.test(url)) {
-        parts.push({ text: plain }, { url });
-        plain = part.slice(url.length);
-      } else {
-        plain += part;
-      }
-    });
+  text.split(URL_PATTERN).forEach((part, i) => {
+    const url = i % 2 ? trimURL(part) : "";
+    // Not a scheme with nothing after it
+    if (/^https?:\/\/./i.test(url)) {
+      parts.push({ text: plain }, { url });
+      plain = part.slice(url.length);
+    } else {
+      plain += part;
+    }
+  });
   parts.push({ text: plain });
   return parts.filter((part) => part.url || part.text);
+};
+
+const SPOILER = "||";
+const MASK = "▮▮▮▮";
+
+// Whether the text has other marks, which can change which of the spoilers' go
+// together, or one that goes with no other, as when it was cut short
+const isAmbiguous = (text) =>
+  /[`\\<>#*_~[]|https?:\/\//i.test(text) ||
+  text.split(SPOILER).length % 2 === 0;
+
+// Text without its spoilers, for when it can't be parsed. Where it isn't clear
+// which marks go together, all from the first on is hidden
+const maskSpoilers = (text) => {
+  const start = text.indexOf(SPOILER);
+  if (start < 0) {
+    return text;
+  }
+  return isAmbiguous(text)
+    ? text.slice(0, start) + MASK
+    : text.replace(/\|\|[^]+?\|\|/g, MASK);
 };
 
 // The nodes that only put an element around their children
@@ -76,6 +95,8 @@ export default {
     return {
       // The message's content, parsed, or null to draw its plain text
       nodes: null,
+      // Whether the parser couldn't be loaded
+      isUnparsed: false,
       // Where in the nodes the spoilers are that have been pressed
       shownSpoilers: [],
     };
@@ -94,11 +115,23 @@ export default {
       } catch (error) {
         // The plain text will do
         console.warn(error);
+        this.isUnparsed = true;
         return;
       }
       if (content === this.message.content) {
         this.nodes = Object.freeze(chatNodes(content, parser));
       }
+    },
+    // The message before it's parsed, which never shows a spoiler
+    drawPlain(h) {
+      const { content } = this.message;
+      let text = String(this.message.text || "");
+      if (content && content.includes(SPOILER)) {
+        text = this.isUnparsed ? maskSpoilers(text) : "…";
+      }
+      return splitLinks(text).map(({ url, text }) =>
+        url ? this.drawLink(h, url, [url]) : text
+      );
     },
     drawNodes(h, nodes, path = "") {
       return nodes.map((node, i) =>
@@ -169,7 +202,11 @@ export default {
           on: isShown
             ? {}
             : {
-                click: show,
+                click: (event) => {
+                  // Not followed, if it's in a link's label
+                  event.preventDefault();
+                  show();
+                },
                 keydown: (event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
@@ -219,11 +256,7 @@ export default {
     return h(
       "div",
       { class: "chat-text" },
-      this.nodes
-        ? this.drawNodes(h, this.nodes)
-        : splitLinks(this.message.text).map(({ url, text }) =>
-            url ? this.drawLink(h, url, [url]) : text
-          )
+      this.nodes ? this.drawNodes(h, this.nodes) : this.drawPlain(h)
     );
   },
 };

@@ -523,8 +523,8 @@ test("messages show who said them, edits and links", async ({ page }) => {
 });
 
 /** A game's chat holding one message, and that message's text on the page */
-async function openMessage(page, data) {
-  const id = await seedGame();
+async function openMessage(page, data, options = {}) {
+  const id = await seedGame("1", options);
   await seedChat(id, { id: `${id}-1`, ...data });
   await openApp(page);
   await openGame(page, id);
@@ -575,11 +575,15 @@ test("formatting is drawn", async ({ page }) => {
 test("a spoiler hides until pressed, with a click or the keyboard", async ({
   page,
 }) => {
-  const text = await openMessage(page, {
-    text: "spoilers",
-    content:
-      "||one https://example.com/a|| ||two|| ||three|| ||```\nfour\n```||",
-  });
+  const text = await openMessage(
+    page,
+    {
+      text: "spoilers",
+      content:
+        "||one https://example.com/a|| ||two|| ||three|| ||```\nfour\n```||",
+    },
+    { plies: ["a1", "e5", "c3"] }
+  );
   const spoilers = text.locator(".chat-spoiler");
   await expect(spoilers).toHaveCount(4);
   const shown = text.locator(".chat-spoiler--shown");
@@ -602,15 +606,16 @@ test("a spoiler hides until pressed, with a click or the keyboard", async ({
   await expect(words[0]).toBeVisible();
   await expect(text.locator("a")).toBeVisible();
 
-  // Nor does a key reach the game
+  // Nor does a key reach the game, which Space would play from its start
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
   const isPlaying = () =>
     page.evaluate(() => window.app.$store.state.ui.playing);
   expect(await isPlaying()).toBe(false);
-  await spoilers.nth(1).press("Enter");
-  await expect(words[1]).toBeVisible();
-  await spoilers.nth(2).press("Space");
-  await expect(words[2]).toBeVisible();
+  await spoilers.nth(1).press("Space");
   expect(await isPlaying()).toBe(false);
+  await expect(words[1]).toBeVisible();
+  await spoilers.nth(2).press("Enter");
+  await expect(words[2]).toBeVisible();
   await expect(words[3]).toBeHidden();
   await spoilers.nth(3).click();
   await expect(words[3]).toBeVisible();
@@ -620,6 +625,103 @@ test("a spoiler hides until pressed, with a click or the keyboard", async ({
   await expect(shown).toHaveCount(4);
   await expect(text.getByRole("button")).toHaveCount(0);
   expect(popups).toBe(0);
+});
+
+test("a spoiler in a link's label is shown without following the link", async ({
+  page,
+}) => {
+  const text = await openMessage(page, {
+    text: "x",
+    content: "[||label||](https://example.com/a)",
+  });
+  const pages = page.context().pages().length;
+  // Whether each press would follow the link
+  await page.evaluate(() => {
+    window.followed = [];
+    window.addEventListener("click", (event) => {
+      window.followed.push(!event.defaultPrevented);
+      event.preventDefault();
+    });
+  });
+  const spoiler = text.locator("a .chat-spoiler");
+  await spoiler.click();
+  await expect(text.getByText("label")).toBeVisible();
+  expect(await page.evaluate(() => window.followed)).toEqual([false]);
+  // Once shown, it's the link's
+  await spoiler.click();
+  expect(await page.evaluate(() => window.followed)).toEqual([false, true]);
+  expect(page.context().pages()).toHaveLength(pages);
+});
+
+/** A game's chat holding messages of these texts, as plain as they're raw */
+async function openTexts(page, sources) {
+  const id = await seedGame();
+  for (const [i, source] of sources.entries()) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text: source,
+      content: source,
+      // (too far apart to be grouped)
+      createdAt: new Date(Date.now() - (sources.length - i) * 480000),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  return chat(page).locator(".chat-text");
+}
+
+test("a spoiler isn't readable before the formatting is in", async ({
+  page,
+}) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route(/chat-parser/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const texts = await openTexts(page, ["**plain**", "a ||secret|| b"]);
+  await expect(texts).toHaveText(["**plain**", "…"], { timeout: TIMEOUT });
+  await expect(chat(page)).not.toContainText("secret");
+  const heights = await chat(page)
+    .locator(".chat-message")
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+  expect(heights[1]).toBe(heights[0]);
+
+  release();
+  await expect(texts.locator(".chat-spoiler")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  await expect(texts.nth(0)).toHaveText("plain");
+  await expect(texts.getByText("secret")).toBeHidden();
+});
+
+test("a spoiler is masked if the formatting can't be loaded", async ({
+  page,
+}) => {
+  await page.route(/chat-parser/, (route) => route.abort());
+  const texts = await openTexts(page, [
+    "**plain**",
+    "a ||secret|| b ||secret secret|| c",
+    // The marks that go together aren't clear, or one has no other
+    "a **||** ||secret|| **||**",
+    "a `||` ||secret|| `||`",
+    "a ||||secret||||",
+    "a ||secret",
+  ]);
+  const MASK = "▮▮▮▮";
+  await expect(texts).toHaveText(
+    [
+      "**plain**",
+      `a ${MASK} b ${MASK} c`,
+      `a **${MASK}`,
+      `a \`${MASK}`,
+      `a ${MASK}||`,
+      `a ${MASK}`,
+    ],
+    { timeout: TIMEOUT }
+  );
+  await expect(chat(page)).not.toContainText("secret");
 });
 
 test("a code block keeps its line breaks and doesn't wrap", async ({
