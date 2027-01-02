@@ -84,6 +84,52 @@ const sourceOf = (node) => {
   return source;
 };
 
+const DOMAIN = /^(?:[^.]+\.)+(?:[a-z]{2,}|xn--[a-z\d-]+)\.?$/;
+// Names of files, which look like domains but whose endings none has
+const FILE = /\.(?:gif|html?|jpe?g|js|json|pdf|png|ptn|tps|txt|webp)$/;
+
+// The text that nodes show, with a space for each that isn't text
+const labelOf = (nodes) =>
+  nodes
+    .map(({ text, children }) => (children ? labelOf(children) : text ?? " "))
+    .join("");
+
+// Whether a link's label is an address, with or without its scheme, and the link
+// goes to another. A site alone may stand for any address on it
+const isMisleading = (label, target) => {
+  // Without the characters that don't show
+  label = label.replace(/\p{Cf}/gu, "").trim();
+  if (!label || /\s/.test(label)) {
+    return false;
+  }
+  const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(label);
+  let shown;
+  try {
+    shown = new URL(hasScheme ? label : `https://${label}`);
+  } catch (error) {
+    return hasScheme;
+  }
+  const { hostname, username } = shown;
+  if (
+    !hasScheme &&
+    (username || !DOMAIN.test(hostname) || FILE.test(hostname))
+  ) {
+    return false;
+  }
+  let real;
+  try {
+    real = new URL(target);
+  } catch (error) {
+    return true;
+  }
+  const pathOf = ({ pathname, search, hash }) => pathname + search + hash;
+  return (
+    shown.host !== real.host ||
+    username !== real.username ||
+    (pathOf(shown) !== "/" && pathOf(shown) !== pathOf(real))
+  );
+};
+
 const toNode = (node, depth, inLink) => {
   const { type, content, id } = node;
   const children = () => toNodes(content, depth + 1, inLink || isLink(node));
@@ -139,7 +185,19 @@ const toNodes = (parsed, depth, inLink) => {
       // A link can't hold another
       toNodes(node.content, depth, inLink).forEach(add);
     } else {
-      add(toNode(node, depth, inLink));
+      const made = toNode(node, depth, inLink);
+      if (
+        node.type === "link" &&
+        made.type === "link" &&
+        isMisleading(labelOf(made.children), made.url)
+      ) {
+        // As it's written, like Discord, but with any spoiler in it hidden
+        add({ type: "text", text: "[" });
+        made.children.forEach(add);
+        add({ type: "text", text: `](${made.url})` });
+      } else {
+        add(made);
+      }
     }
   });
   return nodes;
@@ -150,7 +208,8 @@ const toNodes = (parsed, depth, inLink) => {
 //   { type: "bold" | "italic" | "underline" | "strike" | "spoiler" | "quote" |
 //     "heading", children }
 //   { type: "code", text } and { type: "codeBlock", text, lang }
-//   { type: "link", url, children }, to http and https alone
+//   { type: "link", url, children }, to http and https alone, and never with
+//     another address as its label
 //   { type: "user" | "role" | "channel", id }, { type: "everyone" | "here" }
 //   { type: "emoji", id, name, animated }, for Discord's custom emoji
 //   { type: "time", date }

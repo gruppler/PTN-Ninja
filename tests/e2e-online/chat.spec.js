@@ -978,6 +978,15 @@ test("a masked link shows its label and goes to its address in a new tab", async
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
 });
 
+test("a masked link labelled with another address isn't a link", async ({
+  page,
+}) => {
+  const content = "[https://ptn.ninja](https://example.com/a)";
+  const text = await openMessage(page, { text: content, content });
+  await expect(text).toHaveText(content);
+  await expect(text.locator("a")).toHaveCount(0);
+});
+
 test("markup in a message stays text", async ({ page }) => {
   let dialogs = 0;
   page.on("dialog", (dialog) => {

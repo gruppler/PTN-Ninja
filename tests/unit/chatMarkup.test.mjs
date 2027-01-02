@@ -173,6 +173,48 @@ test("a link's label holds no other link", () => {
   ]);
 });
 
+test("a link labelled with another address is its source", () => {
+  for (const [label, target] of [
+    ["https://ptn.ninja", "https://elsewhere.example"],
+    ["http://ptn.ninja/a", "https://ptn.ninja/b"],
+    ["https://ptn.ninja@elsewhere.example", "https://elsewhere.example"],
+    ["https://", "https://elsewhere.example"],
+    ["ptn.ninja", "https://elsewhere.example"],
+    ["PTN.ninja/a?b", "https://elsewhere.example/a?b"],
+    ["ptn.ninja", "https://ptn.ninja@elsewhere.example"],
+    ["ptn.ninja", "https://ptn.ninja.elsewhere.example"],
+    ["ptn\u200b.ninja", "https://elsewhere.example"],
+  ]) {
+    const source = `[${label}](${target})`;
+    assert.deepEqual(nodes(source), [text(source)]);
+  }
+  // Its formatting stays, and so a spoiler hides what it did
+  assert.deepEqual(nodes("a [||ptn.ninja||](https://b.example) c"), [
+    text("a ["),
+    { type: "spoiler", children: [text("ptn.ninja")] },
+    text("](https://b.example) c"),
+  ]);
+});
+
+test("a link labelled with its own address, or with none, is a link", () => {
+  for (const [label, url] of [
+    ["https://ptn.ninja/a", "https://ptn.ninja/a"],
+    ["ptn.ninja/a", "https://ptn.ninja/a"],
+    ["PTN.Ninja", "https://ptn.ninja"],
+    ["ptn.ninja", "https://ptn.ninja/a?b=c"],
+    ["the site", "https://ptn.ninja"],
+    ["1.a5", "https://ptn.ninja"],
+    ["v3.10", "https://ptn.ninja"],
+    ["Wait...what", "https://ptn.ninja"],
+    ["game.ptn", "https://ptn.ninja"],
+    ["me@ptn.ninja", "https://elsewhere.example"],
+  ]) {
+    assert.deepEqual(nodes(`[${label}](${url})`), [
+      { type: "link", url, children: [text(label)] },
+    ]);
+  }
+});
+
 test("deep nesting is flattened", () => {
   const quotes = nodes("> ".repeat(11) + "deep");
   assert.ok(depth(quotes) <= 10);
