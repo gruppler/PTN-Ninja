@@ -841,13 +841,14 @@ test("a custom emoji is its image, with its name as the alt text", async ({
 
 test("an emoji that fails to load falls back to its name", async ({ page }) => {
   const requests = await routeEmoji(page, false);
-  const text = await openMessage(page, {
-    text: "plain",
-    content: "Hi <:tak:5>, <:tak:5>",
-  });
+  const texts = await openTexts(page, ["Hi <:tak:5>, <:tak:5>", "<:tak:5> 🙂"]);
   await expect.poll(() => requests.length).toBeGreaterThan(0);
-  await expect(text).toHaveText("Hi :tak:, :tak:", { timeout: TIMEOUT });
-  await expect(text.locator("img")).toHaveCount(0);
+  await expect(texts).toHaveText(["Hi :tak:, :tak:", ":tak: 🙂"], {
+    timeout: TIMEOUT,
+  });
+  await expect(texts.locator("img")).toHaveCount(0);
+  // Its name isn't drawn as large as an emoji alone would be
+  await expect(texts.nth(1)).not.toHaveClass(/chat-text--jumbo/);
 });
 
 test("a message of only emoji is drawn larger", async ({ page }) => {

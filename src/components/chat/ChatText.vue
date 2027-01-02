@@ -95,7 +95,12 @@ export default {
   },
   computed: {
     isJumbo() {
-      return Boolean(this.nodes) && isOnlyEmoji(this.nodes);
+      return (
+        Boolean(this.nodes) &&
+        // Whose names are drawn instead
+        !this.failedEmoji.length &&
+        isOnlyEmoji(this.nodes)
+      );
     },
   },
   methods: {
