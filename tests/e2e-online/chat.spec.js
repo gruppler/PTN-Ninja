@@ -3149,6 +3149,35 @@ test("going back by the game selector offers the next, not a rematch", async ({
   await expect(rematchNotice(page)).toHaveCount(0);
 });
 
+test("opening the next game from the chat and the notice at once lists it once", async ({
+  page,
+}) => {
+  await openApp(page);
+  const next = await seedGame();
+  const id = await seedGame("1", { nextGameId: next });
+  await openGame(page, id);
+  await openChat(page);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  const buttons = await Promise.all(
+    [chat(page), nextGameNotice(page)].map((scope) =>
+      openButton(scope).elementHandle()
+    )
+  );
+  await page.evaluate(
+    (buttons) => buttons.forEach((button) => button.click()),
+    buttons
+  );
+  await waitForGame(page, next);
+  await page.waitForTimeout(2000);
+  const listed = await page.evaluate(() =>
+    window.app.$store.state.game.list
+      .map(({ config }) => config?.id)
+      .filter(Boolean)
+  );
+  expect(listed).toEqual([next, id]);
+});
+
 test("a game left as soon as it's opened still has its board after a reload", async ({
   page,
 }) => {

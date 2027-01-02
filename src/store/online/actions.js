@@ -1360,6 +1360,9 @@ const loadDoc = async (path, converter) => {
 // The latest OPEN_GAME per store (`this` in an action is the store)
 const openTokens = new WeakMap();
 
+// The games being added to the list, each by its id and per store
+const addingGames = new WeakMap();
+
 // What identifies the current local game
 const currentGameKey = (rootState) => {
   const config = rootState.game.config;
@@ -1372,7 +1375,8 @@ const currentGameKey = (rootState) => {
 // the server's main line. A missing game, or one the user may not read, is
 // "Game unavailable". If another game is opened or selected while it loads, it
 // leaves the current game alone, unless `force` (a game takBot has just started
-// for the user) is set.
+// for the user) is set. Opened again while it's being added to the list, it
+// waits for that, so that it's listed once.
 export const OPEN_GAME = async function (
   { dispatch, state, rootState },
   { id, force = false }
@@ -1396,6 +1400,13 @@ export const OPEN_GAME = async function (
   if (!game) {
     throw new Error("Game unavailable");
   }
+  if (!addingGames.has(this)) {
+    addingGames.set(this, new Map());
+  }
+  const adding = addingGames.get(this);
+  while (adding.has(id)) {
+    await adding.get(id);
+  }
   if (
     !force &&
     (openTokens.get(this) !== token || currentGameKey(rootState) !== startKey)
@@ -1408,7 +1419,7 @@ export const OPEN_GAME = async function (
   );
   if (index < 0) {
     const tags = getLocalTags(game, root);
-    await dispatch(
+    const added = dispatch(
       "game/ADD_GAME",
       {
         name: gameName(game, root),
@@ -1422,7 +1433,9 @@ export const OPEN_GAME = async function (
         },
       },
       { root: true }
-    );
+    ).finally(() => adding.delete(id));
+    adding.set(id, added);
+    await added;
   } else if (index > 0 || rootState.game.config.id !== id) {
     await dispatch(
       "game/SELECT_GAME",
