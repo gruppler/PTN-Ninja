@@ -812,7 +812,7 @@ test("Join's question names the unusual terms", async ({ page }) => {
   for (const [name, text] of [
     [
       "Fussy",
-      "Start a game with Fussy? Opening: Double Black Stack, Fussy is Player 1, starts from a set position, Flats: 25, Caps 1: 2, Caps 2: 1.",
+      "Start a game with Fussy? Opening: Double Black Stack, Fussy is Player 1, Set starting position, Flats: 25, Caps 1: 2, Caps 2: 1.",
     ],
     ["Plain", "Start a game with Plain?"],
   ]) {

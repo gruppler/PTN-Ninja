@@ -521,7 +521,7 @@ export default {
   seekTerms: {
     color: "{name} is {player}",
     opening: "Opening: {opening}",
-    position: "starts from a set position",
+    position: "Set starting position",
   },
 
   theme: {
