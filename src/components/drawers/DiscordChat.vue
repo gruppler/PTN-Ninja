@@ -54,12 +54,20 @@
                 v-for="(message, i) in row.messages"
                 :key="message.id"
                 class="chat-message"
+                :class="{ 'chat-highlight': message.id === highlightedID }"
+                :data-chat-id="message.id"
                 :title="absoluteTime(message)"
               >
                 <!-- The first has it in the header -->
                 <div v-if="i" class="chat-said" data-test="chat-said">
                   {{ message.name }}, {{ absoluteTime(message) }}
                 </div>
+                <ChatReply
+                  v-if="message.replyTo"
+                  :reply="message.replyTo"
+                  :is-loaded="messageIDs.has(message.replyTo.id)"
+                  @jump="jumpTo"
+                />
                 <ChatText
                   :message="message"
                   :user-id="(user && user.discordId) || null"
@@ -140,6 +148,7 @@
 </template>
 
 <script>
+import ChatReply from "../chat/ChatReply";
 import ChatText from "../chat/ChatText";
 import Linenum from "../PTN/Linenum";
 import Ply from "../PTN/Ply";
@@ -153,6 +162,8 @@ import { format, formatDistanceToNow } from "date-fns";
 const GROUP_MS = 7 * 6e4;
 // How near the end of the list still counts as reading its end
 const END_SLACK = 8;
+// How long a message that was jumped to stays marked
+const HIGHLIGHT_MS = 1500;
 
 // Who sent a message: a Discord account or, without its id, a name
 const authorOf = ({ discordId, name }) =>
@@ -174,13 +185,15 @@ const withoutSent = (draft, sent) => {
 
 export default {
   name: "DiscordChat",
-  components: { ChatText, Linenum, Ply, PlayerAvatar },
+  components: { ChatReply, ChatText, Linenum, Ply, PlayerAvatar },
   mixins: [account],
   data() {
     return {
       draft: "",
       // The games whose message is being sent
       sendingIDs: [],
+      // The message that was just jumped to
+      highlightedID: null,
       timer: null,
     };
   },
@@ -196,6 +209,9 @@ export default {
     },
     messages() {
       return this.$store.getters["online/chatMessages"];
+    },
+    messageIDs() {
+      return new Set(this.messages.map(({ id }) => id));
     },
     isEmpty() {
       return Boolean(this.$store.state.online.chat) && !this.messages.length;
@@ -269,6 +285,8 @@ export default {
         }
         if (
           !group ||
+          // What it answers is shown above it
+          message.replyTo ||
           authorOf(message) !== authorOf(previous) ||
           message.createdAt - previous.createdAt >= GROUP_MS ||
           !isSameDay(message.createdAt, previous.createdAt)
@@ -360,6 +378,27 @@ export default {
         el.scrollTop = el.scrollHeight;
       }
     },
+    // Put a message in the middle of the list, or its start at the top if it's
+    // taller than the list, and mark it for a moment
+    jumpTo(id) {
+      const el = this.$refs.scroll;
+      const target = el.querySelector(`[data-chat-id="${CSS.escape(id)}"]`);
+      if (!target) {
+        return;
+      }
+      const { top, height } = target.getBoundingClientRect();
+      el.scrollTop +=
+        top -
+        el.getBoundingClientRect().top -
+        Math.max(0, (el.clientHeight - height) / 2);
+      // Now, as the scroll event comes after the update that marks it
+      this.onScroll();
+      this.highlightedID = id;
+      window.clearTimeout(this.highlightTimer);
+      this.highlightTimer = window.setTimeout(() => {
+        this.highlightedID = null;
+      }, HIGHLIGHT_MS);
+    },
     updateTimer() {
       this.timer = window.setTimeout(() => {
         this.$forceUpdate();
@@ -393,6 +432,7 @@ export default {
   },
   beforeDestroy() {
     window.clearTimeout(this.timer);
+    window.clearTimeout(this.highlightTimer);
   },
 };
 </script>
@@ -427,6 +467,11 @@ export default {
     margin: -$chat-message-text-padding;
     padding: $chat-message-text-padding;
     position: relative;
+    border-radius: $chat-message-border-radius;
+    transition: background 0.3s;
+  }
+  .chat-highlight {
+    background: color-mix(in srgb, currentColor 25%, transparent);
   }
   // Only for a screen reader
   .chat-said {

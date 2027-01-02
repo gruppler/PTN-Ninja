@@ -957,6 +957,7 @@ export default {
       "Live, timed games on playtak.com, rated or unrated, with separate chats for players and spectators.",
     ptnColors:
       "Picked to read well on each background. Choose Custom to set your own.",
+    replyGone: "Original message was deleted",
     resizeDrawer: "Drag to resize. Double-click to reset.",
     rightClick: "Right-click: {action}",
     ringHarmony:

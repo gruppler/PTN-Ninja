@@ -1086,6 +1086,204 @@ test("an edited message says so at the end of its last line", async ({
   expect(heights[1]).toBe(heights[0]);
 });
 
+//#region What a reply answers
+
+const strips = (page) => chat(page).locator(".chat-reply");
+
+/** A chat holding one reply, and its strip on the page */
+async function openReply(page, replyTo) {
+  await openMessage(page, { text: "I agree", replyTo });
+  await expect(strips(page)).toHaveCount(1);
+  return strips(page);
+}
+
+/** 40 messages of as many authors, the last of which answers the first */
+async function openLongChat(page) {
+  const id = await seedGame();
+  const now = Date.now();
+  const seed = (n, data) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      discordId: String(n),
+      text: `Message ${n}`,
+      createdAt: new Date(now - 100000 + n * 1000),
+      ...data,
+    });
+  await Promise.all(Array.from({ length: 39 }, (_, i) => seed(10 + i)));
+  await seed(49, {
+    replyTo: { id: `${id}-10`, discordId: "10", name: "Black", text: "First" },
+  });
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(strips(page)).toBeInViewport({ timeout: TIMEOUT });
+  const first = chat(page).locator(`[data-chat-id="${id}-10"]`);
+  await expect(first).toHaveCount(1);
+  await expect(first).not.toBeInViewport();
+  return { seed, first, list: chat(page).locator(".scroll") };
+}
+
+test("a reply shows who and what it answers", async ({ page }) => {
+  const id = await seedGame();
+  const now = Date.now();
+  const texts = ["Shall we?", "One", "Two", "Three"];
+  const replyTo = {
+    id: `${id}-0`,
+    discordId: "1",
+    name: "Black",
+    text: `Shall we?\n${"and so on ".repeat(11)}`,
+  };
+  for (const [i, text] of texts.entries()) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text,
+      createdAt: new Date(now + i),
+      ...(i === 2 && { replyTo }),
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+
+  const strip = strips(page);
+  await expect(strip).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(strip).toHaveText(/^Black\s+Shall we\?\s+and so on/);
+  await expect(strip.locator("strong")).toHaveText("Black");
+  await expect(strip).toHaveAttribute("role", "button");
+  await expect(strip).toHaveAttribute("tabindex", "0");
+  // Above its message, which is the first of a group
+  const groups = chat(page).locator(".q-message");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).locator(".chat-text")).toHaveText(
+    texts.slice(0, 2)
+  );
+  await expect(groups.nth(1).locator(".chat-text")).toHaveText(texts.slice(2));
+  const answer = chat(page).locator(`[data-chat-id="${id}-2"]`);
+  await expect(answer.locator(".chat-reply")).toHaveCount(1);
+  const { isAbove, isCut, isOneLine } = await answer.evaluate((el) => {
+    const strip = el.querySelector(".chat-reply");
+    const { bottom, height } = strip.getBoundingClientRect();
+    return {
+      isAbove: bottom <= el.querySelector(".chat-text").getClientRects()[0].top,
+      isCut:
+        strip.scrollWidth > strip.clientWidth &&
+        getComputedStyle(strip).textOverflow === "ellipsis",
+      isOneLine: height < 2 * parseFloat(getComputedStyle(strip).fontSize),
+    };
+  });
+  expect({ isAbove, isCut, isOneLine }).toEqual({
+    isAbove: true,
+    isCut: true,
+    isOneLine: true,
+  });
+});
+
+test("a reply to a deleted message says so", async ({ page }) => {
+  const strip = await openReply(page, { id: "deleted", gone: true });
+  await expect(strip).toHaveText("Original message was deleted");
+  await expect(strip).not.toHaveAttribute("role", "button");
+});
+
+test("a reply never shows a spoiler of what it answers", async ({ page }) => {
+  const id = await seedGame();
+  const sources = ["a ||secret|| b", "a ||secret", "a **||** ||secret||"];
+  for (const [i, text] of sources.entries()) {
+    await seedChat(id, {
+      id: `${id}-${i}`,
+      text: "I agree",
+      createdAt: new Date(Date.now() + i),
+      replyTo: { id: `${id}-x`, discordId: "2", name: "Black", text },
+    });
+  }
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(strips(page)).toHaveText(
+    ["Black a ▮▮▮▮ b", "Black a ▮▮▮▮", "Black a **▮▮▮▮"],
+    { timeout: TIMEOUT }
+  );
+  expect(await chat(page).innerHTML()).not.toContain("secret");
+});
+
+for (const [how, press] of [
+  ["pressing the strip", (strip) => strip.click()],
+  ["Enter on the strip", (strip) => strip.press("Enter")],
+  ["Space on the strip", (strip) => strip.press("Space")],
+]) {
+  test(`${how} scrolls to the answered message and marks it`, async ({
+    page,
+  }) => {
+    const { first, list } = await openLongChat(page);
+    await press(strips(page));
+    await expect(first).toBeInViewport();
+    await expect(first).toHaveClass(/chat-highlight/);
+    await expect(chat(page).locator(".chat-highlight")).toHaveCount(1);
+    // A first message can't be any nearer the middle
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.waitForTimeout(2000);
+    await expect(first).not.toHaveClass(/chat-highlight/, { timeout: 1 });
+    await expect(first).toBeInViewport();
+  });
+}
+
+test("the answered message is put in the middle", async ({ page }) => {
+  const { seed, first, list } = await openLongChat(page);
+  const answered = (await first.getAttribute("data-chat-id")).replace(
+    /10$/,
+    "30"
+  );
+  await seed(50, {
+    replyTo: { id: answered, discordId: "30", name: "Black", text: "Middle" },
+  });
+  const strip = strips(page).filter({ hasText: "Middle" });
+  await expect(strip).toBeInViewport({ timeout: TIMEOUT });
+  await strip.click();
+  await expect(chat(page).locator(".chat-highlight")).toHaveText(/Message 30/);
+  const offset = await list.evaluate((el) => {
+    const middleOf = (el) => {
+      const { top, height } = el.getBoundingClientRect();
+      return top + height / 2;
+    };
+    return middleOf(el.querySelector(".chat-highlight")) - middleOf(el);
+  });
+  expect(Math.abs(offset)).toBeLessThanOrEqual(2);
+  // Pressing it leaves the keys to the game
+  await expect(strip).not.toBeFocused();
+});
+
+test("a new message arriving doesn't pull the list back down after a jump", async ({
+  page,
+}) => {
+  const { seed, first, list } = await openLongChat(page);
+  await strips(page).click();
+  await expect(first).toBeInViewport();
+  await seed(50);
+  await expect(message(page, "Message 50")).toHaveCount(1, {
+    timeout: TIMEOUT,
+  });
+  await page.waitForTimeout(500);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(first).toBeInViewport();
+});
+
+test("the strip of a message that isn't loaded can't be pressed", async ({
+  page,
+}) => {
+  const strip = await openReply(page, {
+    id: "elsewhere",
+    discordId: "2",
+    name: "Black",
+    text: "Long ago",
+  });
+  await expect(strip).toHaveText("Black Long ago");
+  await expect(strip).not.toHaveAttribute("role", /./);
+  await expect(strip).not.toHaveAttribute("tabindex", /./);
+  await strip.click();
+  await expect(chat(page).locator(".chat-highlight")).toHaveCount(0);
+});
+
+//#endregion
+
 test("one author's messages in quick succession are grouped", async ({
   page,
 }) => {
