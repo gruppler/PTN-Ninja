@@ -1724,16 +1724,21 @@ export const APPLY_REMOTE = function (
     return;
   }
 
-  // Another game has taken over its thread while it's open. Whoever asked for
-  // that game here is being taken to it
+  // Another game has taken over its thread, which is news the first time its
+  // document says so since it was opened
   const nextGameId = game?.discord?.nextGameId;
   const hasMovedOn = Boolean(
-    nextGameId &&
-      previous?.game &&
-      !previous.game.discord?.nextGameId &&
-      !rematches.get(this)?.has(id) &&
-      discordStarts.get(this)?.gameId !== id
+    nextGameId && !previous?.game?.discord?.nextGameId
   );
+  // Whoever asked for that game here is being taken to it, and whoever has it
+  // open already knows of it
+  const isNextOffered =
+    hasMovedOn &&
+    !rematches.get(this)?.has(id) &&
+    discordStarts.get(this)?.gameId !== id &&
+    !rootState.game.list.some(
+      ({ config }) => config?.isOnline && config.id === nextGameId
+    );
 
   // The game on screen, once it's followed and known to be mirrored
   if (isMirrored(game) && state.listeners[`game:${id}`]) {
@@ -1748,7 +1753,7 @@ export const APPLY_REMOTE = function (
       const hasJustEnded = config.hasEnded === false && remoteConfig.hasEnded;
       commit("game/SET_CONFIG", { ...config, ...remoteConfig }, { root: true });
       mirrored = true;
-      if (hasJustEnded && getters.canRematch) {
+      if (hasJustEnded && !nextGameId && getters.canRematch) {
         if (!rematchNotices.has(this)) {
           rematchNotices.set(this, new Map());
         }
@@ -1789,9 +1794,10 @@ export const APPLY_REMOTE = function (
     }
   }
 
-  // After the game is updated, which may have offered a rematch just now
   if (hasMovedOn) {
     rematchNotices.get(this)?.get(id)?.();
+  }
+  if (isNextOffered) {
     if (!nextGameNotices.has(this)) {
       nextGameNotices.set(this, new Map());
     }

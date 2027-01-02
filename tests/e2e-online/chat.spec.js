@@ -2970,10 +2970,11 @@ test("a game another took over from has the next one to open, not an input", asy
   await expect(message(page, "Hello")).toBeVisible({ timeout: TIMEOUT });
   await expect(movedOn(page)).toBeVisible();
   await expect(input(page)).toHaveCount(0);
-  await expect(nextGameNotice(page)).toHaveCount(0);
+  await expect(nextGameNotice(page)).toBeVisible();
 
   await openButton(chat(page)).click();
   await waitForGame(page, next);
+  await expect(nextGameNotice(page)).toHaveCount(0);
   await expect(input(page)).toBeVisible({ timeout: TIMEOUT });
   await expect(movedOn(page)).toHaveCount(0);
 });
@@ -3041,6 +3042,82 @@ test("the next game's notice replaces the rematch notice", async ({ page }) => {
   await moveOn(id, await seedGame(discordId), discordId, ENDED);
   await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
   await expect(rematchNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
+/** Open a game that's being played, then leave it for another */
+async function leaveGame(page, discordId, other) {
+  const id = await seedGame(discordId);
+  await openGame(page, id);
+  await selectOpened(page, other);
+  return id;
+}
+
+/** Open a game, or go back to it, as its link within the app does */
+async function selectOpened(page, id) {
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    id
+  );
+  await waitForGame(page, id);
+}
+
+test("going back to a game that ended and moved on offers the next, not a rematch", async ({
+  page,
+}) => {
+  const discordId = await signInConnected(page);
+  const id = await leaveGame(page, discordId, await seedGame(discordId));
+  const next = await seedGame(discordId);
+  await moveOn(id, next, discordId, ENDED);
+
+  await selectOpened(page, id);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+  // (both the loaded and the followed documents have arrived)
+  await page.waitForTimeout(1500);
+  await expect(nextGameNotice(page)).toHaveCount(1);
+  await expect(rematchNotice(page)).toHaveCount(0);
+
+  await openButton(nextGameNotice(page)).click();
+  await waitForGame(page, next);
+  await expect(nextGameNotice(page)).toHaveCount(0);
+});
+
+test("going back to a game whose next is already open offers nothing", async ({
+  page,
+}) => {
+  const discordId = await signInConnected(page);
+  const next = await seedGame(discordId);
+  const id = await leaveGame(page, discordId, next);
+  await moveOn(id, next, discordId, ENDED);
+
+  await selectOpened(page, id);
+  await openChat(page);
+  await expect(movedOn(page)).toBeVisible({ timeout: TIMEOUT });
+  await page.waitForTimeout(1500);
+  await expect(nextGameNotice(page)).toHaveCount(0);
+  await expect(rematchNotice(page)).toHaveCount(0);
+});
+
+test("the next game is in the game selector at once, with its board", async ({
+  page,
+}) => {
+  await openApp(page);
+  // No moves have been made in it yet, so nothing has saved it since it opened
+  const next = await seedGame("1", { players: ["Next1", "Next2"] });
+  const id = await seedGame("1", {
+    ...ENDED,
+    players: ["Last1", "Last2"],
+    nextGameId: next,
+  });
+  await openGame(page, id);
+  await openChat(page);
+  await openButton(chat(page)).click();
+  await waitForGame(page, next);
+
+  await page.locator(".game-selector .q-field__native").click();
+  const rows = page.locator(".game-selector-options .game-selector-option");
+  await expect(rows.first()).toContainText("Next1 vs Next2");
+  await expect(rows.nth(1)).toContainText("Last1 vs Last2");
+  await expect(rows.first().locator(".game-thumbnail")).toBeVisible();
 });
 
 test("who asked for the rematch is taken to it, with no notice", async ({
