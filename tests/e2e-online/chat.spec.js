@@ -3035,6 +3035,29 @@ test("the next game's notice is gone on switching games", async ({ page }) => {
   await expect(nextGameNotice(page)).toHaveCount(0, { timeout: 3000 });
 });
 
+test("the next game offered again replaces its notice", async ({ page }) => {
+  await openApp(page);
+  const id = await seedGame();
+  const other = await seedGame();
+  await openGame(page, id);
+  const next = await seedGame();
+  await moveOn(id, next);
+  await expect(nextGameNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  // Another game's document arrives late, so this one's next is news again
+  await page.evaluate(
+    async ([id, other]) => {
+      const { dispatch, state } = window.app.$store;
+      const { game } = state.online.currentGame;
+      await dispatch("online/APPLY_REMOTE", { id: other, game: null });
+      await dispatch("online/APPLY_REMOTE", { id, game });
+    },
+    [id, other]
+  );
+  await expect(nextGameNotice(page)).toHaveCount(1, { timeout: 3000 });
+  await expect(nextGameNotice(page)).toBeVisible();
+});
+
 test("the next game's notice replaces the rematch notice", async ({ page }) => {
   const discordId = await signInConnected(page);
   const id = await seedGame(discordId);

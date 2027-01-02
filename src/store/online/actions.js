@@ -1814,7 +1814,10 @@ export const APPLY_REMOTE = function (
     if (!nextGameNotices.has(this)) {
       nextGameNotices.set(this, new Map());
     }
-    nextGameNotices.get(this).set(id, offerNextGame(dispatch, nextGameId));
+    const notices = nextGameNotices.get(this);
+    // Offered before, if another game's document has come in between
+    notices.get(id)?.();
+    notices.set(id, offerNextGame(dispatch, nextGameId));
   }
 
   if (root && root.plies) {
