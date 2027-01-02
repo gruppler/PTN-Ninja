@@ -485,6 +485,7 @@ export default {
       this.draftResets += 1;
       this.revealed = {};
       this.brokenURLs = {};
+      this.isViewing = false;
       this.isAtEnd = true;
     },
   },

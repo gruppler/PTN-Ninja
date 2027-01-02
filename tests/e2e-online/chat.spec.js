@@ -2105,6 +2105,27 @@ test("another game opening closes the viewer", async ({ page }) => {
   await expect(viewer(page)).toHaveCount(0);
 });
 
+test("the viewer closes even if the other game's images are there at once", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await openViewer(page, 1);
+  await page.evaluate((image) => {
+    const { commit, getters, state } = window.app.$store;
+    const [message] = getters["online/chatMessages"];
+    const id = `${state.game.config.id}-other`;
+    // (before the page is next drawn)
+    commit("game/SET_CONFIG", { ...state.game.config, id });
+    commit("online/SET_CHAT", {
+      gameId: id,
+      isSynced: true,
+      messages: [{ ...message, id: `${id}-1`, images: [image] }],
+    });
+  }, chatImage({ name: "other.png" }));
+  await expect(images(page)).toHaveCount(1);
+  await expect(viewer(page)).toHaveCount(0, { timeout: 3000 });
+});
+
 test("full screen is remembered", async ({ page }) => {
   const { id } = await openGallery(page);
   const isFullScreen = () =>
