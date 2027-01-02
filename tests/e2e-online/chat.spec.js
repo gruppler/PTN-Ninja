@@ -1066,8 +1066,14 @@ test("an edited message says so at the end of its last line", async ({
   await expect(mark).toHaveText("(edited)");
   await expect(chat(page).locator(".chat-edited")).toHaveCount(1);
 
-  const text = await messages.nth(1).locator(".chat-bold").boundingBox();
-  const edited = await mark.boundingBox();
+  // Both at once, as the drawer may still be sliding in
+  const [text, edited] = await messages
+    .nth(1)
+    .evaluate((el) =>
+      [".chat-bold", ".chat-edited"].map((selector) =>
+        el.querySelector(selector).getBoundingClientRect().toJSON()
+      )
+    );
   expect(edited.x).toBeGreaterThanOrEqual(text.x + text.width - 1);
   expect(edited.y).toBeGreaterThanOrEqual(text.y);
   expect(edited.y + edited.height).toBeLessThanOrEqual(
