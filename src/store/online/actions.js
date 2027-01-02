@@ -1533,8 +1533,7 @@ export const LISTEN_CURRENT_GAME = ({ dispatch, rootState, state }) => {
 };
 
 export const UNLISTEN_GAME = function ({ commit, dispatch, state }, id) {
-  // They're about the game being left
-  rematchNotices.get(this)?.get(id)?.();
+  // It's about the game being left
   nextGameNotices.get(this)?.get(id)?.();
   dispatch("UNLISTEN", `game:${id}`);
   dispatch("UNLISTEN", `root:${id}`);
