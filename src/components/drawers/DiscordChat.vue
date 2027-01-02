@@ -59,7 +59,7 @@
                 :title="absoluteTime(message)"
               >
                 <!-- The first has it in the header -->
-                <div v-if="i" class="chat-said" data-test="chat-said">
+                <div v-if="i" class="screen-reader-only" data-test="chat-said">
                   {{ message.name }}, {{ absoluteTime(message) }}
                 </div>
                 <ChatReply
@@ -472,16 +472,6 @@ export default {
   }
   .chat-highlight {
     background: color-mix(in srgb, currentColor 25%, transparent);
-  }
-  // Only for a screen reader
-  .chat-said {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    user-select: none;
   }
   // As high as the avatar, which is smaller than Quasar's
   .q-message-text:last-child {

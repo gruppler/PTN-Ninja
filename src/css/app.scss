@@ -333,6 +333,15 @@ kbd,
 .q-field__append {
   align-self: flex-end;
 }
+.screen-reader-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  user-select: none;
+}
 .q-message-text-content {
   white-space: pre-wrap;
 }

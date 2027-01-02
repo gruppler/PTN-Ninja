@@ -1,24 +1,20 @@
 <template>
-  <!-- A mouse press doesn't take the focus, and the hotkeys with it, from the
-  game -->
   <div
-    v-if="isLoaded && !reply.gone"
-    class="chat-reply chat-reply--loaded"
-    role="button"
-    tabindex="0"
-    data-own-keys
-    @mousedown.prevent
+    class="chat-reply"
+    :class="{ 'chat-reply--loaded': canJump }"
+    :role="canJump ? 'button' : null"
+    :tabindex="canJump ? 0 : null"
+    :data-own-keys="canJump ? '' : null"
+    @mousedown="leaveFocus"
     @click="jump"
-    @keydown.enter.prevent="jump"
-    @keydown.space.prevent="jump"
+    @keydown.enter="jump"
+    @keydown.space="jump"
   >
-    <strong>{{ reply.name }}</strong> {{ text }}
-  </div>
-  <div v-else-if="reply.gone" class="chat-reply">
-    {{ $t("hint.replyGone") }}
-  </div>
-  <div v-else class="chat-reply">
-    <strong>{{ reply.name }}</strong> {{ text }}
+    <template v-if="reply.gone">{{ $t("hint.replyGone") }}</template>
+    <template v-else>
+      <span class="screen-reader-only" v-text="`${$t('Replying to')} `" />
+      <strong>{{ reply.name }}</strong> {{ text }}
+    </template>
   </div>
 </template>
 
@@ -36,13 +32,26 @@ export default {
     isLoaded: Boolean,
   },
   computed: {
+    canJump() {
+      return this.isLoaded && !this.reply.gone;
+    },
     text() {
       return maskSpoilers(this.reply.text || "");
     },
   },
   methods: {
-    jump() {
-      this.$emit("jump", this.reply.id);
+    // A mouse press doesn't take the focus, and the hotkeys with it, from the
+    // game
+    leaveFocus(event) {
+      if (this.canJump) {
+        event.preventDefault();
+      }
+    },
+    jump(event) {
+      if (this.canJump) {
+        event.preventDefault();
+        this.$emit("jump", this.reply.id);
+      }
     },
   },
 };

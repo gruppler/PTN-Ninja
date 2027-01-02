@@ -1147,7 +1147,7 @@ test("a reply shows who and what it answers", async ({ page }) => {
 
   const strip = strips(page);
   await expect(strip).toHaveCount(1, { timeout: TIMEOUT });
-  await expect(strip).toHaveText(/^Black\s+Shall we\?\s+and so on/);
+  await expect(strip).toHaveText(/^Replying to Black\s+Shall we\?\s+and so on/);
   await expect(strip.locator("strong")).toHaveText("Black");
   await expect(strip).toHaveAttribute("role", "button");
   await expect(strip).toHaveAttribute("tabindex", "0");
@@ -1199,7 +1199,9 @@ test("a reply never shows a spoiler of what it answers", async ({ page }) => {
   await openGame(page, id);
   await openChat(page);
   await expect(strips(page)).toHaveText(
-    ["Black a ▮▮▮▮ b", "Black a ▮▮▮▮", "Black a **▮▮▮▮"],
+    ["a ▮▮▮▮ b", "a ▮▮▮▮", "a **▮▮▮▮"].map(
+      (text) => `Replying to Black ${text}`
+    ),
     { timeout: TIMEOUT }
   );
   expect(await chat(page).innerHTML()).not.toContain("secret");
@@ -1225,6 +1227,55 @@ for (const [how, press] of [
     await expect(first).toBeInViewport();
   });
 }
+
+test("Enter and Space on a strip don't reach the game", async ({ page }) => {
+  const id = await seedGame("1", { plies: ["a1", "e5", "c3"] });
+  await seedChat(id, { id: `${id}-1`, text: "Shall we?" });
+  await seedChat(id, {
+    id: `${id}-2`,
+    text: "I agree",
+    createdAt: new Date(Date.now() + 1000),
+    replyTo: {
+      id: `${id}-1`,
+      discordId: "1",
+      name: "Black",
+      text: "Shall we?",
+    },
+  });
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(strips(page)).toHaveAttribute("role", "button", {
+    timeout: TIMEOUT,
+  });
+  // Space would play it from its start
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  const gameState = () =>
+    page.evaluate(() => {
+      const { game, ui } = window.app.$store.state;
+      return { isPlaying: ui.playing, plyID: game.position.plyID };
+    });
+  const before = await gameState();
+  expect(before.isPlaying).toBe(false);
+  for (const key of ["Space", "Enter"]) {
+    await strips(page).press(key);
+    expect(await gameState()).toEqual(before);
+    await expect(chat(page).locator(".chat-highlight")).toHaveCount(1);
+    await expect(chat(page).locator(".chat-highlight")).toHaveCount(0);
+  }
+});
+
+test("a strip's cue is only for a screen reader", async ({ page }) => {
+  const strip = await openReply(page, {
+    id: "elsewhere",
+    discordId: "2",
+    name: "Black",
+    text: "Long ago",
+  });
+  const cue = strip.getByText("Replying to");
+  await expect(cue).toHaveCSS("position", "absolute");
+  await expect(cue).toHaveCSS("clip-path", "inset(50%)");
+});
 
 test("the answered message is put in the middle", async ({ page }) => {
   const { seed, first, list } = await openLongChat(page);
@@ -1275,9 +1326,10 @@ test("the strip of a message that isn't loaded can't be pressed", async ({
     name: "Black",
     text: "Long ago",
   });
-  await expect(strip).toHaveText("Black Long ago");
-  await expect(strip).not.toHaveAttribute("role", /./);
-  await expect(strip).not.toHaveAttribute("tabindex", /./);
+  await expect(strip).toHaveText("Replying to Black Long ago");
+  for (const attribute of ["role", "tabindex", "data-own-keys"]) {
+    await expect(strip).not.toHaveAttribute(attribute, /.*/);
+  }
   await strip.click();
   await expect(chat(page).locator(".chat-highlight")).toHaveCount(0);
 });

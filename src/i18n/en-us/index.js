@@ -340,6 +340,7 @@ export default {
   Removed: "Removed",
   Rename: "Rename",
   Replace: "Replace",
+  "Replying to": "Replying to",
   Reset: "Reset",
   "Reset Password": "Reset Password",
   "Reset to Defaults": "Reset to Defaults",
