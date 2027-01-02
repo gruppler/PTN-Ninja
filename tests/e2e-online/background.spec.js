@@ -341,6 +341,19 @@ for (const width of [320, 375, 1280]) {
     await expect(rows).toHaveCount((await listedIDs(page)).length);
     const found = await expectRowLayout(rows);
     expect(found.every(({ button }) => button)).toBe(true);
+    // As tall as the list, which draws only those in view, takes them to be
+    const itemSize = await page
+      .locator(".game-selector .q-select")
+      .evaluate((el) => {
+        let vm = el.__vue__;
+        while (vm && !vm.virtualScrollItemSize) vm = vm.$parent;
+        return Number(vm.virtualScrollItemSize);
+      });
+    for (const { height, names } of found) {
+      expect(height).toBe(itemSize);
+      // Enough of a name to know it by
+      expect(names.right - names.left).toBeGreaterThanOrEqual(115);
+    }
 
     const [playtak, local, discord] = found;
     const players =
