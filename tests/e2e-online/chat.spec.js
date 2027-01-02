@@ -1410,6 +1410,16 @@ const brokenImages = (page) =>
     return Object.keys(find(window.app).broken);
   });
 
+test("an image that fails once it has left the chat is ignored", async ({
+  page,
+}) => {
+  await routeImages(page);
+  await openImages(page, [chatImage()]);
+  await chat(page).evaluate((el) => el.__vue__.setBroken("gone"));
+  expect(await brokenImages(page)).toEqual([]);
+  await expect(images(page)).toHaveCount(1);
+});
+
 test("opening a game again covers its spoilers, and retries its broken images", async ({
   page,
 }) => {

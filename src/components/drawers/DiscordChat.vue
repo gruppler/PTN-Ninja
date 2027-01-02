@@ -465,10 +465,13 @@ export default {
       this.isViewing = true;
     },
     setBroken(id) {
-      const { url } = this.messages
+      const image = this.messages
         .flatMap(({ images }) => images)
         .find((image) => image.id === id);
-      this.$set(this.brokenURLs, id, url);
+      // Unless it has been removed
+      if (image) {
+        this.$set(this.brokenURLs, id, image.url);
+      }
     },
     updateTimer() {
       this.timer = window.setTimeout(() => {
