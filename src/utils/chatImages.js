@@ -16,6 +16,25 @@ export const thumbSize = ({ width, height }) => {
 // Where to fetch an image from, or null if there's no copy of it to fetch
 export const sourceOf = ({ url }) => (/^https:\/\//i.test(url) ? url : null);
 
+// The images of a chat's messages that the viewer can show, in their order: not
+// one that couldn't be loaded, or a spoiler that hasn't been uncovered, by the
+// ids in `broken` and `revealed`
+export const galleryOf = (messages, { revealed, broken }) =>
+  messages.flatMap(({ images }) =>
+    images
+      .filter(
+        (image) =>
+          sourceOf(image) &&
+          !broken[image.id] &&
+          (!image.spoiler || revealed[image.id])
+      )
+      .map((image) => ({
+        id: image.id,
+        src: sourceOf(image),
+        title: image.name,
+      }))
+  );
+
 // A message's plain text without the lines that are only an image's address
 export const textWithoutImages = ({ text, images }) => {
   const links = images.map(({ link }) => link);

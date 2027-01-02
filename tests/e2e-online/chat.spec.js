@@ -1525,6 +1525,429 @@ test("a message from before images keeps its link", async ({ page }) => {
 
 //#endregion
 
+//#region The image viewer
+
+const viewer = (page) => page.locator(".image-viewer");
+const shown = (page) => viewer(page).locator(".viewer-image");
+const place = (page) => viewer(page).locator(".viewer-position");
+
+/** A game with moves, whose chat holds `a.png` and `b.png`, then `c.png` */
+async function openGallery(page) {
+  await routeImages(page);
+  const id = await seedGame("1", { plies: ["a1", "e5", "c3"] });
+  const now = Date.now();
+  const all = ["a", "b", "c"].map((name) => chatImage({ name: `${name}.png` }));
+  const seed = (n, images) =>
+    seedChat(id, {
+      id: `${id}-${n}`,
+      content: "",
+      images,
+      createdAt: new Date(now - 10000 + n * 1000),
+    });
+  await seed(1, all.slice(0, 2));
+  await seed(2, all.slice(2));
+  await openApp(page);
+  await openGame(page, id);
+  await openChat(page);
+  await expect(images(page)).toHaveCount(3, { timeout: TIMEOUT });
+  return { id, all, seed };
+}
+
+/** Open the viewer at the nth image, and wait for it to settle */
+async function openViewer(page, n) {
+  await images(page).nth(n).click();
+  await expect(shown(page)).toBeVisible();
+  // (it scales up to its size)
+  await expect(page.locator(".q-dialog__inner--animating")).toHaveCount(0);
+}
+
+const expectShown = async (page, name, position) => {
+  await expect(shown(page)).toHaveAttribute("alt", name);
+  await expect(place(page)).toHaveText(position);
+};
+
+/** The shown image's transform */
+const view = (page) =>
+  shown(page).evaluate((el) => {
+    const { a, e, f } = new DOMMatrix(getComputedStyle(el).transform);
+    return { scale: a, x: e, y: f };
+  });
+
+const gameState = (page) =>
+  page.evaluate(() => {
+    const { game, ui } = window.app.$store.state;
+    return {
+      isPlaying: ui.playing,
+      position: JSON.parse(JSON.stringify(game.position)),
+    };
+  });
+
+test("pressing an image opens it in the viewer, at its place", async ({
+  page,
+}) => {
+  const { all } = await openGallery(page);
+  await openViewer(page, 1);
+  await expectShown(page, "b.png", "2 / 3");
+  await expect(viewer(page)).toContainText("b.png");
+  for (const [attribute, value] of [
+    ["src", all[1].url],
+    ["crossorigin", "anonymous"],
+    ["referrerpolicy", "no-referrer"],
+  ]) {
+    await expect(shown(page)).toHaveAttribute(attribute, value);
+  }
+  await expect
+    .poll(() => shown(page).evaluate((el) => el.naturalWidth))
+    .toBeGreaterThan(0);
+
+  const open = viewer(page).locator("a.viewer-open");
+  await expect(open).toHaveAttribute("href", all[1].url);
+  await expect(open).toHaveAttribute("target", "_blank");
+  await expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  for (const [name, label] of [
+    ["prev", "Previous"],
+    ["next", "Next"],
+    ["zoom-out", "Zoom Out"],
+    ["zoom-level", "100%, Reset Zoom"],
+    ["zoom-in", "Zoom In"],
+    ["fullscreen", "Un-Maximize"],
+    ["open", "Open"],
+    ["close", "Close"],
+  ]) {
+    await expect(viewer(page).locator(`.viewer-${name}`)).toHaveAttribute(
+      "aria-label",
+      label
+    );
+  }
+
+  await viewer(page).locator(".viewer-close").click();
+  await expect(viewer(page)).toHaveCount(0);
+});
+
+test("the buttons and arrow keys step through the thread's images, round the ends", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await openViewer(page, 1);
+  const next = viewer(page).locator(".viewer-next");
+  const previous = viewer(page).locator(".viewer-prev");
+  await next.click();
+  await expectShown(page, "c.png", "3 / 3");
+  await next.click();
+  await expectShown(page, "a.png", "1 / 3");
+  await previous.click();
+  await expectShown(page, "c.png", "3 / 3");
+  await page.keyboard.press("ArrowRight");
+  await expectShown(page, "a.png", "1 / 3");
+  await page.keyboard.press("ArrowLeft");
+  await expectShown(page, "c.png", "3 / 3");
+
+  // A new one isn't zoomed
+  await page.keyboard.press("+");
+  expect((await view(page)).scale).toBe(1.5);
+  await page.keyboard.press("ArrowLeft");
+  await expectShown(page, "b.png", "2 / 3");
+  expect(await view(page)).toEqual({ scale: 1, x: 0, y: 0 });
+
+  // A swipe does it too, but not a short one
+  const { x, y, width, height } = await viewer(page)
+    .locator(".viewer-stage")
+    .boundingBox();
+  const swipe = async (distance) => {
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + distance, y + height / 2);
+    await page.mouse.up();
+  };
+  await swipe(-50);
+  await expectShown(page, "b.png", "2 / 3");
+  await swipe(-70);
+  await expectShown(page, "c.png", "3 / 3");
+  await swipe(70);
+  await expectShown(page, "b.png", "2 / 3");
+});
+
+test("the wheel, the buttons and a double-click zoom; dragging pans; the percentage resets", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await openViewer(page, 0);
+  const level = viewer(page).locator(".viewer-zoom-level");
+  const zoomIn = viewer(page).locator(".viewer-zoom-in");
+  const zoomOut = viewer(page).locator(".viewer-zoom-out");
+  const unzoomed = { scale: 1, x: 0, y: 0 };
+  expect(await view(page)).toEqual(unzoomed);
+  await expect(zoomOut).toBeDisabled();
+
+  await zoomIn.click();
+  expect((await view(page)).scale).toBe(1.5);
+  await expect(level).toHaveText("150%");
+  await zoomOut.click();
+  expect(await view(page)).toEqual(unzoomed);
+
+  // About the pointer
+  const { x, y, width, height } = await viewer(page)
+    .locator(".viewer-stage")
+    .boundingBox();
+  const centre = { x: x + width / 2, y: y + height / 2 };
+  await page.mouse.move(centre.x + 100, centre.y + 50);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(async () => (await view(page)).scale).toBeGreaterThan(1.4);
+  const wheeled = await view(page);
+  expect(wheeled.x).toBeCloseTo(-100 * (wheeled.scale - 1), 0);
+  expect(wheeled.y).toBeCloseTo(-50 * (wheeled.scale - 1), 0);
+
+  await page.mouse.down();
+  await page.mouse.move(centre.x + 130, centre.y + 10, { steps: 3 });
+  await page.mouse.up();
+  const dragged = await view(page);
+  expect(dragged.scale).toBe(wheeled.scale);
+  expect(dragged.x).toBeCloseTo(wheeled.x + 30, 0);
+  expect(dragged.y).toBeCloseTo(wheeled.y - 40, 0);
+  await expectShown(page, "a.png", "1 / 3");
+
+  await level.click();
+  expect(await view(page)).toEqual(unzoomed);
+  await expect(level).toHaveText("100%");
+
+  await page.mouse.dblclick(centre.x, centre.y);
+  expect((await view(page)).scale).toBe(2.5);
+  await page.mouse.dblclick(centre.x, centre.y);
+  expect(await view(page)).toEqual(unzoomed);
+
+  for (const [key, scale] of [
+    ["+", 1.5],
+    ["=", 2.25],
+    ["-", 1.5],
+    ["0", 1],
+  ]) {
+    await page.keyboard.press(key);
+    expect((await view(page)).scale).toBeCloseTo(scale, 5);
+  }
+});
+
+test("Escape closes it, and the game hasn't moved", async ({ page }) => {
+  await openGallery(page);
+  // Space would play it from here
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  const before = await gameState(page);
+  expect(before.isPlaying).toBe(false);
+  // At once, as it's still opening
+  await images(page).nth(1).click();
+  for (const key of ["ArrowLeft", "ArrowRight", "ArrowRight", "Space"]) {
+    await page.keyboard.press(key);
+  }
+  await expectShown(page, "c.png", "3 / 3");
+  expect(await gameState(page)).toEqual(before);
+
+  // Nor does Space play it after a button was clicked, or pressed with a key
+  const zoomIn = viewer(page).locator(".viewer-zoom-in");
+  await zoomIn.click();
+  await page.keyboard.press("Space");
+  expect((await view(page)).scale).toBe(1.5);
+  await zoomIn.press("Space");
+  await expect.poll(async () => (await view(page)).scale).toBe(2.25);
+  await zoomIn.press("Enter");
+  await expect.poll(async () => (await view(page)).scale).toBe(3.375);
+  expect(await gameState(page)).toEqual(before);
+
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toHaveCount(0);
+  expect(await gameState(page)).toEqual(before);
+});
+
+test("Escape closes only a menu that's open over the viewer", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await openViewer(page, 1);
+  await page.evaluate(() => {
+    const find = (vm) =>
+      vm.$options.name === "ShareButton"
+        ? vm
+        : vm.$children.map(find).find(Boolean);
+    find(window.app).$el.click();
+  });
+  await expect(page.locator(".q-menu")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  await expectShown(page, "b.png", "2 / 3");
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toHaveCount(0);
+});
+
+test("typing a hotkey's letter does nothing to the game or its dialogs", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await openViewer(page, 1);
+  await page.evaluate(() => {
+    window.actions = [];
+    window.app.$store.subscribeAction(({ type }) => {
+      if (/^(game|ui)\//.test(type)) {
+        window.actions.push(type);
+      }
+    });
+  });
+  const address = page.url();
+  for (const key of [
+    ..."abcdehilmnopqrsvwx123`[];/\\'",
+    ...["Shift+E", "Shift+M", "Shift+T", "Shift+A", "Shift+W"],
+    ...["Enter", "Delete", "Backspace", "ArrowUp", "ArrowDown"],
+  ]) {
+    await page.keyboard.press(key);
+  }
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.actions)).toEqual([]);
+  expect(page.url()).toBe(address);
+  await expect(page.locator(".q-dialog")).toHaveCount(1);
+  await expectShown(page, "b.png", "2 / 3");
+});
+
+test("after it closes, the arrow keys move through the game again", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  const before = await gameState(page);
+  await openViewer(page, 1);
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => gameState(page)).not.toEqual(before);
+});
+
+test("one image has no arrows or place", async ({ page }) => {
+  await routeImages(page);
+  await openImages(page, [chatImage()]);
+  await openViewer(page, 0);
+  await expect(viewer(page).locator(".viewer-zoom-in")).toHaveCount(1);
+  await expect(place(page)).toHaveCount(0);
+  await expect(viewer(page).locator(".viewer-prev, .viewer-next")).toHaveCount(
+    0
+  );
+  await page.keyboard.press("ArrowRight");
+  await expect(shown(page)).toHaveAttribute("alt", "board.png");
+});
+
+test("an image arriving doesn't change the one shown; that one deleted shows its neighbour; the last deleted closes it", async ({
+  page,
+}) => {
+  const { id, all, seed } = await openGallery(page);
+  await openViewer(page, 1);
+  await page.keyboard.press("+");
+  // One before it
+  await seed(0, [chatImage({ name: "new.png" })]);
+  await expect(place(page)).toHaveText("3 / 4", { timeout: TIMEOUT });
+  await expectShown(page, "b.png", "3 / 4");
+  expect((await view(page)).scale).toBe(1.5);
+
+  await seed(1, [all[0]]);
+  await expect(place(page)).toHaveText("3 / 3", { timeout: TIMEOUT });
+  await expectShown(page, "c.png", "3 / 3");
+  expect((await view(page)).scale).toBe(1);
+
+  // The last of them, so the one before it
+  await deleteChat(`${id}-2`);
+  await expect(place(page)).toHaveText("2 / 2", { timeout: TIMEOUT });
+  await expectShown(page, "a.png", "2 / 2");
+
+  await deleteChat(`${id}-0`);
+  await expect(place(page)).toHaveCount(0, { timeout: TIMEOUT });
+  await expect(shown(page)).toHaveAttribute("alt", "a.png");
+  await deleteChat(`${id}-1`);
+  await expect(viewer(page)).toHaveCount(0, { timeout: TIMEOUT });
+});
+
+test("a covered spoiler isn't in the gallery until it's uncovered", async ({
+  page,
+}) => {
+  await routeImages(page);
+  await openImages(page, [
+    chatImage({ name: "a.png" }),
+    chatImage({ name: "b.png", spoiler: true }),
+    chatImage({ name: "c.png" }),
+  ]);
+  await openViewer(page, 2);
+  await expectShown(page, "c.png", "2 / 2");
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toHaveCount(0);
+
+  // Which a first press does, and a second opens it
+  await images(page).nth(1).click();
+  await expect(chat(page).locator(".chat-image--spoiler")).toHaveCount(0);
+  await expect(viewer(page)).toHaveCount(0);
+  await openViewer(page, 1);
+  await expectShown(page, "b.png", "2 / 3");
+});
+
+test("an image that failed is in the gallery once it loads", async ({
+  page,
+}) => {
+  await routeImages(page, { exists: (url) => !url.includes("lost") });
+  const fine = chatImage({ name: "a.png" });
+  const lost = chatImage({ name: "b.png", url: `${COPIES}lost?alt=media` });
+  const { seed } = await openImages(page, [fine, lost]);
+  await expect(imageLinks(page)).toHaveCount(1, { timeout: TIMEOUT });
+  await openViewer(page, 0);
+  await expect(place(page)).toHaveCount(0);
+
+  await seed([fine, { ...lost, url: `${COPIES}found?alt=media` }]);
+  await expect(place(page)).toHaveText("1 / 2", { timeout: TIMEOUT });
+  await page.keyboard.press("ArrowRight");
+  await expectShown(page, "b.png", "2 / 2");
+});
+
+test("another game opening closes the viewer", async ({ page }) => {
+  await openGallery(page);
+  const other = await seedGame();
+  await seedChat(other, {
+    id: `${other}-1`,
+    content: "",
+    images: [chatImage()],
+  });
+  await openViewer(page, 1);
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+    other
+  );
+  await waitForGame(page, other);
+  await expect(images(page)).toHaveCount(1, { timeout: TIMEOUT });
+  await expect(viewer(page)).toHaveCount(0);
+});
+
+test("full screen is remembered", async ({ page }) => {
+  const { id } = await openGallery(page);
+  const isFullScreen = () =>
+    viewer(page)
+      .locator(".viewer")
+      .evaluate(
+        (el) =>
+          el.offsetWidth === window.innerWidth &&
+          el.offsetHeight === window.innerHeight
+      );
+  await openViewer(page, 0);
+  expect(await isFullScreen()).toBe(true);
+  const toggle = viewer(page).locator(".viewer-fullscreen");
+  await toggle.click();
+  await expect.poll(isFullScreen).toBe(false);
+  await expect(toggle).toHaveAttribute("aria-label", "Maximize");
+  expect(
+    await page.evaluate(() =>
+      window.app.$q.localStorage.getItem("dialogMaximized:ImageViewer")
+    )
+  ).toBe(false);
+
+  await page.reload();
+  await waitForGame(page, id);
+  await openChat(page);
+  await expect(images(page)).toHaveCount(3, { timeout: TIMEOUT });
+  await openViewer(page, 0);
+  expect(await isFullScreen()).toBe(false);
+});
+
+//#endregion
+
 //#region What a reply answers
 
 const strips = (page) => chat(page).locator(".chat-reply");

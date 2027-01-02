@@ -201,4 +201,6 @@ export default {
   visibility: "mdi-eye",
   visibility_off: "mdi-eye-off",
   warning: "mdi-alert",
+  zoom_in: "mdi-magnify-plus-outline",
+  zoom_out: "mdi-magnify-minus-outline",
 };

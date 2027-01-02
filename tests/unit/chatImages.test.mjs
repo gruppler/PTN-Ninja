@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  galleryOf,
   sourceOf,
   textWithoutImages,
   thumbSize,
@@ -52,4 +53,36 @@ test("an image is fetched from an https address alone", () => {
   ]) {
     assert.equal(sourceOf({ url }), null);
   }
+});
+
+test("the gallery is what can be shown, in the chat's order", () => {
+  const image = (id, data) => ({
+    id,
+    name: `${id}.png`,
+    url: `https://a.b/${id}`,
+    spoiler: false,
+    ...data,
+  });
+  const messages = [
+    { images: [image("copied"), image("not copied", { url: null })] },
+    { images: [] },
+    {
+      images: [
+        image("unsafe", { url: "http://a.b/c" }),
+        image("broken"),
+        image("covered", { spoiler: true }),
+        image("uncovered", { spoiler: true }),
+      ],
+    },
+  ];
+  assert.deepEqual(
+    galleryOf(messages, {
+      revealed: { uncovered: true },
+      broken: { broken: true },
+    }),
+    [
+      { id: "copied", src: "https://a.b/copied", title: "copied.png" },
+      { id: "uncovered", src: "https://a.b/uncovered", title: "uncovered.png" },
+    ]
+  );
 });

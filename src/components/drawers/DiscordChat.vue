@@ -85,6 +85,7 @@
                   :images="message.images"
                   :revealed="revealed"
                   :broken="broken"
+                  @open="openViewer"
                   @reveal="$set(revealed, $event, true)"
                   @broken="setBroken(message, $event)"
                   @loaded="$delete(brokenURLs, $event)"
@@ -162,6 +163,7 @@
         />
       </div>
     </div>
+    <ImageViewer v-model="isViewing" :images="gallery" :start="viewedID" />
   </div>
 </template>
 
@@ -173,7 +175,11 @@ import Linenum from "../PTN/Linenum";
 import Ply from "../PTN/Ply";
 import PlayerAvatar from "../general/PlayerAvatar";
 
+import ImageViewer from "../../dialogs/ImageViewer";
+
 import account from "../../mixins/account";
+
+import { galleryOf } from "../../utils/chatImages";
 
 import { format, formatDistanceToNow } from "date-fns";
 
@@ -204,7 +210,15 @@ const withoutSent = (draft, sent) => {
 
 export default {
   name: "DiscordChat",
-  components: { ChatImages, ChatReply, ChatText, Linenum, Ply, PlayerAvatar },
+  components: {
+    ChatImages,
+    ChatReply,
+    ChatText,
+    ImageViewer,
+    Linenum,
+    Ply,
+    PlayerAvatar,
+  },
   mixins: [account],
   data() {
     return {
@@ -218,6 +232,9 @@ export default {
       revealed: {},
       // The addresses of images that couldn't be loaded, by image id
       brokenURLs: {},
+      // Whether the image viewer is open, and the image it was opened at
+      isViewing: false,
+      viewedID: undefined,
       timer: null,
     };
   },
@@ -248,6 +265,9 @@ export default {
         })
       );
       return broken;
+    },
+    gallery() {
+      return galleryOf(this.messages, this);
     },
     isEmpty() {
       return Boolean(this.$store.state.online.chat) && !this.messages.length;
@@ -435,6 +455,10 @@ export default {
         this.highlightedID = null;
       }, HIGHLIGHT_MS);
     },
+    openViewer(id) {
+      this.viewedID = id;
+      this.isViewing = true;
+    },
     setBroken({ images }, id) {
       const { url } = images.find((image) => image.id === id);
       this.$set(this.brokenURLs, id, url);
@@ -454,6 +478,7 @@ export default {
       this.draftResets += 1;
       this.revealed = {};
       this.brokenURLs = {};
+      this.isViewing = false;
       this.isAtEnd = true;
     },
   },
@@ -469,6 +494,10 @@ export default {
   // A kept-alive tab panel comes back scrolled to its start
   activated() {
     this.$nextTick(this.stayAtEnd);
+  },
+  // The viewer is drawn outside the panel, and would stay
+  deactivated() {
+    this.isViewing = false;
   },
   updated() {
     this.stayAtEnd();
