@@ -2116,48 +2116,10 @@ test("counts that were the same for both players are shown as one, and can be ch
   }
 });
 
-for (const [what, leave] of [
-  ["", false],
-  [", once another is on the board", true],
-]) {
-  test(`the notice that a game has ended offers New Game${what}`, async ({
-    page,
-  }) => {
-    const { id } = await openAsPlayer(page);
-    await endGame(page, id);
-    await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
-    if (leave) {
-      const other = takbotGameID();
-      await seedTakbotGame(other);
-      await openOther(page, other);
-    }
-    await rematchNotice(page)
-      .getByRole("button", { name: "Create Game" })
-      .click();
-    await expect(discordForm(page).locator(".same-thread")).toBeVisible({
-      timeout: TIMEOUT,
-    });
-    await expect(opponentInput(page)).not.toBeEditable();
-    expect(new URL(page.url()).searchParams.get("after")).toBe(id);
-    expect(await currentId(page)).toBe(id);
-    await createButton(page).click();
-    await expectRequestCount(id, 1);
-    expect((await requestsFor(id))[0].type).toBe("newGame");
-  });
-}
-
-test("the notice's New Game shows the form though the Discord list is open over another game", async ({
-  page,
-}) => {
+test("the notice that a game has ended offers New Game", async ({ page }) => {
   const { id } = await openAsPlayer(page);
   await endGame(page, id);
   await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
-  const other = takbotGameID();
-  await seedTakbotGame(other);
-  await openOther(page, other);
-  await go(page, "/add/online/discord/recent");
-  await expect(newGameDialog(page).locator(".game-table")).toBeVisible();
-
   await rematchNotice(page)
     .getByRole("button", { name: "Create Game" })
     .click();
@@ -2167,50 +2129,9 @@ test("the notice's New Game shows the form though the Discord list is open over 
   await expect(opponentInput(page)).not.toBeEditable();
   expect(new URL(page.url()).searchParams.get("after")).toBe(id);
   expect(await currentId(page)).toBe(id);
-});
-
-test("another game opened while the notice's one loads leaves no form for Anyone", async ({
-  page,
-}) => {
-  const { id } = await openAsPlayer(page);
-  await endGame(page, id);
-  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
-  const other = takbotGameID();
-  await seedTakbotGame(other);
-  await openOther(page, other);
-
-  // What's read from the database is held back
-  let release;
-  const released = new Promise((resolve) => (release = resolve));
-  let held = 0;
-  await page.route(
-    "**/google.firestore.v1.Firestore/Listen/**",
-    async (route) => {
-      held++;
-      await released;
-      await route.continue().catch(() => {});
-    }
-  );
-  await rematchNotice(page)
-    .getByRole("button", { name: "Create Game" })
-    .click();
-  await expect.poll(() => held, { timeout: TIMEOUT }).toBeGreaterThan(0);
-  expect(await currentId(page)).toBe(other);
-  // The local game the app started with, picked as the game list does
-  // (without waiting for it: what's behind it is held too)
-  await page.evaluate(() => {
-    const { state, dispatch } = window.app.$store;
-    const index = state.game.list.findIndex((game) => !game.config?.isOnline);
-    dispatch("game/SELECT_GAME", { index });
-  });
-  await page.waitForFunction(() => !window.app.$store.state.game.config?.id);
-  release();
-
-  await page.waitForTimeout(3000);
-  expect(await currentId(page)).toBeUndefined();
-  await expect(discordForm(page)).toHaveCount(0);
-  await expect(page.locator(".seek-public")).toHaveCount(0);
-  expect(new URL(page.url()).pathname).not.toContain("/new");
+  await createButton(page).click();
+  await expectRequestCount(id, 1);
+  expect((await requestsFor(id))[0].type).toBe("newGame");
 });
 
 test("the notice that a game has ended fits a phone", async ({ page }) => {

@@ -3207,6 +3207,28 @@ test("a game left as soon as it's opened still has its board after a reload", as
   await expect(row.locator(".game-thumbnail")).toBeVisible();
 });
 
+test("the rematch notice is gone on switching games", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  await openGame(page, id);
+  await moveOn(id, null, discordId, ENDED);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await selectOpened(page, await seedGame(discordId));
+  await expect(rematchNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
+test("the rematch notice is gone on closing its game", async ({ page }) => {
+  const discordId = await signInConnected(page);
+  const id = await seedGame(discordId);
+  await openGame(page, id);
+  await moveOn(id, null, discordId, ENDED);
+  await expect(rematchNotice(page)).toBeVisible({ timeout: TIMEOUT });
+
+  await page.evaluate(() => window.app.$store.dispatch("game/REMOVE_GAME", 0));
+  await expect(rematchNotice(page)).toHaveCount(0, { timeout: 3000 });
+});
+
 test("who asked for the rematch is taken to it, with no notice", async ({
   page,
 }) => {
