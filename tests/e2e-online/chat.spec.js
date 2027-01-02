@@ -1244,8 +1244,9 @@ test("an image is as wide as its bubble at most, and keeps its shape", async ({
   await openImages(page, [
     chatImage({ width: 1600, height: 1200 }),
     chatImage({ width: 60, height: 50 }),
+    chatImage({ width: 20, height: 10 }),
   ]);
-  await expect(images(page)).toHaveCount(2);
+  await expect(images(page)).toHaveCount(3);
   const sizes = await images(page).evaluateAll((els) =>
     els.map((el) => {
       const list = el.closest(".scroll");
@@ -1265,6 +1266,29 @@ test("an image is as wide as its bubble at most, and keeps its shape", async ({
   expect(sizes[0].width).toBeGreaterThan(100);
   expect(sizes[0].width / sizes[0].height).toBeCloseTo(4 / 3, 1);
   expect(sizes[1]).toEqual({ width: 60, height: 50, fits: true });
+  // Room to press it, but the image isn't enlarged to fill that
+  expect(sizes[2]).toEqual({ width: 48, height: 48, fits: true });
+  await expect(images(page).nth(2).locator("img")).toHaveCSS(
+    "object-fit",
+    "scale-down"
+  );
+});
+
+test("an edited message of only an image says so after it", async ({
+  page,
+}) => {
+  await routeImages(page);
+  await openImages(page, [chatImage()], { editedAt: new Date() });
+  await expect(images(page)).toHaveCount(1);
+  await expect(chat(page).locator(".chat-edited")).toHaveText("(edited)");
+  const [image, mark] = await chat(page)
+    .locator(".chat-message")
+    .evaluate((el) =>
+      [".chat-images", ".chat-edited"].map((selector) =>
+        el.querySelector(selector).getBoundingClientRect().toJSON()
+      )
+    );
+  expect(mark.top).toBeGreaterThanOrEqual(image.bottom);
 });
 
 test("the list doesn't move as an image loads", async ({ page }) => {
@@ -1374,6 +1398,48 @@ test("an image that fails to load becomes a link", async ({ page }) => {
   await expect(images(page)).toHaveCount(1, { timeout: TIMEOUT });
   await expectLoaded(images(page));
   await expect(link).toHaveCount(0);
+});
+
+/** The ids of the images that the chat holds to be broken */
+const brokenImages = (page) =>
+  page.evaluate(() => {
+    const find = (vm) =>
+      vm.$options.name === "DiscordChat"
+        ? vm
+        : vm.$children.map(find).find(Boolean);
+    return Object.keys(find(window.app).broken);
+  });
+
+test("opening a game again covers its spoilers, and retries its broken images", async ({
+  page,
+}) => {
+  let isUp = false;
+  await routeImages(page, { exists: (url) => isUp || url.includes("fine") });
+  const broken = chatImage();
+  const { id } = await openImages(page, [
+    broken,
+    chatImage({ spoiler: true, url: `${COPIES}fine?alt=media` }),
+  ]);
+  const other = await seedGame();
+  const covered = chat(page).locator("button.chat-image--spoiler");
+  await covered.click();
+  await expect(covered).toHaveCount(0);
+  await expect(imageLinks(page)).toHaveCount(1, { timeout: TIMEOUT });
+  expect(await brokenImages(page)).toEqual([broken.id]);
+
+  isUp = true;
+  for (const game of [other, id]) {
+    await page.evaluate(
+      (id) => window.app.$store.dispatch("online/OPEN_GAME", { id }),
+      game
+    );
+    await waitForGame(page, game);
+  }
+  await expect(images(page)).toHaveCount(2, { timeout: TIMEOUT });
+  await expect(covered).toHaveCount(1);
+  await expectLoaded(images(page).nth(0));
+  await expect(imageLinks(page)).toHaveCount(0);
+  expect(await brokenImages(page)).toEqual([]);
 });
 
 test("a spoiler image is covered, and isn't fetched, until it's pressed", async ({

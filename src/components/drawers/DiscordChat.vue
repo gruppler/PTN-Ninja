@@ -76,7 +76,7 @@
                   @hook:updated="stayAtEnd"
                 />
                 <span
-                  v-if="message.editedAt"
+                  v-if="message.editedAt && message.content !== ''"
                   class="chat-edited"
                   v-text="` ${$t('hint.edited')}`"
                 />
@@ -84,9 +84,17 @@
                   v-if="message.images.length"
                   :images="message.images"
                   :revealed="revealed"
+                  :broken="broken"
                   @reveal="$set(revealed, $event, true)"
                   @broken="setBroken(message, $event)"
+                  @loaded="$delete(brokenURLs, $event)"
                   @hook:updated="stayAtEnd"
+                />
+                <!-- With no text to end, it's after the images -->
+                <span
+                  v-if="message.editedAt && message.content === ''"
+                  class="chat-edited"
+                  v-text="$t('hint.edited')"
                 />
               </div>
             </q-chat-message>
@@ -205,8 +213,8 @@ export default {
       sendingIDs: [],
       // The message that was just jumped to
       highlightedID: null,
-      // The spoiler images that have been uncovered: true by image id. Kept
-      // while other games are on screen, as ids are never shared
+      // The spoiler images that have been uncovered while this game is open:
+      // true by image id
       revealed: {},
       // The addresses of images that couldn't be loaded, by image id
       brokenURLs: {},
@@ -439,10 +447,13 @@ export default {
     },
   },
   watch: {
-    // A draft belongs to the thread it was written for
+    // A draft belongs to the thread it was written for, and what became of its
+    // images to one look at it
     gameID() {
       this.draft = "";
       this.draftResets += 1;
+      this.revealed = {};
+      this.brokenURLs = {};
       this.isAtEnd = true;
     },
   },

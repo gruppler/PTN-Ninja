@@ -25,7 +25,8 @@
           referrerpolicy="no-referrer"
           loading="lazy"
           :src="image.url"
-          @error="fail(image)"
+          @load="report('loaded', image)"
+          @error="report('broken', image)"
         />
       </button>
       <a
@@ -54,20 +55,15 @@ export default {
     images: { type: Array, required: true },
     // The spoilers that have been uncovered: true by image id
     revealed: { type: Object, required: true },
-  },
-  data() {
-    return {
-      // The addresses that couldn't be loaded, by image id
-      failed: {},
-    };
+    // Those that couldn't be loaded from where they are now: true by image id
+    broken: { type: Object, required: true },
   },
   methods: {
     isCovered({ id, spoiler }) {
       return Boolean(spoiler && !this.revealed[id]);
     },
     isShown(image) {
-      const source = sourceOf(image);
-      return Boolean(source && this.failed[image.id] !== source);
+      return Boolean(sourceOf(image) && !this.broken[image.id]);
     },
     // At most as wide as the bubble, in the same shape
     boxOf(image) {
@@ -82,11 +78,11 @@ export default {
     press(image) {
       this.$emit(this.isCovered(image) ? "reveal" : "open", image.id);
     },
-    fail({ id, url }) {
-      // Unless it was replaced or removed as it was loading
+    // Say that an image was `loaded` or is `broken`, unless it was replaced or
+    // removed as it was loading
+    report(event, { id, url }) {
       if (this.images.some((image) => image.id === id && image.url === url)) {
-        this.$set(this.failed, id, url);
-        this.$emit("broken", id);
+        this.$emit(event, id);
       }
     },
   },
@@ -123,7 +119,8 @@ export default {
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    // Never enlarged to fill the least room there is to press it
+    object-fit: scale-down;
   }
   &--spoiler {
     background: color-mix(in srgb, currentColor 30%, transparent);
