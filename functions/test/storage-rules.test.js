@@ -7,7 +7,10 @@ let env;
 
 // One rules file serves both buckets; each takBot has its own prefix
 const images = ["chat/g1/1000/5", "staging_chat/g1/1000/5"];
+// The first is the bucket's root
 const folders = [
+  "",
+  "other",
   "chat/g1/1000",
   "chat",
   "staging_chat/g1/1000",
@@ -16,8 +19,10 @@ const folders = [
 const elsewhere = [
   "other/file",
   "chat/file",
+  "chat/g1/file",
   "chat/g1/1000/5/more",
   "staging_chat/file",
+  "staging_chat/g1/file",
   "staging_chat/g1/1000/5/more",
 ];
 
@@ -80,6 +85,10 @@ test("nobody can write, replace or delete one", async () => {
       await assertFails(
         storage.ref(path).updateMetadata({ contentType: "text/html" })
       );
+      await assertFails(storage.ref(path).delete());
+    }
+    for (const path of elsewhere) {
+      await assertFails(put(storage.ref(path)));
       await assertFails(storage.ref(path).delete());
     }
   }
