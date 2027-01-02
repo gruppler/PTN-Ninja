@@ -934,6 +934,8 @@ export const UNLISTED = {
   "ui:isVertical": "never",
   "ui:komi": "always",
   "ui:lastAnnotationMode": "always",
+  // Each suits the one screen
+  "ui:leftDrawerWidth": "never",
   "ui:offline": "never",
   "ui:offlineCache": "never",
   "ui:onlinePlace": "never",
@@ -945,6 +947,7 @@ export const UNLISTED = {
   "ui:playtakGameTypeFilter": "always",
   "ui:playtakPlayerFilter": "always",
   "ui:pngConfig": "always",
+  "ui:rightDrawerWidth": "never",
   "ui:selectedPiece": "never",
   "ui:showAllBranches": "always",
   "ui:showBoard3DBtn": "layout",

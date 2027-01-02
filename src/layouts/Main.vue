@@ -119,8 +119,9 @@
       ref="leftDrawer"
       v-model="showPTN"
       side="left"
-      :width="panelWidth"
-      :breakpoint="showText ? doubleWidth : singleWidth"
+      :width="leftWidth"
+      :breakpoint="leftBreakpoint"
+      @on-layout="docked.left = $event"
       :no-swipe-open="!Platform.is.mobile"
       :no-swipe-close="!Platform.is.mobile || $store.state.ui.plyPreviewActive"
       persistent
@@ -135,6 +136,17 @@
         <Scrubber v-if="isOnlinePlayer" />
       </div>
       <div class="gt-xs absolute-fit inset-shadow no-pointer-events" />
+      <!-- The drawer's edge, dragged to make it wider or narrower -->
+      <div
+        v-if="docked.left && canResizeDrawers"
+        v-touch-pan.horizontal.prevent.mouse.preserveCursor="
+          (event) => resizeDrawer('left', event)
+        "
+        @dblclick="resetDrawerWidth('left')"
+        class="drawer-resize-handle"
+      >
+        <hint>{{ $t("hint.resizeDrawer") }}</hint>
+      </div>
     </q-drawer>
 
     <q-drawer
@@ -142,8 +154,9 @@
       ref="rightDrawer"
       v-model="showText"
       side="right"
-      :width="panelWidth"
-      :breakpoint="showPTN ? doubleWidth : singleWidth"
+      :width="rightWidth"
+      :breakpoint="rightBreakpoint"
+      @on-layout="docked.right = $event"
       :no-swipe-open="!Platform.is.mobile"
       :no-swipe-close="!Platform.is.mobile || $store.state.ui.plyPreviewActive"
       persistent
@@ -343,6 +356,17 @@
         v-show="false"
       />
       <div class="gt-xs absolute-fit inset-shadow no-pointer-events" />
+      <!-- The drawer's edge, dragged to make it wider or narrower -->
+      <div
+        v-if="docked.right && canResizeDrawers"
+        v-touch-pan.horizontal.prevent.mouse.preserveCursor="
+          (event) => resizeDrawer('right', event)
+        "
+        @dblclick="resetDrawerWidth('right')"
+        class="drawer-resize-handle"
+      >
+        <hint>{{ $t("hint.resizeDrawer") }}</hint>
+      </div>
     </q-drawer>
 
     <q-footer class="bg-panel">
@@ -432,6 +456,14 @@ import { HOTKEYS } from "../keymap";
 import { isModalRoute } from "../utils/seamlessDialogs";
 import { shouldShowChangelogAfterUpdate } from "../utils/changelog";
 import { openOnlineGame } from "../utilities";
+import {
+  canResizeDrawers,
+  drawerBreakpoint,
+  drawerWidth,
+  fitDraggedWidth,
+  followsDrag,
+  resetWidth,
+} from "../utils/drawerWidth";
 
 import { Platform } from "quasar";
 import drawersToWidth from "./drawersToWidth";
@@ -453,6 +485,9 @@ const ANALYSIS_HOTKEYS = [
   "showToolbarAnalysis",
   "toggleAnalysisVisuals",
 ];
+
+// The ui setting with each drawer's width, null for the automatic one
+const DRAWER_WIDTHS = { left: "leftDrawerWidth", right: "rightDrawerWidth" };
 
 export default {
   name: "MainLayout",
@@ -494,8 +529,11 @@ export default {
       Platform,
       errors: [],
       hotkeys: HOTKEYS,
-      doubleWidth: 1025,
       singleWidth: this.$q.screen.sizes.sm,
+      // Whether each drawer is open beside the board, not over it
+      docked: { left: false, right: false },
+      // The drawer whose edge is being dragged: { side, start, width }
+      dragged: null,
       showTabSettings: false,
       changelogChecked: false,
       // Whether the game's chat has had a message since its tab was open
@@ -753,6 +791,21 @@ export default {
       }
       return Math.min(width, 400);
     },
+    canResizeDrawers() {
+      return canResizeDrawers(this.$q.screen.width);
+    },
+    leftWidth() {
+      return this.widthOfDrawer("left");
+    },
+    rightWidth() {
+      return this.widthOfDrawer("right");
+    },
+    leftBreakpoint() {
+      return drawerBreakpoint(this.leftWidth, this.widthAcrossFrom("left"));
+    },
+    rightBreakpoint() {
+      return drawerBreakpoint(this.rightWidth, this.widthAcrossFrom("right"));
+    },
     fabPadding() {
       const boardSpace = this.$store.state.ui.boardSpace;
       const boardSize = this.$store.state.ui.boardSize;
@@ -764,6 +817,64 @@ export default {
     },
   },
   methods: {
+    widthOfDrawer(side) {
+      if (this.dragged && this.dragged.side === side) {
+        return this.dragged.width;
+      }
+      return drawerWidth(
+        this.$store.state.ui[DRAWER_WIDTHS[side]],
+        this.panelWidth,
+        this.$q.screen.width
+      );
+    },
+    // The width of the drawer across from `side`, or null if it is closed
+    widthAcrossFrom(side) {
+      return side === "left"
+        ? this.showText
+          ? this.rightWidth
+          : null
+        : this.showPTN
+        ? this.leftWidth
+        : null;
+    },
+    // A drawer's edge dragged: it follows the pointer, and the width where
+    // it is let go is kept
+    resizeDrawer(side, { isFirst, isFinal, offset }) {
+      if (!followsDrag(this.dragged, side, isFirst)) {
+        return;
+      }
+      const isLeft = side === "left";
+      if (isFirst) {
+        const width = isLeft ? this.leftWidth : this.rightWidth;
+        this.dragged = { side, start: width, width };
+        // (the pointer leaves the edge, which has this cursor, at the limits)
+        document.documentElement.style.cursor = "col-resize";
+      }
+      this.dragged.width = fitDraggedWidth(
+        this.dragged.start + (isLeft ? offset.x : -offset.x),
+        this.$q.screen.width,
+        this.widthAcrossFrom(side)
+      );
+      if (isFinal) {
+        document.documentElement.style.cursor = "";
+        this.$store.dispatch("ui/SET_UI", [
+          DRAWER_WIDTHS[side],
+          this.dragged.width,
+        ]);
+        this.dragged = null;
+      }
+    },
+    // Back to the automatic width, or as near as keeps the drawers open
+    resetDrawerWidth(side) {
+      this.$store.dispatch("ui/SET_UI", [
+        DRAWER_WIDTHS[side],
+        resetWidth(
+          this.panelWidth,
+          this.$q.screen.width,
+          this.widthAcrossFrom(side)
+        ),
+      ]);
+    },
     // Keep the bottom toasts clear of the footer, whatever its height
     liftNotifications({ height }) {
       document.documentElement.style.setProperty(
@@ -1457,6 +1568,25 @@ export default {
       overflow: hidden;
     }
   }
+  .drawer-resize-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    // Above the scrollbars of Notes and Analysis
+    z-index: 4;
+  }
+}
+
+#left-drawer .drawer-resize-handle {
+  right: 0;
+  // Narrower, to leave most of the PTN's scrollbar (10px) to grab
+  width: 4px;
+}
+
+#right-drawer .drawer-resize-handle {
+  left: 0;
 }
 
 #right-drawer {

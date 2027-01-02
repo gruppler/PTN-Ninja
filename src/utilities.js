@@ -268,7 +268,7 @@ export const notifyError = (error, options = {}) => {
   if (options.actions) {
     options.actions.forEach((action) => {
       if (!action.color) {
-        action.color = "text-Light";
+        action.color = "textLight";
       }
     });
   }
@@ -283,30 +283,21 @@ export const notifyError = (error, options = {}) => {
   });
 };
 
-export const notifySuccess = (success, options = {}) => {
-  if (options.actions) {
-    options.actions.forEach((action) => {
-      if (!action.color) {
-        action.color = "text-Light";
-      }
-    });
-  }
-  return Notify.create({
-    message: formatSuccess(success),
-    type: "positive",
+// Successes and hints take the theme's colours, as plain notices do: the
+// fixed green and blue clash with some themes. The icon tells them apart
+export const notifySuccess = (success, options = {}) =>
+  notify(formatSuccess(success), {
+    icon: "success",
+    iconColor: "primary",
     timeout: 5e3,
-    progress: true,
-    position: "bottom",
-    actions: [{ icon: "close", color: "textLight" }],
     ...options,
   });
-};
 
 export const notifyWarning = (warning, options = {}) => {
   if (options.actions) {
     options.actions.forEach((action) => {
       if (!action.color) {
-        action.color = "text-Dark";
+        action.color = "textDark";
       }
     });
   }
@@ -322,24 +313,12 @@ export const notifyWarning = (warning, options = {}) => {
   });
 };
 
-export const notifyHint = (hint, options = {}) => {
-  if (options.actions) {
-    options.actions.forEach((action) => {
-      if (!action.color) {
-        action.color = "text-Light";
-      }
-    });
-  }
-  return Notify.create({
-    message: formatHint(hint),
-    type: "info",
+export const notifyHint = (hint, options = {}) =>
+  notify(formatHint(hint), {
+    icon: "info",
     timeout: 5e3,
-    progress: true,
-    position: "bottom",
-    actions: [{ icon: "close", color: "textLight" }],
     ...options,
   });
-};
 
 export const notifyUndo = ({ icon, message, handler, options = {} }) => {
   let fg = store.state.ui.theme.isDark ? "textLight" : "textDark";

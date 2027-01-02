@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Success and info notices now use the theme's colours."
+    }
+  ]
+}
